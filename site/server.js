@@ -8,8 +8,8 @@
  *   2) 服务端代理 GitLab（前端不再直连 :9080）
  *      - GET /api/downloads   聚合最新版本的平台/架构/体积/校验值
  *      - GET /api/changelog   代理仓库里的 CHANGELOG（Markdown 原文）
- *      - GET /api/sponsors    代理仓库里的 assets/sponsors.json
- *      - GET /api/donate-qr   代理仓库里的 assets/donate-qr.jpg
+ *      - GET /api/sponsors    赞助名单（站内后台维护，未维护时回退 resources/brand/sponsors.json）
+ *      - GET /api/donate-qr   赞赏码图片（站内后台上传，未上传时回退 resources/brand/donate-qr.jpg）
  *      - GET /dl/<filename>   流式转发 GitLab generic package（支持 Range）
  *      - GET /healthz         健康检查
  *
@@ -21,6 +21,9 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const feedback = require('./feedback');
+const toolsStore = require('./tools-store');
+const adminApi = require('./admin-api');
+const sponsorsStore = require('./sponsors-store');
 
 const PORT = Number(process.env.PORT || 5300);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -181,15 +184,25 @@ async function buildDownloads() {
   const { pkg, files } = await resolvePackage();
   const byName = new Map(files.map((f) => [f.file_name, f]));
 
-  // 版本号以 electron-updater 的 latest.yml 为准（与客户端自动更新完全一致）
+  // 版本号以 GitLab generic 包的 latest.json 为准（与 src-tauri/src/updater.rs 的自动更新契约一致）；
+  // 旧包可能只有 electron-updater 时代的 latest.yml，保留回退分支。
   let version = null;
   let releaseDate = null;
   try {
-    const yml = await glText(genericUrl('latest.yml'));
-    version = parseManifestVersion(yml);
-    releaseDate = parseManifestDate(yml);
+    const manifest = JSON.parse(await glText(genericUrl('latest.json')));
+    version = typeof manifest.version === 'string' ? manifest.version.trim() : null;
+    releaseDate = typeof manifest.releaseDate === 'string' ? manifest.releaseDate.trim() : null;
   } catch (e) {
-    /* 回退：从文件名推断 */
+    /* 回退到 latest.yml */
+  }
+  if (!version) {
+    try {
+      const yml = await glText(genericUrl('latest.yml'));
+      version = parseManifestVersion(yml);
+      releaseDate = parseManifestDate(yml);
+    } catch (e) {
+      /* 回退：从文件名推断 */
+    }
   }
   if (!version) {
     const anyExe = files.map((f) => f.file_name).find((n) => /^7FA4-Chat-.+-x64\.exe$/.test(n));
@@ -230,7 +243,7 @@ function buildLocalFallbackDownloads() {
   if (process.env.GITLAB_BASE && !process.env.GITLAB_BASE.includes('127.0.0.1:9081')) {
     return null;
   }
-  let version = '4.0.3';
+  let version = '5.0.0';
   try {
     const pkgBuf = readLocalRepoFile(['package.json']);
     if (pkgBuf) {
@@ -621,54 +634,30 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/sponsors') {
-    try {
-      const parsed = await cached('sponsors', 300_000, async () => {
-        let text;
-        try {
-          text = await glText(rawFileUrl('assets/sponsors.json'));
-        } catch (glErr) {
-          const localBuf = readLocalRepoFile(['assets', 'sponsors.json']);
-          if (!localBuf) throw glErr;
-          text = localBuf.toString('utf8');
-        }
-        try {
-          return JSON.parse(text);
-        } catch (e) {
-          return { list: [] };
-        }
-      });
-      sendJson(res, 200, parsed);
-    } catch (e) {
-      sendJson(res, 502, { error: 'gitlab_unavailable' });
-    }
+    // 数据由管理后台维护（site/data/sponsors.json）；未维护时回退仓库内置副本。
+    const data = sponsorsStore.publicSponsors();
+    sendJson(res, 200, { success: true, list: data.list, updatedAt: data.updatedAt }, {
+      'Cache-Control': 'no-cache'
+    });
     return;
   }
 
   if (pathname === '/api/donate-qr') {
-    let buf = null;
-    let contentType = 'image/jpeg';
-    try {
-      const upstream = await glFetch(rawFileUrl('assets/donate-qr.jpg'));
-      if (upstream.ok && upstream.body) {
-        contentType = upstream.headers.get('content-type') || 'image/jpeg';
-        buf = Buffer.from(await upstream.arrayBuffer());
-      }
-    } catch (e) {
-      /* 回退本地仓库副本 */
-    }
-    if (!buf) {
-      buf = readLocalRepoFile(['assets', 'donate-qr.jpg']);
-    }
-    if (!buf) {
-      sendJson(res, 404, { error: 'not_found' });
+    // 数据由管理后台维护（site/data/donate-qr.png|jpg）；删除后不再回退内置旧图。
+    const qr = sponsorsStore.readDonateQr();
+    if (!qr) {
+      sendJson(res, 404, { success: false, error: { code: 'NOT_FOUND', message: '赞赏码暂未上传' } }, {
+        'Cache-Control': 'no-cache, no-store, must-revalidate'
+      });
       return;
     }
     res.writeHead(200, {
-      'Content-Type': contentType,
-      'Content-Length': buf.length,
-      'Cache-Control': 'public, max-age=86400'
+      'Content-Type': qr.mime,
+      'Content-Length': qr.buf.length,
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'X-Content-Type-Options': 'nosniff'
     });
-    res.end(buf);
+    res.end(req.method === 'HEAD' ? undefined : qr.buf);
     return;
   }
 
@@ -684,11 +673,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 反馈系统自带 POST / 表单提交，须在方法白名单之前分流；其余路由仍然只读。
+  // 反馈系统、工具商店与管理控制台自带 POST / DELETE / CORS，须在只读方法白名单之前分流。
   try {
     if (await feedback.handle(req, res, pathname)) return;
+    if (await adminApi.handle(req, res, pathname, new URL(req.url, 'http://localhost'))) return;
+    if (await toolsStore.handle(req, res, pathname)) return;
   } catch (e) {
-    console.error('[feedback]', req.method, req.url, e && e.stack ? e.stack : e);
+    console.error('[api]', req.method, req.url, e && e.stack ? e.stack : e);
     if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
     else res.destroy();
     return;
@@ -720,6 +711,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/tools' || pathname === '/tools/') {
+      res.writeHead(302, { Location: pathname === '/tools/' ? '../?page=tools' : '?page=tools' });
+      res.end();
+      return;
+    }
+
     // 网页版聊天：/7fa4-chat/web/（Caddy handle_path 已剥掉 /7fa4-chat 前缀；
     // 用相对重定向 web/ 保证反代子路径下变成 /7fa4-chat/web/ 而非跳回根 /web/）
     if (pathname === '/web') {
@@ -731,6 +728,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname.startsWith('/web/')) {
       serveWeb(req, res, pathname);
+      return;
+    }
+    // 本地直接访问（不经 Caddy）时，网页版产物按 /7fa4-chat/web/ 的绝对路径引用资源；
+    // 把该前缀映射回 /web/，让 `node site/server.js` 打开 http://127.0.0.1:5300/web/ 也能加载完整页面。
+    // 线上 Caddy 已剥离 /7fa4-chat 前缀，不会走到这里，行为不变。
+    if (pathname.startsWith('/7fa4-chat/web/')) {
+      serveWeb(req, res, pathname.slice('/7fa4-chat'.length));
       return;
     }
 

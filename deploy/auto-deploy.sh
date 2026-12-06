@@ -192,7 +192,7 @@ else
   fi
   if [[ "$HAS_WEB_OR_SITE_CHANGE" -eq 1 ]]; then
     # 只要改了网页前端/工具/配置/构建脚本/站点代码，均走统一 site:build + 平滑重启
-    if echo "$CHANGED" | grep -qE '^(src/renderer/|tools/|config/|vite\.config|scripts/|package\.json)'; then
+    if echo "$CHANGED" | grep -qE '^(./|tools/|config/|vite\.config|scripts/|package\.json)'; then
       NEED_WEB_BUILD=1
     fi
     NEED_RESTART=1
@@ -243,7 +243,7 @@ rollback() {
   git reset --hard "$OLD_SHA"
   local rollback_failed=0
   if [[ "$NEED_NPM_INSTALL" -eq 1 ]]; then
-    if ! ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts --no-audit --no-fund; then
+    if ! npm ci --ignore-scripts --no-audit --no-fund; then
       log "ERROR: 回滚阶段 npm ci 失败"
       rollback_failed=1
     fi
@@ -266,8 +266,8 @@ rollback() {
 }
 
 if [[ "$NEED_NPM_INSTALL" -eq 1 ]]; then
-  log "安装依赖 (跳过 Electron 与安装脚本) ..."
-  ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts --no-audit --no-fund || rollback
+  log "安装依赖 (跳过安装脚本) ..."
+  npm ci --ignore-scripts --no-audit --no-fund || rollback
 fi
 
 if [[ "$NEED_WEB_BUILD" -eq 1 ]]; then

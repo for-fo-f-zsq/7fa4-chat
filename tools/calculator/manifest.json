@@ -1,0 +1,25 @@
+{
+  "id": "calculator",
+  "name": "计算器",
+  "summary": "科学计算器：表达式求值、分数、进制转换与历史记录",
+  "description": "科学计算器：支持表达式求值、分数运算、进制转换、阶乘、快速幂、对数、组合排列、gcd/lcm、质因数分解、模逆元与历史记录。",
+  "version": "1.2.0",
+  "author": 991,
+  "authorName": "7FA4 官方",
+  "category": "math",
+  "entry": "index.html",
+  "icon": "fas fa-calculator",
+  "minAppVersion": "4.0.0",
+  "protocolVersion": 1,
+  "singleInstance": true,
+  "background": false,
+  "window": { "width": 520, "height": 680, "minWidth": 360, "minHeight": 500 },
+  "permissions": [],
+  "network": { "enabled": false, "domains": [] },
+  "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
+  "actions": [
+    { "id": "open", "name": "打开计算器", "inputTypes": [] },
+    { "id": "eval", "name": "计算表达式", "inputTypes": ["text"] }
+  ],
+  "changelog": "迁移至独立静态工具包，支持主题实时同步与离线运行。"
+}

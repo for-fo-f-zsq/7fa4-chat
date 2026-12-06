@@ -30,7 +30,7 @@ if (!globalThis.navigator?.userAgent) {
 // ---------- 2. 打包门面 ----------
 const outfile = path.join(os.tmpdir(), `md-facade-${process.pid}-${Date.now()}.mjs`)
 await esbuild.build({
-  entryPoints: [path.join(ROOT, 'src/renderer/src/markdown/index.js')],
+  entryPoints: [path.join(ROOT, 'src/markdown/index.js')],
   bundle: true,
   format: 'esm',
   platform: 'browser',

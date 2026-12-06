@@ -1,0 +1,34 @@
+/*
+ * 桌面窗口外壳（Windows）。
+ *
+ * 圆角策略：交给系统 DWM —— Rust 侧 `apply_window_frame()` 在 Win11 上调
+ * `DWMWA_WINDOW_CORNER_PREFERENCE = ROUND`，由系统决定圆角半径并自动裁剪窗口；
+ * Win10 没有该属性，窗口保持直角，与 Win10 系统应用一致。
+ *
+ * 这里只负责 1px 内描边（border），不裁窗口：不使用「窗口透明 + CSS 圆角」方案，
+ * 因为透明 WebView2 窗口在部分环境（远程/锁屏/旧显卡驱动）会整窗不参与桌面合成，
+ * 内容不可见，风险高于收益。
+ *
+ * 半径取 8px（与 Win11 系统圆角一致）：描边弧线与系统裁剪基本对齐；
+ * Win10 上圆弧显示在窗口内部，四角为页面底色（与内容同色，视觉上仍是圆角）。
+ */
+html.app-frame body {
+  background: var(--surface-0);
+}
+
+html.app-frame #app {
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  background: var(--surface-0);
+}
+
+/* 最大化/贴边时与系统窗口一致：直角、无描边 */
+html.app-frame.is-maximized #app {
+  border-radius: 0;
+  border-color: transparent;
+}
+
+/* Web/移动端不启用（不加 .app-frame） */

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/1",
+  "tauri": {
+    "bundle": {
+      "identifier": "com.forfof.chat7fa4.dev"
+    }
+  }
+}

@@ -2,7 +2,7 @@
  * GeoGebra 工具入口。
  *
  * spec §5 规定：math 工具不挂 MathTool.vue（那个组件依赖 window.__7FA4_WEB__ 与
- * `geo://ggb/` 自定义协议，属于 Electron 内置页的做法），而是一个全屏 iframe 指向
+ * `geo://ggb/` 自定义协议，属于桌面壳内置页的做法），而是一个全屏 iframe 指向
  * 构建产物里的 geogebra/calculator.html。因此这里没有 Vue，只需要桥接客户端
  * （宿主仍可能下发主题 / getEnv，GeoGebra 页面本身在子 frame 里不受影响）。
  *

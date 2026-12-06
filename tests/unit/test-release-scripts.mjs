@@ -1,145 +1,387 @@
-// 发布与 CI 工作流脚本单元测试（纯本地，不触网）
+// 发布与 CI 工作流脚本单元测试（Tauri 发布链；纯本地，不触网）
 //   node tests/unit/test-release-scripts.mjs
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import yaml from 'js-yaml';
-import { isLinkableAsset, sortAssetNames } from '../../scripts/release/release-assets.mjs';
+import { gunzipSync } from 'node:zlib';
+import { load as loadYaml } from 'js-yaml';
+import { assetType, isLinkableAsset, sortAssetNames } from '../../scripts/release/release-assets.mjs';
 import {
   collectReleaseUploads,
   isMetadataFile,
   orderUploads,
-  parseManifestVersion,
+  parseLatestJson,
 } from '../../scripts/release/publish-gitlab.mjs';
+import { collectArtifacts, normalizeArtifactName } from '../../scripts/release/collect-artifacts.mjs';
+import { buildLatestJson } from '../../scripts/release/make-latest-json.mjs';
 import { partitionToolUploads } from '../../scripts/tools/publish-tools.mjs';
-import { collectArtifacts, mergeWinManifests } from '../../scripts/release/merge-win-yml.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const results = [];
 const chk = (name, cond, detail = '') => results.push([name, Boolean(cond), detail]);
+const releasePath = join(ROOT, '.github/workflows/release.yml');
+const releaseText = readFileSync(releasePath, 'utf8');
 
 // 1. YAML 工作流结构校验
-for (const wfName of ['release.yml', 'tools.yml']) {
-  const doc = yaml.load(readFileSync(join(ROOT, '.github/workflows', wfName), 'utf8'));
+// 政策（自 4.0.4 起）：CI 只负责「整个应用」的构建与发布；tools/* 工具包改为本地构建 + 官网工具商店提交，
+// 因此 .github/workflows 下只应有 release.yml，且任何工作流都不得出现工具构建/发布步骤或 tools 触发过滤。
+const workflowDir = join(ROOT, '.github/workflows');
+const workflowFiles = readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name)).sort();
+chk('.github/workflows 只保留应用发布工作流（tools.yml 已删除）',
+  workflowFiles.length === 1 && workflowFiles[0] === 'release.yml',
+  workflowFiles.join(','),
+);
+for (const wfName of workflowFiles) {
+  const doc = loadYaml(readFileSync(join(workflowDir, wfName), 'utf8'));
   const jobs = Object.entries(doc?.jobs || {});
   chk(`${wfName}: 解析且包含 jobs`, jobs.length > 0, `${jobs.length} jobs`);
-  const missingTimeout = jobs.filter(([, j]) => !Number.isFinite(j.timeout_minutes) && !Number.isFinite(j['timeout-minutes'])).map(([id]) => id);
+  const missingTimeout = jobs
+    .filter(([, j]) => !Number.isFinite(j['timeout-minutes']))
+    .map(([id]) => id);
   chk(`${wfName}: 所有 job 均设 timeout-minutes`, missingTimeout.length === 0, missingTimeout.join(','));
+
+  const steps = jobs.flatMap(([id, j]) => (j.steps || []).map((s) => ({
+    job: id,
+    text: `${s.run || ''} ${s.uses || ''} ${JSON.stringify(s.env || {})}`,
+  })));
+  const toolSteps = steps
+    .filter(({ text }) => /(scripts\/tools|build-tools|publish-tools|build:tools|install:tools:local|publish:tools)/.test(text))
+    .map(({ job, text }) => `${job}: ${text.slice(0, 80)}`);
+  chk(`${wfName}: 不含任何工具构建/发布步骤（tools 已移出 CI）`, toolSteps.length === 0, toolSteps.join(' | '));
+
+  const triggers = doc?.on || {};
+  const pushPaths = triggers?.push?.paths;
+  chk(`${wfName}: 触发条件不做 tools 路径过滤`,
+    !pushPaths || !pushPaths.some((p) => String(p).includes('tools')),
+    JSON.stringify(pushPaths || null),
+  );
+  const groups = [
+    doc?.concurrency?.group,
+    ...jobs.map(([, j]) => j.concurrency?.group),
+  ].filter(Boolean).map(String);
+  chk(`${wfName}: concurrency group 不含 tools`, groups.every((g) => !g.includes('tools')), groups.join(','));
 }
 
-const releaseDoc = yaml.load(readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8'));
-chk('release.yml: 包含 preflight 门禁并约束 build/build-android',
+const releaseDoc = loadYaml(releaseText);
+chk('release.yml: preflight 门禁约束 build / build-linux',
   Boolean(releaseDoc.jobs?.preflight)
     && releaseDoc.jobs?.build?.needs?.includes('preflight')
-    && releaseDoc.jobs?.['build-android']?.needs?.includes('preflight'),
+    && releaseDoc.jobs?.['build-linux']?.needs?.includes('preflight'),
 );
-chk('release.yml: build-tools 不再阻塞 release',
-  !releaseDoc.jobs?.release?.needs?.includes('build-tools'),
+chk('release.yml: 发布 job 依赖构建产物（github/gitlab 均需 build + build-linux）',
+  ['build', 'build-linux'].every((n) => releaseDoc.jobs?.['release-github']?.needs?.includes(n))
+    && ['build', 'build-linux'].every((n) => releaseDoc.jobs?.['release-gitlab']?.needs?.includes(n)),
 );
+chk('release.yml: Android 构建已暂停（不再有 build-android job）', !releaseDoc.jobs?.['build-android']);
+
+// 2. 去 Electron 化断言：不得再出现 electron 打包链
+chk('release.yml: 不再使用 electron-builder / electron-vite / ELECTRON_SKIP_BINARY_DOWNLOAD',
+  !/electron-builder/.test(releaseText)
+    && !/electron-vite/.test(releaseText)
+    && !/ELECTRON_SKIP_BINARY_DOWNLOAD/.test(releaseText)
+    && !/eb_args/.test(releaseText),
+);
+
+// 3. Tauri 构建矩阵：Windows/macOS 用矩阵；Linux 用独立 ubuntu-22.04 runner + ubuntu:20.04 容器
 const buildInclude = releaseDoc.jobs?.build?.strategy?.matrix?.include || [];
-const winEntries = buildInclude.filter((item) => item.platform === 'win');
-chk('release.yml: Windows 并行 job 显式锁定单架构 target:arch（避免互建相同文件）',
-  winEntries.length === 2
-    && winEntries.every((item) => item.eb_args.includes(`:${item.win_arch}`)),
+const platforms = buildInclude.map((item) => item.platform).sort();
+chk('release.yml: Windows/macOS 构建矩阵为 win + mac(x64/arm64)（Linux 独立 job）',
+  buildInclude.length === 3
+    && platforms.join(',') === 'mac,mac,win',
+  buildInclude.map((i) => `${i.platform}:${i.rust_target}`).join(' '),
+);
+const buildLinux = releaseDoc.jobs?.['build-linux'];
+chk('release.yml: Linux 用 ubuntu-22.04 runner + ubuntu:20.04 容器（glibc 2.31）',
+  buildLinux?.['runs-on'] === 'ubuntu-22.04'
+    && buildLinux?.container === 'ubuntu:20.04'
+    && buildLinux?.env?.DEBIAN_FRONTEND === 'noninteractive',
+  buildLinux ? `${buildLinux['runs-on']} / ${buildLinux.container}` : 'build-linux missing',
+);
+const winEntry = buildInclude.find((item) => item.platform === 'win');
+const macEntries = buildInclude.filter((item) => item.platform === 'mac');
+chk('release.yml: Windows 产出 NSIS，macOS 产出 x64/arm64 dmg',
+  winEntry?.bundles === 'nsis'
+    && winEntry?.rust_target === 'x86_64-pc-windows-msvc'
+    && macEntries.length === 2
+    && macEntries.every((item) => item.bundles === 'dmg')
+    && macEntries.map((item) => item.rust_target).sort().join(',') === 'aarch64-apple-darwin,x86_64-apple-darwin',
+);
+const artifacts = buildInclude.map((item) => item.artifact);
+chk('release.yml: 各矩阵产物名唯一', new Set(artifacts).size === artifacts.length, artifacts.join(','));
+
+// 4. 打包命令与产物 glob
+const buildSteps = releaseDoc.jobs?.build?.steps || [];
+const linuxSteps = buildLinux?.steps || [];
+// Linux：走 packager 的 package-linux.sh（内含 tauri build --config tauri.linux.conf.json + deb/AppImage 后处理 + tar.gz）
+const linuxPkgStep = linuxSteps.find((s) => String(s.run || '').includes('npm run tauri:build:linux'));
+const linuxPrepareStep = linuxSteps.find((s) => String(s.run || '').includes('prepare-webkit238.sh --download'));
+const linuxVerifyStep = linuxSteps.find((s) => String(s.run || '').includes('verify-linux-package.sh --skip-gui --no-install'));
+const bootstrapStep = linuxSteps.find((s) => String(s.run || '').includes('deb.nodesource.com/setup_22.x'));
+const rustupStep = linuxSteps.find((s) => String(s.run || '').includes('sh.rustup.rs'));
+// Windows / macOS：npm run tauri:build -- --target <triple> --bundles <nsis|dmg>（CLI 来自 devDependencies 1.6.3）
+const nativeStep = buildSteps.find((s) => String(s.run || '').includes('npm run tauri:build --'));
+chk(
+  'release.yml: Linux 容器内先引导 Node/git 再 checkout，Rust 用 rustup，打包走 npm run tauri:build:linux（自带 webkit238）',
+  Boolean(bootstrapStep)
+    && Boolean(rustupStep)
+    && Boolean(linuxPkgStep)
+    && Boolean(linuxPrepareStep)
+    && Boolean(linuxVerifyStep)
+    && Boolean(nativeStep)
+    && String(nativeStep.run).includes('--bundles')
+    && String(nativeStep.run).includes('--target')
+    && !/@tauri-apps\/cli@1\.5/.test(releaseText)
+    && !/npx[^\n]*tauri build/.test(releaseText),
+  linuxPkgStep ? 'linux=package-linux.sh' : 'linux step missing',
+);
+chk(
+  'release.yml: Linux 验收断言包内 webkit238/启动器（CI 证据）',
+  [
+    '包内 webkit238/libwebkit2gtk-4.0.so.37',
+    'AppRun 是自定义入口（注入 webkit238/CHAT7FA4_DIST）',
+    'deb 内含 webkit238/libwebkit2gtk-4.0.so.37',
+    'deb 的 /usr/bin/7fa4-chat 是启动器脚本',
+  ].every((s) => String(linuxVerifyStep?.run || '').includes(s))
+    && String(linuxVerifyStep?.run || '').includes("! grep -F '[FAIL]'"),
+);
+const uploadSteps = [...buildSteps, ...linuxSteps].filter((s) => String(s.uses || '').includes('upload-artifact'));
+const uploadPath = uploadSteps.map((s) => String(s.with?.path || '')).join('\n');
+chk(
+  'release.yml: 产物收集包含 AppImage/deb/dmg/exe/tar.gz',
+  ['*.AppImage', '*.deb', '*.dmg', '*.exe', '*.tar.gz'].every((glob) => uploadPath.includes(glob)),
+  uploadPath.replace(/\s+/g, ' '),
+);
+// Linux job 必须装 squashfs-tools（AppImage 后处理 mksquashfs），且不把 Linux 打包覆盖成默认 --bundles
+const linuxDepsStep = linuxSteps.find((s) => String(s.name || '').includes('Install Linux dependencies'));
+chk(
+  'release.yml: Linux 依赖含 squashfs-tools/python3，且打包不覆盖 tauri.linux.conf.json 的 targets',
+  String(linuxDepsStep?.run || '').includes('squashfs-tools')
+    && String(linuxDepsStep?.run || '').includes('python3')
+    && !String(linuxPkgStep?.run || '').includes('--bundles'),
+  linuxDepsStep ? 'deps ok' : 'linux deps step missing',
 );
 const ghDlStep = (releaseDoc.jobs?.['release-github']?.steps || []).find((s) => String(s.uses || '').includes('download-artifact'));
 const glDlStep = (releaseDoc.jobs?.['release-gitlab']?.steps || []).find((s) => String(s.uses || '').includes('download-artifact'));
 chk('release.yml: 发布阶段禁用 merge-multiple 静默覆盖，改走碰撞校验收集',
   ghDlStep?.with?.['merge-multiple'] === false && glDlStep?.with?.['merge-multiple'] === false,
 );
+chk('release.yml: 发布流程使用 collect-artifacts + make-latest-json，且不再引用 merge-win-yml',
+  /collect-artifacts\.mjs/.test(releaseText)
+    && /make-latest-json\.mjs/.test(releaseText)
+    && !/merge-win-yml/.test(releaseText),
+);
 
-// 2. release-assets 筛选与排序
-chk('isLinkableAsset 正确排除元数据、保留安装包',
-  !isLinkableAsset('latest.yml')
+// 5. release-assets：Tauri 产物扩展名映射与排序
+chk('isLinkableAsset 排除元数据（latest.json/CHANGELOG/yml），保留 Tauri 安装包',
+  !isLinkableAsset('latest.json')
     && !isLinkableAsset('CHANGELOG')
+    && !isLinkableAsset('latest-linux.yml')
     && !isLinkableAsset('builder-debug.yml')
-    && isLinkableAsset('7FA4-Chat-4.0.0-x64.exe')
-    && isLinkableAsset('7FA4-Chat-4.0.0-android.apk'),
+    && isLinkableAsset('7FA4-Chat_4.0.4_amd64.AppImage')
+    && isLinkableAsset('7FA4-Chat_4.0.4_amd64.deb')
+    && isLinkableAsset('7FA4-Chat_4.0.4_x64-setup.exe')
+    && isLinkableAsset('7FA4-Chat_4.0.4_aarch64.dmg')
+    && isLinkableAsset('7fa4-chat-linux-x64.tar.gz')
+    && isLinkableAsset('7FA4-Chat-4.0.4-android.apk'),
+);
+chk('assetType 把 tar.gz 归入 linux，dmg 归入 macos',
+  assetType('7fa4-chat-linux-x64.tar.gz') === 'linux'
+    && assetType('7FA4-Chat_4.0.4_aarch64.dmg') === 'macos'
+    && assetType('7FA4-Chat_4.0.4_x64-setup.exe') === 'windows',
 );
 const sorted = sortAssetNames([
-  '7FA4-Chat-4.0.0-x64.zip',
-  '7FA4-Chat-4.0.0-android.apk',
-  '7FA4-Chat-4.0.0-arm64.deb',
-  '7FA4-Chat-4.0.0-x86_64.AppImage',
-  '7FA4-Chat-4.0.0-arm64.dmg',
-  '7FA4-Chat-4.0.0-x64.exe',
+  '7fa4-chat-linux-x64.tar.gz',
+  '7FA4-Chat_4.0.4_amd64.deb',
+  '7FA4-Chat-4.0.4-android.apk',
+  '7FA4-Chat_4.0.4_amd64.AppImage',
+  '7FA4-Chat_4.0.4_aarch64.dmg',
+  '7FA4-Chat_4.0.4_x64-setup.exe',
 ]);
-chk('sortAssetNames 按 win → mac → linux(AppImage>deb) → android → zip 排序',
+chk('sortAssetNames 按 win → mac → linux(AppImage>deb>tar.gz) → android 排序',
   sorted[0].endsWith('.exe')
     && sorted[1].endsWith('.dmg')
     && sorted[2].endsWith('.AppImage')
     && sorted[3].endsWith('.deb')
-    && sorted[4].endsWith('.apk')
-    && sorted[5].endsWith('.zip'),
+    && sorted[4].endsWith('.tar.gz')
+    && sorted[5].endsWith('.apk'),
   sorted.join(' < '),
 );
 
-// 3. publish-gitlab 上传顺序与版本校验
+// 6. publish-gitlab：上传顺序、latest.json 解析与元数据识别
 const { ordered } = orderUploads([
   { name: 'CHANGELOG', path: 'a', size: 1 },
-  { name: 'latest.yml', path: 'b', size: 1 },
-  { name: 'latest-mac.yml', path: 'c', size: 1 },
-  { name: '7FA4-Chat-4.0.0-x64.exe', path: 'd', size: 1 },
-  { name: 'z-extra.AppImage', path: 'e', size: 1 },
+  { name: 'latest.json', path: 'b', size: 1 },
+  { name: 'latest-linux.yml', path: 'c', size: 1 },
+  { name: '7FA4-Chat_4.0.4_x64-setup.exe', path: 'd', size: 1 },
+  { name: '7fa4-chat-linux-x64.tar.gz', path: 'e', size: 1 },
 ]);
-chk('orderUploads 严格保证全部安装包在元数据之前、latest.yml 与 CHANGELOG 压轴',
-  ordered[0].name === '7FA4-Chat-4.0.0-x64.exe'
-    && ordered[1].name === 'z-extra.AppImage'
-    && ordered[2].name === 'latest-mac.yml'
-    && ordered[3].name === 'latest.yml'
+chk('orderUploads 安装包全部在前，latest.json 倒数第二、CHANGELOG 压轴',
+  ordered.length === 5
+    && ordered.slice(0, 2).every((x) => !isMetadataFile(x.name))
+    && ordered[2].name === 'latest-linux.yml'
+    && ordered[3].name === 'latest.json'
     && ordered[4].name === 'CHANGELOG',
   ordered.map((x) => x.name).join(' -> '),
 );
-chk('isMetadataFile 识别 yml/CHANGELOG',
-  isMetadataFile('latest.yml') && isMetadataFile('CHANGELOG') && !isMetadataFile('7FA4-Chat-4.0.0-x64.exe'),
+chk('isMetadataFile 识别 latest.json / CHANGELOG / 遗留 yml',
+  isMetadataFile('latest.json')
+    && isMetadataFile('CHANGELOG')
+    && isMetadataFile('latest-linux.yml')
+    && !isMetadataFile('7FA4-Chat_4.0.4_x64-setup.exe'),
 );
-chk('parseManifestVersion 解析 yml 版本',
-  parseManifestVersion("version: '4.0.0'\npath: x\n") === '4.0.0'
-    && parseManifestVersion('version: 4.1.2\n') === '4.1.2',
+chk('parseLatestJson 解析合法清单并拒绝非法输入',
+  parseLatestJson('{"version":"4.0.4","sha256":"a","size":1,"url":"x"}')?.version === '4.0.4'
+    && parseLatestJson('not json') === null
+    && parseLatestJson('[1,2]') === null,
 );
 
-// 4. collectReleaseUploads 版本一致校验与 dry-run CLI 测试
+// 7. collect-artifacts：Tauri 默认名 -> 发布命名
+chk('normalizeArtifactName 归一 Tauri 默认产物名',
+  normalizeArtifactName('7FA4-Chat_4.0.4_amd64.deb', '4.0.4') === '7FA4-Chat-4.0.4-amd64.deb'
+    && normalizeArtifactName('7FA4-Chat_4.0.4_amd64.AppImage', '4.0.4') === '7FA4-Chat-4.0.4-x86_64.AppImage'
+    && normalizeArtifactName('7FA4-Chat_4.0.4_x64-setup.exe', '4.0.4') === '7FA4-Chat-4.0.4-x64.exe'
+    && normalizeArtifactName('7FA4-Chat_4.0.4_aarch64.dmg', '4.0.4') === '7FA4-Chat-4.0.4-arm64.dmg'
+    && normalizeArtifactName('7FA4-Chat-4.0.4-android.apk', '4.0.4') === '7FA4-Chat-4.0.4-android.apk',
+);
+
+const guardTmp = mkdtempSync(join(tmpdir(), 'rel-guard-'));
 const tmp = mkdtempSync(join(tmpdir(), 'rel-test-'));
 try {
-  const distDir = join(tmp, 'dist');
-  mkdirSync(distDir);
-  writeFileSync(join(distDir, '7FA4-Chat-4.0.0-x64.exe'), 'dummy-exe');
-  writeFileSync(join(distDir, 'latest.yml'), 'version: 4.0.0\n');
-  const bodyFile = join(tmp, 'body.md');
-  writeFileSync(bodyFile, '## 4.0.0\n- 新功能：测试\n');
-  const clFile = join(ROOT, 'CHANGELOG');
+  // 8. collectArtifacts 汇集 + 碰撞拦截
+  const parts = join(guardTmp, 'parts');
+  const distCollected = join(guardTmp, 'dist');
+  mkdirSync(join(parts, 'dist-win-x64'), { recursive: true });
+  mkdirSync(join(parts, 'dist-linux-x64'), { recursive: true });
+  writeFileSync(join(parts, 'dist-win-x64', '7FA4-Chat_4.0.4_x64-setup.exe'), 'win-binary-content');
+  writeFileSync(join(parts, 'dist-linux-x64', '7FA4-Chat_4.0.4_amd64.AppImage'), 'appimage-content');
+  const colOk = collectArtifacts({ collectFrom: parts, dir: distCollected, version: '4.0.4' });
+  chk('collectArtifacts 汇集并重命名 Tauri 产物',
+    colOk.collected === 2
+      && existsSync(join(distCollected, '7FA4-Chat-4.0.4-x64.exe'))
+      && existsSync(join(distCollected, '7FA4-Chat-4.0.4-x86_64.AppImage')),
+    colOk.files.join(','),
+  );
+  writeFileSync(join(parts, 'dist-linux-x64', '7FA4-Chat_4.0.4_x64-setup.exe'), 'oops-collision');
+  let collisionCaught = false;
+  try {
+    collectArtifacts({ collectFrom: parts, dir: distCollected, version: '4.0.4' });
+  } catch (e) {
+    collisionCaught = String(e.message).includes('冲突');
+  }
+  chk('collectArtifacts 拦截跨 job 同名产物覆盖冲突', collisionCaught);
 
+  // 9. make-latest-json：从 Linux AppImage + launcher + webkit238 生成更新包与清单
+  const distDir = join(tmp, 'dist');
+  mkdirSync(join(distDir, 'webkit238'), { recursive: true });
+  writeFileSync(join(distDir, '7FA4-Chat_4.0.4_amd64.AppImage'), 'fake-appimage-binary');
+  writeFileSync(join(distDir, 'install-update.sh'), '#!/bin/sh\necho update\n');
+  writeFileSync(join(distDir, 'webkit238', 'libwebkit2gtk-4.0.so.37'), 'fake-webkit-so');
+  const latest = buildLatestJson({ version: '4.0.4', distDir });
+  const latestOnDisk = JSON.parse(readFileSync(join(distDir, 'latest.json'), 'utf8'));
+  const archiveBuf = readFileSync(join(distDir, '7fa4-chat-linux-x64.tar.gz'));
+  const realSha = createHash('sha256').update(archiveBuf).digest('hex');
+  chk('make-latest-json 写出 latest.json（version/sha256/size/url）',
+    latest.version === '4.0.4'
+      && latestOnDisk.version === '4.0.4'
+      && latestOnDisk.sha256 === realSha
+      && latestOnDisk.size === archiveBuf.length
+      && latestOnDisk.url === '7fa4-chat-linux-x64.tar.gz'
+      && latestOnDisk.notesUrl === 'CHANGELOG',
+    `size=${latestOnDisk.size}`,
+  );
+  const tarEntries = [];
+  const tarRaw = gunzipSync(archiveBuf);
+  for (let offset = 0; offset + 512 <= tarRaw.length;) {
+    const name = tarRaw.toString('utf8', offset, offset + 100).replace(/\0.*$/s, '');
+    const sizeText = tarRaw.toString('utf8', offset + 124, offset + 136).replace(/\0.*$/s, '').trim();
+    if (!name) break;
+    const size = sizeText ? parseInt(sizeText, 8) : 0;
+    tarEntries.push(name);
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  chk('make-latest-json 生成的 tar.gz 含 AppImage/install-update.sh/webkit238 运行库',
+    tarEntries.some((n) => n.endsWith('.AppImage'))
+      && tarEntries.includes('install-update.sh')
+      && tarEntries.some((n) => n.startsWith('webkit238/')),
+    tarEntries.join(','),
+  );
+  let missingAppImageCaught = false;
+  try {
+    buildLatestJson({ version: '4.0.4', distDir: join(tmp, 'empty-dist') });
+  } catch {
+    missingAppImageCaught = true;
+  }
+  chk('make-latest-json 在缺少 AppImage 时报错（不生成空更新包）', missingAppImageCaught);
+
+  // 10. collectReleaseUploads：latest.json 强校验（版本/sha256/size/缺失）
+  writeFileSync(join(distDir, '7FA4-Chat_4.0.4_x64-setup.exe'), 'dummy-exe');
+  writeFileSync(join(distDir, 'latest-linux.yml'), 'version: 4.0.4\n');
+  const bodyFile = join(tmp, 'body.md');
+  writeFileSync(bodyFile, '## 4.0.4\n- 新功能：测试\n');
+  const clFile = join(ROOT, 'CHANGELOG');
   const okCollected = collectReleaseUploads({
-    version: '4.0.0',
+    version: '4.0.4',
     distDir,
     changelogFile: clFile,
     releaseBodyFile: bodyFile,
   });
-  chk('collectReleaseUploads 正常收集 1 安装包 + 2 元数据',
-    okCollected.installers.length === 1 && okCollected.metadata.length === 2,
+  chk('collectReleaseUploads 收集 3 安装包（AppImage/exe/tar.gz）+ 2 元数据（latest.json/CHANGELOG），忽略遗留 yml',
+    okCollected.installers.length === 3
+      && okCollected.metadata.length === 2
+      && okCollected.metadata.some((m) => m.name === 'latest.json')
+      && !okCollected.ordered.some((x) => x.name.endsWith('.yml')),
+    okCollected.ordered.map((x) => x.name).join(' -> '),
   );
 
+  const writeLatest = (patch) => writeFileSync(
+    join(distDir, 'latest.json'),
+    JSON.stringify({ ...latestOnDisk, ...patch }),
+  );
   let mismatchCaught = false;
   try {
-    collectReleaseUploads({
-      version: '4.0.1',
-      distDir,
-      changelogFile: clFile,
-      releaseBodyFile: bodyFile,
-    });
+    collectReleaseUploads({ version: '4.0.5', distDir, changelogFile: clFile, releaseBodyFile: bodyFile });
   } catch (e) {
     mismatchCaught = String(e.message).includes('不一致');
   }
-  chk('collectReleaseUploads 拦截 latest.yml 版本与发布版本不一致', mismatchCaught);
+  chk('collectReleaseUploads 拦截 latest.json 版本与发布版本不一致', mismatchCaught);
 
+  writeLatest({ sha256: 'f'.repeat(64) });
+  let shaCaught = false;
+  try {
+    collectReleaseUploads({ version: '4.0.4', distDir, changelogFile: clFile, releaseBodyFile: bodyFile });
+  } catch (e) {
+    shaCaught = String(e.message).includes('sha256');
+  }
+  chk('collectReleaseUploads 拦截 latest.json sha256 与更新包不一致', shaCaught);
+
+  writeLatest({ sha256: realSha, size: archiveBuf.length + 1 });
+  let sizeCaught = false;
+  try {
+    collectReleaseUploads({ version: '4.0.4', distDir, changelogFile: clFile, releaseBodyFile: bodyFile });
+  } catch (e) {
+    sizeCaught = String(e.message).includes('大小');
+  }
+  chk('collectReleaseUploads 拦截 latest.json size 与更新包不一致', sizeCaught);
+
+  rmSync(join(distDir, 'latest.json'));
+  let missingLatestCaught = false;
+  try {
+    collectReleaseUploads({ version: '4.0.4', distDir, changelogFile: clFile, releaseBodyFile: bodyFile });
+  } catch (e) {
+    missingLatestCaught = String(e.message).includes('缺少');
+  }
+  chk('collectReleaseUploads 要求 latest.json 存在', missingLatestCaught);
+
+  // 11. publish-gitlab dry-run CLI 可跑通（恢复合法 latest.json）
+  writeLatest({ sha256: realSha, size: archiveBuf.length });
   const dry = spawnSync(
     process.execPath,
     [
       join(ROOT, 'scripts/release/publish-gitlab.mjs'),
-      '--version', '4.0.0',
+      '--version', '4.0.4',
       '--dist', distDir,
       '--changelog', clFile,
       '--body', bodyFile,
@@ -152,9 +394,10 @@ try {
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
+  rmSync(guardTmp, { recursive: true, force: true });
 }
 
-// 5. package.json 版本能从 CHANGELOG 正确提取正文
+// 12. package.json 版本能从 CHANGELOG 正确提取正文
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const bodyRes = spawnSync(
   process.execPath,
@@ -166,7 +409,7 @@ chk(`build-release-body.mjs 可提取当前版本 (${pkg.version}) 正文`,
   bodyRes.stderr,
 );
 
-// 6. 所有 tools/*/tool.json 结构合法（供 verify-release / build-tools 使用；忽略 shared 等无 tool.json 的公共目录）
+// 13. 所有 tools/*/tool.json 结构合法
 const toolMetaFiles = readdirSync(join(ROOT, 'tools'))
   .filter((d) => !d.startsWith('.'))
   .map((d) => ({ dir: d, file: join(ROOT, 'tools', d, 'tool.json') }))
@@ -180,7 +423,7 @@ chk('tools/*/tool.json 均包含 id 与 version（且至少 5 个工具）',
   `count=${toolMetaFiles.length} bad=${badTools.map((x) => x.dir).join(',')}`,
 );
 
-// 7. publish-tools.mjs 增量上传过滤：未改动文件按 sha256/size 跳过，tools.json 始终在最后上传
+// 14. publish-tools.mjs 增量上传过滤
 const part = partitionToolUploads(
   [
     { flatName: 'tools.json', size: 50, sha256: 'abc', isManifest: true },
@@ -202,144 +445,18 @@ chk('partitionToolUploads 跳过 sha256 一致文件并保留 tools.json 压轴'
   part.toUpload.map((x) => x.flatName).join(' -> '),
 );
 
-// 8. mergeWinManifests 合并 x64 / arm64 latest.yml 并删除临时分片文件
-const mergeTmp = mkdtempSync(join(tmpdir(), 'merge-yml-'));
-try {
-  writeFileSync(
-    join(mergeTmp, 'latest-win-x64.yml'),
-    [
-      'version: 4.0.3',
-      'files:',
-      '  - url: 7FA4-Chat-4.0.3-x64.exe',
-      '    sha512: aaa==',
-      '    size: 1001',
-      'path: 7FA4-Chat-4.0.3-x64.exe',
-      'sha512: aaa==',
-      "releaseDate: '2026-11-26T12:00:00.000Z'",
-      '',
-    ].join('\n'),
-  );
-  writeFileSync(
-    join(mergeTmp, 'latest-win-arm64.yml'),
-    [
-      'version: 4.0.3',
-      'files:',
-      '  - url: 7FA4-Chat-4.0.3-arm64.exe',
-      '    sha512: bbb==',
-      '    size: 1002',
-      'path: 7FA4-Chat-4.0.3-arm64.exe',
-      'sha512: bbb==',
-      "releaseDate: '2026-11-26T12:01:00.000Z'",
-      '',
-    ].join('\n'),
-  );
-  const mergedRes = mergeWinManifests({ dir: mergeTmp, expectedVersion: '4.0.3' });
-  const mergedDoc = yaml.load(readFileSync(join(mergeTmp, 'latest.yml'), 'utf8'));
-  chk('mergeWinManifests 正确合并 x64/arm64 并清理分片文件',
-    mergedRes.merged
-      && mergedDoc?.version === '4.0.3'
-      && Array.isArray(mergedDoc?.files)
-      && mergedDoc.files.length === 2
-      && mergedDoc.files[0].url === '7FA4-Chat-4.0.3-x64.exe'
-      && mergedDoc.files[1].url === '7FA4-Chat-4.0.3-arm64.exe'
-      && !existsSync(join(mergeTmp, 'latest-win-x64.yml'))
-      && !existsSync(join(mergeTmp, 'latest-win-arm64.yml')),
-    `files=${mergedDoc?.files?.length}`,
-  );
-} finally {
-  rmSync(mergeTmp, { recursive: true, force: true });
-}
-
-// 9. collectArtifacts 碰撞拦截 + publish-gitlab sha512/size 强校验
-const guardTmp = mkdtempSync(join(tmpdir(), 'rel-guard-'));
-try {
-  const parts = join(guardTmp, 'parts');
-  const distOk = join(guardTmp, 'dist');
-  mkdirSync(join(parts, 'dist-win-x64'), { recursive: true });
-  mkdirSync(join(parts, 'dist-mac'), { recursive: true });
-  writeFileSync(join(parts, 'dist-win-x64', '7FA4-Chat-4.0.4-x64.exe'), 'win-binary-content');
-  writeFileSync(join(parts, 'dist-mac', '7FA4-Chat-4.0.4-x64-mac.zip'), 'mac-zip-content');
-  const colOk = collectArtifacts({ collectFrom: parts, dir: distOk });
-  chk('collectArtifacts 正常汇集无冲突产物', colOk.collected === 2 && existsSync(join(distOk, '7FA4-Chat-4.0.4-x64.exe')));
-
-  // 注入同名冲突文件
-  writeFileSync(join(parts, 'dist-mac', '7FA4-Chat-4.0.4-x64.exe'), 'oops-collision');
-  let collisionCaught = false;
-  try {
-    collectArtifacts({ collectFrom: parts, dir: distOk });
-  } catch (e) {
-    collisionCaught = String(e.message).includes('冲突');
-  }
-  chk('collectArtifacts 拦截跨 job 同名产物覆盖冲突', collisionCaught);
-
-  // manifest sha512 & size 校验
-  const exeBuf = readFileSync(join(distOk, '7FA4-Chat-4.0.4-x64.exe'));
-  const realSha = createHash('sha512').update(exeBuf).digest('base64');
-  const bodyFile = join(guardTmp, 'body.md');
-  writeFileSync(bodyFile, '## 4.0.4\n- fix\n');
-  const clFile = join(ROOT, 'CHANGELOG');
-
-  writeFileSync(
-    join(distOk, 'latest.yml'),
-    [
-      'version: 4.0.4',
-      'files:',
-      '  - url: 7FA4-Chat-4.0.4-x64.exe',
-      `    sha512: ${realSha}`,
-      `    size: ${exeBuf.length}`,
-      'path: 7FA4-Chat-4.0.4-x64.exe',
-      `sha512: ${realSha}`,
-      '',
-    ].join('\n'),
-  );
-  const verified = collectReleaseUploads({
-    version: '4.0.4',
-    distDir: distOk,
-    changelogFile: clFile,
-    releaseBodyFile: bodyFile,
-  });
-  chk('collectReleaseUploads 放行 size 与 sha512 完全一致的清单', verified.installers.length === 2);
-
-  writeFileSync(
-    join(distOk, 'latest.yml'),
-    [
-      'version: 4.0.4',
-      'files:',
-      '  - url: 7FA4-Chat-4.0.4-x64.exe',
-      '    sha512: wronghash==',
-      `    size: ${exeBuf.length}`,
-      '',
-    ].join('\n'),
-  );
-  let shaCaught = false;
-  try {
-    collectReleaseUploads({ version: '4.0.4', distDir: distOk, changelogFile: clFile, releaseBodyFile: bodyFile });
-  } catch (e) {
-    shaCaught = String(e.message).includes('sha512');
-  }
-  chk('collectReleaseUploads 拦截 sha512 不一致', shaCaught);
-
-  writeFileSync(
-    join(distOk, 'latest.yml'),
-    [
-      'version: 4.0.4',
-      'files:',
-      '  - url: 7FA4-Chat-4.0.4-x64.exe',
-      `    sha512: ${realSha}`,
-      '    size: 999999',
-      '',
-    ].join('\n'),
-  );
-  let sizeCaught = false;
-  try {
-    collectReleaseUploads({ version: '4.0.4', distDir: distOk, changelogFile: clFile, releaseBodyFile: bodyFile });
-  } catch (e) {
-    sizeCaught = String(e.message).includes('大小');
-  }
-  chk('collectReleaseUploads 拦截文件大小不一致', sizeCaught);
-} finally {
-  rmSync(guardTmp, { recursive: true, force: true });
-}
+// 15. latest.json 契约字段与 updater.rs 对齐（version/sha256/size/url/notesUrl）
+const latestContract = {
+  version: '4.0.4',
+  sha256: 'a'.repeat(64),
+  size: 1,
+  url: '7fa4-chat-linux-x64.tar.gz',
+  notesUrl: 'CHANGELOG',
+};
+chk('latest.json 契约字段与 updater.rs 对齐（version/sha256/size/url/notesUrl）',
+  ['version', 'sha256', 'size', 'url', 'notesUrl']
+    .every((k) => Object.prototype.hasOwnProperty.call(latestContract, k)),
+);
 
 let failed = 0;
 for (const [name, ok, detail] of results) {

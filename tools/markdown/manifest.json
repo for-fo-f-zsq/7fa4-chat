@@ -1,0 +1,25 @@
+{
+  "id": "markdown",
+  "name": "Markdown 编辑",
+  "summary": "Markdown 编写预览、公式表情与导出 HTML / PNG",
+  "description": "Markdown 编写与实时预览；支持 KaTeX 数学公式、表情、大纲目录、查找替换、打开/保存文件与导出 HTML / PNG 图片。",
+  "version": "1.2.0",
+  "author": 991,
+  "authorName": "7FA4 官方",
+  "category": "writing",
+  "entry": "index.html",
+  "icon": "fas fa-file-lines",
+  "minAppVersion": "4.0.0",
+  "protocolVersion": 1,
+  "singleInstance": true,
+  "background": false,
+  "window": { "width": 1040, "height": 720, "minWidth": 520, "minHeight": 420 },
+  "permissions": ["files.read", "files.write", "clipboard.write"],
+  "network": { "enabled": false, "domains": [] },
+  "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
+  "actions": [
+    { "id": "open", "name": "打开 Markdown 编辑器", "inputTypes": [] },
+    { "id": "openText", "name": "编辑 Markdown 文本", "inputTypes": ["text"] }
+  ],
+  "changelog": "迁移至独立静态工具包，内置 KaTeX 与排版引擎，100% 离线可用。"
+}

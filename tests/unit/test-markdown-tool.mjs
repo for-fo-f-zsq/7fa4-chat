@@ -97,7 +97,7 @@ const outfile = path.join(os.tmpdir(), `md-tool-${process.pid}-${Date.now()}.mjs
 await esbuild.build({
   stdin: {
     contents: `
-      export { default as MarkdownTool } from './src/renderer/src/views/tools/markdown/MarkdownTool.vue'
+      export { default as MarkdownTool } from './tools/markdown/src/MarkdownTool.vue'
       export { createApp, nextTick } from 'vue'
     `,
     resolveDir: ROOT,
@@ -111,8 +111,8 @@ await esbuild.build({
   outfile,
   plugins: [vueSfc],
   loader: { '.css': 'empty' },
-  // 与 electron.vite.config 的 '@' → src/renderer/src 保持一致
-  alias: { '@': path.join(ROOT, 'src/renderer/src') },
+  // 与 vite.config.mjs 的 '@' → src 保持一致，并加上 '@shared' → tools/shared
+  alias: { '@': path.join(ROOT, 'src'), '@shared': path.join(ROOT, 'tools', 'shared') },
   define: {
     'process.env.NODE_ENV': '"development"',
     // 原语里用 import.meta.env.DEV 做开发期告警守卫，临时 harness 需补齐该对象

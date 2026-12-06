@@ -3,7 +3,7 @@
  *
  * 工具 iframe 侧桥接客户端（实现 tmp/tools-online-spec.md §6 的「工具侧」）。
  *
- * 宿主（src/renderer/src/components/ToolHost.vue）在 iframe load 之后注入一个 MessageChannel 端口：
+ * 宿主（src/components/ToolHost.vue）在 iframe load 之后注入一个 MessageChannel 端口：
  *
  *   iframe.contentWindow.postMessage(
  *     { type: 'tool:init', appVersion, platform: 'desktop' | 'android', theme: { tokens, name, dark } },
@@ -14,9 +14,9 @@
  * 本模块的职责：
  *   1. 监听 window 的 message 事件，收到 tool:init 后接管 e.ports[0]；
  *   2. 在**模块加载时立刻**把 window.api 定义成与桌面 preload 兼容的 RPC 代理 ——
- *      工具组件模块（如 timer/timerStore.js）在顶层就会访问 window.api，那时 init 还没到，
+ *      工具组件模块在顶层就会访问 window.api，那时 init 还没到，
  *      所以 init 之前发起的调用先排队，端口就绪后按序 flush；
- *   3. 接收宿主 → 工具的事件（theme / timer-float-* / 其他），派发给 window.api 的回调；
+ *   3. 接收宿主 → 工具的事件（theme / action / 其他），派发给 window.api 的回调；
  *   4. 暴露 window.__toolBridge（getEnv / getUsers / onTheme / onEvent / log / requestClose）。
  *
  * 每个工具的 src/main.js 必须**在最前面** import 本模块（先于 Vue / 组件模块求值），
@@ -27,7 +27,7 @@
  *   宿主 → 工具：{ t: 'res', id: number, ok: boolean, result?: any, error?: string }
  *   宿主 → 工具：{ t: 'evt', name: string, data: any }
  *
- * 约束（spec §5/§9）：工具包内不允许依赖 Electron preload / Node，也不允许直接 import 宿主渲染层代码；
+ * 约束（spec §5/§9）：工具包内不允许依赖桌面壳 preload / Node，也不允许直接 import 宿主渲染层代码；
  * 一切跨边界能力都走这里的 RPC。
  */
 
@@ -42,9 +42,8 @@ const QUEUE_LIMIT = 2000
 
 /**
  * 与 ipcRenderer.send 语义一致、不需要回包的方法：不建 pending、不参与超时拒绝。
- * （timer 工具每 100ms 级的心跳式推送，若每个都留 pending 会持续占内存）
  */
-const FIRE_AND_FORGET = new Set(['timerFloatUpdate', 'timerFloatUpdateConfig'])
+const FIRE_AND_FORGET = new Set()
 
 /** 已接管的 MessagePort；null 表示宿主还没发 tool:init */
 let port = null
@@ -68,8 +67,25 @@ const bufferedEvents = new Map()
 const env = {
   appVersion: '',
   platform: 'desktop',
-  theme: { tokens: {}, name: '', dark: false }
+  toolId: '',
+  version: '',
+  permissions: [],
+  action: null,
+  hostSettings: { zoom: 1, reduceMotion: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } },
+  theme: { tokens: {}, name: '', dark: false },
+  /** 宿主桥接协议版本（init 的 protocolVersion；未收到前按 1.0） */
+  protocolVersion: '1.0',
+  /** 本工具声明的最低协议版本（宿主已校验；工具侧可据此提示用户升级） */
+  minProtocolVersion: '1.0',
+  /** 升级前的版本（首次安装为 ''） */
+  previousVersion: '',
+  /** 同一 action 是否单实例（宿主窗口模型：true） */
+  singleInstance: true,
+  /** 宿主本会话实际注册的 RPC 方法名（协议协商字段） */
+  capabilities: []
 }
+
+let actionDispatchedFromInit = false
 
 /* ------------------------------------------------------------------ *
  * 通用小工具
@@ -140,6 +156,28 @@ function applyTheme(theme) {
   env.theme = next
 }
 
+function applyHostSettings(settings) {
+  if (!settings || typeof settings !== 'object') return
+  const root = document.documentElement
+  if (!root) return
+  if (typeof settings.reduceMotion === 'boolean') {
+    env.hostSettings.reduceMotion = settings.reduceMotion
+    root.classList.toggle('reduce-motion', settings.reduceMotion)
+  }
+  if (typeof settings.zoom === 'number' && Number.isFinite(settings.zoom) && settings.zoom > 0) {
+    env.hostSettings.zoom = settings.zoom
+    root.style.setProperty('--host-zoom', String(settings.zoom))
+  }
+  if (settings.safeArea && typeof settings.safeArea === 'object') {
+    env.hostSettings.safeArea = { ...env.hostSettings.safeArea, ...settings.safeArea }
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      if (settings.safeArea[side] != null) {
+        root.style.setProperty(`--safe-area-inset-${side}`, `${Number(settings.safeArea[side]) || 0}px`)
+      }
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * 事件订阅（宿主 → 工具）
  * ------------------------------------------------------------------ */
@@ -203,7 +241,7 @@ function armInitTimeout() {
     for (const id of [...pending.keys()]) rejectSlot(id, err)
     queue.length = 0
   }, INIT_WAIT_MS)
-  // Node 环境下避免定时器把进程吊住（浏览器/Electron 里不会有这个 API，判空即可）
+  // Node 环境下避免定时器把进程吊住（浏览器/桌面壳里不会有这个 API，判空即可）
   if (initTimer && typeof initTimer.unref === 'function') initTimer.unref()
 }
 
@@ -268,6 +306,11 @@ function handlePortMessage(event) {
       dispatch('theme', themeSnapshot())
       return
     }
+    if (msg.name === 'host-settings') {
+      applyHostSettings(msg.data)
+      dispatch('host-settings', { ...env.hostSettings })
+      return
+    }
     dispatch(msg.name, msg.data)
   }
 }
@@ -302,6 +345,22 @@ function initBridge(data, messagePort) {
     if (data.platform === 'android' || data.platform === 'desktop') {
       env.platform = data.platform
     }
+    if (data.toolId) env.toolId = String(data.toolId)
+    if (data.version) env.version = String(data.version)
+    if (Array.isArray(data.permissions)) env.permissions = [...data.permissions]
+    if (data.action !== undefined) env.action = data.action
+    if (data.previousVersion) env.previousVersion = String(data.previousVersion)
+    if (data.singleInstance === false) env.singleInstance = false
+    if (Array.isArray(data.capabilities)) {
+      env.capabilities = data.capabilities.filter((item) => typeof item === 'string' && item)
+    }
+    if (typeof data.protocolVersion === 'string' && data.protocolVersion) {
+      env.protocolVersion = data.protocolVersion
+    }
+    if (typeof data.minProtocolVersion === 'string' && data.minProtocolVersion) {
+      env.minProtocolVersion = data.minProtocolVersion
+    }
+    if (data.hostSettings) applyHostSettings(data.hostSettings)
     if (data.bridgeVersion && Number(data.bridgeVersion) > BRIDGE_VERSION) {
       console.warn(
         `[tool-bridge] 宿主协议版本 ${data.bridgeVersion} 高于工具侧 ${BRIDGE_VERSION}，可能有未知字段（忽略即可）`
@@ -324,9 +383,17 @@ function initBridge(data, messagePort) {
 
   dispatch('bridge-ready', {
     appVersion: env.appVersion,
-    platform: env.platform
+    platform: env.platform,
+    toolId: env.toolId,
+    version: env.version,
+    protocolVersion: env.protocolVersion,
+    capabilities: [...env.capabilities]
   })
   dispatch('theme', themeSnapshot())
+  if (env.action != null && !actionDispatchedFromInit) {
+    actionDispatchedFromInit = true
+    dispatch('action', env.action)
+  }
 
   // 通知宿主「工具侧已就绪」（宿主协议里 {t:'evt',name:'ready'} 会触发 onReady 回调，
   // ToolHost 据此补推一次主题，避免首屏主题与宿主不一致）。失败不影响工具运行。
@@ -432,42 +499,6 @@ const api = {
     return request('exportMarkdownPng', [suggestedName, html])
   },
 
-  /* ---------- 计时器悬浮窗（宿主主进程持有独立窗口，工具只发指令） ---------- */
-
-  openTimerFloat(cfg) {
-    return request('timerFloatOpen', [cfg])
-  },
-
-  updateTimerFloat(payload) {
-    return request('timerFloatUpdate', [payload])
-  },
-
-  updateTimerFloatConfig(cfg) {
-    return request('timerFloatUpdateConfig', [cfg])
-  },
-
-  closeTimerFloat() {
-    return request('timerFloatClose', [])
-  },
-
-  isTimerFloatOpen() {
-    return request('timerFloatIsOpen', []).then((v) => !!v)
-  },
-
-  onTimerFloatCommand(callback) {
-    return subscribe('timer-float-command', callback)
-  },
-
-  onTimerFloatClosed(callback) {
-    // preload 侧回调不带参数，这里保持同样语义
-    return subscribe('timer-float-closed', () => {
-      if (typeof callback === 'function') callback()
-    })
-  },
-
-  onTimerFloatMoved(callback) {
-    return subscribe('timer-float-moved', callback)
-  }
 }
 
 function installGlobalApi() {
@@ -506,6 +537,14 @@ const toolBridge = {
     const snapshot = {
       appVersion: env.appVersion,
       platform: env.platform,
+      toolId: env.toolId,
+      version: env.version,
+      permissions: [...env.permissions],
+      previousVersion: env.previousVersion,
+      singleInstance: env.singleInstance,
+      capabilities: [...env.capabilities],
+      protocolVersion: env.protocolVersion,
+      minProtocolVersion: env.minProtocolVersion,
       theme: themeSnapshot()
     }
     if (ready && (snapshot.appVersion || Object.keys(snapshot.theme.tokens).length > 0)) {
@@ -548,7 +587,7 @@ const toolBridge = {
   },
 
   /**
-   * 订阅宿主事件（如 'timer-float-command'）。
+   * 订阅宿主事件（如 'action' / 'theme'）。
    * @returns {() => void} 退订函数
    */
   onEvent(name, cb) {
@@ -589,3 +628,235 @@ if (typeof window !== 'undefined') {
     window.__toolBridge = toolBridge
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * window.tool7fa4 —— 面向同学/开发者的极简 Promise SDK（类 chrome.* 风格）
+ * ------------------------------------------------------------------ */
+
+function storageKeyPrefix() {
+  const id = env.toolId || (typeof location !== 'undefined' ? location.pathname : 'default')
+  return `tool7fa4:${id}:`
+}
+
+function localStorageGet(key) {
+  try {
+    const raw = localStorage.getItem(storageKeyPrefix() + String(key))
+    return raw == null ? undefined : JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
+function localStorageSet(key, val) {
+  try {
+    if (val === undefined) localStorage.removeItem(storageKeyPrefix() + String(key))
+    else localStorage.setItem(storageKeyPrefix() + String(key), JSON.stringify(val))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function localStorageRemove(key) {
+  try {
+    localStorage.removeItem(storageKeyPrefix() + String(key))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function localStorageClear() {
+  try {
+    const prefix = storageKeyPrefix()
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(prefix)) localStorage.removeItem(k)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function textToBase64Utf8(text) {
+  const bytes = new TextEncoder().encode(String(text == null ? '' : text))
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+  return btoa(bin)
+}
+
+const tool7fa4 = {
+  version: BRIDGE_VERSION,
+
+  /** 获取宿主初始化信息（appVersion / platform / toolId / version / permissions / hostSettings / theme / action） */
+  getInit() {
+    if (ready) {
+      return Promise.resolve({
+        appVersion: env.appVersion,
+        platform: env.platform,
+        toolId: env.toolId,
+        version: env.version,
+        permissions: [...env.permissions],
+        hostSettings: { ...env.hostSettings },
+        theme: themeSnapshot(),
+        action: env.action
+      })
+    }
+    return new Promise((resolve) => {
+      let settled = false
+      const off = subscribe('bridge-ready', () => {
+        if (settled) return
+        settled = true
+        off()
+        resolve({
+          appVersion: env.appVersion,
+          platform: env.platform,
+          toolId: env.toolId,
+          version: env.version,
+          permissions: [...env.permissions],
+          hostSettings: { ...env.hostSettings },
+          theme: themeSnapshot(),
+          action: env.action
+        })
+      })
+      // 独立打开调试时兜底返回本地快照
+      setTimeout(() => {
+        if (settled) return
+        settled = true
+        off()
+        resolve({
+          appVersion: env.appVersion,
+          platform: env.platform,
+          toolId: env.toolId,
+          version: env.version,
+          permissions: [...env.permissions],
+          hostSettings: { ...env.hostSettings },
+          theme: themeSnapshot(),
+          action: env.action
+        })
+      }, 1500)
+    })
+  },
+
+  theme: {
+    get() {
+      return toolBridge.getEnv().then((e) => e.theme)
+    },
+    onChange(cb) {
+      return toolBridge.onTheme(cb)
+    }
+  },
+
+  storage: {
+    get(key) {
+      return request('storageGet', [String(key)]).catch(() => localStorageGet(key))
+    },
+    set(key, val) {
+      return request('storageSet', [String(key), val]).catch(() => localStorageSet(key, val))
+    },
+    remove(key) {
+      return request('storageRemove', [String(key)]).catch(() => localStorageRemove(key))
+    },
+    clear() {
+      return request('storageClear', []).catch(() => localStorageClear())
+    }
+  },
+
+  files: {
+    open(opts = {}) {
+      return request('filesOpen', [opts]).catch(() => {
+        if (opts && opts.accept === 'image') return request('selectImage', [])
+        return request('selectFile', [])
+      })
+    },
+    save(opts = {}) {
+      const payload = { ...opts }
+      if (!payload.base64 && typeof payload.text === 'string') {
+        payload.base64 = textToBase64Utf8(payload.text)
+      }
+      return request('filesSave', [payload]).catch(() =>
+        request('downloadFile', [
+          payload.base64 || '',
+          payload.name || 'file.txt',
+          payload.mime || 'application/octet-stream'
+        ])
+      )
+    }
+  },
+
+  clipboard: {
+    readText() {
+      return request('clipboardReadText', [])
+    },
+    writeText(text) {
+      return request('clipboardWriteText', [String(text ?? '')])
+    }
+  },
+
+  notify(title, body = '') {
+    return request('notify', [String(title ?? ''), String(body ?? '')])
+  },
+
+  openExternal(url) {
+    return request('openExternal', [String(url ?? '')])
+  },
+
+  window: {
+    setTitle(title) {
+      const t = String(title ?? '')
+      if (typeof document !== 'undefined') document.title = t
+      return request('windowSetTitle', [t]).catch(() => {})
+    },
+    setDirty(dirty) {
+      return request('windowSetDirty', [Boolean(dirty)]).catch(() => {})
+    },
+    onCloseRequested(cb) {
+      return subscribe('window-close-requested', cb)
+    },
+    confirmClose(allow = true) {
+      return request('windowConfirmClose', [Boolean(allow)]).catch(() => request('closeTool', []))
+    }
+  },
+
+  users: {
+    list() {
+      return request('getUsers', [])
+    }
+  },
+
+  chat: {
+    shareImage(dataUrl) {
+      return request('chatShareImage', [String(dataUrl ?? '')]).catch(() => {
+        toolBridge.emitEvent('sendImage', { dataUrl: String(dataUrl ?? '') })
+        return { success: true }
+      })
+    }
+  },
+
+  onAction(cb) {
+    const off = subscribe('action', cb)
+    if (ready && env.action != null) {
+      const act = env.action
+      Promise.resolve().then(() => {
+        try {
+          cb(act)
+        } catch (e) {
+          console.error('[tool7fa4] onAction 回调异常', e)
+        }
+      })
+    }
+    return off
+  },
+
+  log(level, message) {
+    return toolBridge.log(level, message)
+  }
+}
+
+if (typeof window !== 'undefined' && !window.tool7fa4) {
+  window.tool7fa4 = tool7fa4
+}
+
+export { tool7fa4, toolBridge, api }
+export default tool7fa4

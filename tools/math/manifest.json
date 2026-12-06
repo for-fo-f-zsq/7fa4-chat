@@ -1,0 +1,24 @@
+{
+  "id": "math",
+  "name": "GeoGebra",
+  "summary": "GeoGebra 图形计算器（离线内置版）",
+  "description": "GeoGebra 图形计算器（官方 calculator.html 全屏嵌入，内置 HTML5 离线运行时，支持函数绘图与交互式几何）。",
+  "version": "1.1.0",
+  "author": 991,
+  "authorName": "7FA4 官方",
+  "category": "math",
+  "entry": "index.html",
+  "icon": "fas fa-square-root-variable",
+  "minAppVersion": "4.0.0",
+  "protocolVersion": 1,
+  "singleInstance": true,
+  "background": false,
+  "window": { "width": 1040, "height": 740, "minWidth": 560, "minHeight": 440 },
+  "permissions": [],
+  "network": { "enabled": false, "domains": [] },
+  "csp": { "inlineScript": true, "wasm": true, "iframe": ["'self'"], "dataFont": true },
+  "actions": [
+    { "id": "open", "name": "打开 GeoGebra", "inputTypes": [] }
+  ],
+  "changelog": "迁移至独立静态工具包，内置 GeoGebra 离线运行时。"
+}

@@ -2,11 +2,11 @@
  * scripts/install-tools-local.mjs —— 把本地构建出来的工具包装进本机 App 的 userData。
  *
  * 为什么需要它：
- *   客户端不再内置工具页（见 src/renderer/src/views/tools/README.md），线上工具来自
+ *   客户端不再内置工具页（见 src/views/tools/README.md），线上工具来自
  *   GitLab 的 generic 包；改完 tools/ 源码后，只跑 build:tools 只会生成 dist-tools/，
- *   真正被 App 加载的是 %APPDATA%/<app>/tools/<id>/<version>/ + installed.json。
- *   想「立刻看到效果」就必须像在线安装那样把包落进 userData —— 本脚本照 main 进程
- *   installTool() 的落盘形状实现（版本目录 + installed.json{version,installedAt,size,files}），
+ *   真正被 App 加载的是数据目录下的 tools/<id>/<version>/ + installed.json（见 src-tauri/src/tools.rs）。
+ *   想「立刻看到效果」就必须像在线安装那样把包落进数据目录 —— 本脚本照 src-tauri/src/tools.rs
+ *   install_tool 的落盘形状实现（版本目录 + installed.json{version,installedAt,size,files}），
  *   只是数据源从 HTTP 换成 dist-tools/。
  *
  * 用法：
@@ -29,12 +29,14 @@ const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 const DIST_TOOLS = path.join(ROOT_DIR, 'dist-tools')
 const MANIFEST = path.join(DIST_TOOLS, 'tools.json')
 
-/** Electron 的 userData 目录：Windows = %APPDATA%/<name>（用 package.json 的 name，不是 productName）。 */
+/**
+ * 桌面壳（src-tauri）的数据目录：Windows = %APPDATA%/7FA4 Chat，
+ * Linux = $XDG_CONFIG_HOME/7FA4 Chat（默认 ~/.config/7FA4 Chat），
+ * macOS = ~/Library/Application Support/7FA4 Chat。
+ * 必须与 src-tauri/src/main.rs 的 resolve_data_dir() 保持一致，否则 App 读不到本地装进去的工具包。
+ */
 function defaultToolsRoot() {
-  const pkg = JSON.parse(readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-  // 注意：Electron 的 app.getPath('userData') 用的是 package.json 的 name（7fa4-chat），
-  // 不是 build.productName（"7FA4 Chat"）——用错会装到另一个目录，App 永远读不到。
-  const name = pkg.name
+  const name = '7FA4 Chat'
   if (process.platform === 'win32') {
     return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), name)
   }

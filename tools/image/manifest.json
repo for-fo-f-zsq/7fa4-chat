@@ -1,0 +1,25 @@
+{
+  "id": "image",
+  "name": "图片编辑",
+  "summary": "画笔、标注、马赛克、裁剪旋转与分享到聊天",
+  "description": "画笔/橡皮/直线/箭头/矩形/椭圆/马赛克/文字；拖动边角调整画布；旋转翻转；撤销重做；保存、导出与一键分享到聊天。",
+  "version": "1.2.0",
+  "author": 991,
+  "authorName": "7FA4 官方",
+  "category": "graphics",
+  "entry": "index.html",
+  "icon": "fas fa-image",
+  "minAppVersion": "4.0.0",
+  "protocolVersion": 1,
+  "singleInstance": true,
+  "background": false,
+  "window": { "width": 980, "height": 700, "minWidth": 520, "minHeight": 420 },
+  "permissions": ["files.read", "files.write", "chat.share", "clipboard.write"],
+  "network": { "enabled": false, "domains": [] },
+  "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
+  "actions": [
+    { "id": "open", "name": "打开图片编辑器", "inputTypes": [] },
+    { "id": "editImage", "name": "编辑图片", "inputTypes": ["image"] }
+  ],
+  "changelog": "迁移至独立静态工具包，支持离线运行与聊天图片分享。"
+}

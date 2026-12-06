@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>进度 - 7FA4</title>
+    <link href="/cdnjs/semantic-ui/2.4.1/semantic.min.css" rel="stylesheet">
+</head>
+<body>
+<!-- 说明：未登录的真实样例见 ranklist_page1.html（错误页）；登录态样例按渲染层
+     src/utils/users.js 使用的选择器构造：tbody tr / td.cell.username a[href] /
+     td.cell.nickname / td.cell.uid / td.cell.graduate_year，用于零依赖 parser 的断言。 -->
+<div class="ui main container">
+    <h2 class="ui header">进度</h2>
+    <table class="ui very basic center aligned table">
+        <thead>
+            <tr>
+                <th class="one wide">#</th>
+                <th>用户名</th>
+                <th>昵称</th>
+                <th>UID</th>
+                <th>年级</th>
+                <th>分数</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td class="cell rank">1</td>
+                <td class="cell username"><a href="/user/101">alice</a></td>
+                <td class="cell nickname">Alice</td>
+                <td class="cell uid">alice_l</td>
+                <td class="cell graduate_year">2024</td>
+                <td class="cell score">1000</td>
+            </tr>
+            <tr>
+                <td class="cell rank">2</td>
+                <td class="cell username"><a href="/user/102/">Bob &amp; Co</a></td>
+                <td class="cell nickname">Bob&nbsp;Jr.</td>
+                <td class="cell uid">bob_jr</td>
+                <td class="cell graduate_year">2023</td>
+                <td class="cell score">980</td>
+            </tr>
+            <tr>
+                <td class="cell rank">3</td>
+                <td class="cell username"><a href="/user/103">carol</a></td>
+                <td class="cell nickname">Carol</td>
+                <td class="cell uid">carol_x</td>
+                <td class="cell graduate_year">2025</td>
+                <td class="cell rating">&#x1F600; 960</td>
+            </tr>
+            <tr>
+                <td class="cell rank">4</td>
+                <td class="cell nickname">无链接的行</td>
+                <td class="cell uid">ghost</td>
+                <td class="cell graduate_year">2022</td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+</body>
+</html>

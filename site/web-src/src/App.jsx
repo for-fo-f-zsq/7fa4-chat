@@ -11,7 +11,14 @@ import DownloadSection from './components/DownloadSection';
 import ChangelogSection from './components/ChangelogSection';
 import SponsorsAndFaq from './components/SponsorsAndFaq';
 import HorizonFooter from './components/HorizonFooter';
+import ToolsStoreView from './components/ToolsStoreView';
 import { detectPlatform } from './utils/format';
+
+function isToolsRoute() {
+  if (typeof window === 'undefined') return false;
+  const sp = new URLSearchParams(window.location.search);
+  return sp.get('page') === 'tools' || window.location.hash === '#/tools';
+}
 
 const PLATFORM_NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android' };
 
@@ -27,8 +34,19 @@ export default function App() {
 
   const [sponsors, setSponsors] = useState(null);
   const [spLoading, setSpLoading] = useState(true);
+  const [showToolsPage, setShowToolsPage] = useState(() => isToolsRoute());
 
   const lenisRef = useRef(null);
+
+  useEffect(() => {
+    const syncRoute = () => setShowToolsPage(isToolsRoute());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'dark');
@@ -57,7 +75,26 @@ export default function App() {
   }, [prefersReduced]);
 
   const handleAnchorClick = (e, href) => {
+    if (href === '?page=tools') {
+      e.preventDefault();
+      const nextUrl = `${window.location.pathname}?page=tools`;
+      window.history.pushState({}, '', nextUrl);
+      setShowToolsPage(true);
+      window.scrollTo({ top: 0 });
+      return;
+    }
     if (!href || !href.startsWith('#')) return;
+    if (showToolsPage) {
+      e.preventDefault();
+      const nextUrl = `${window.location.pathname}${href}`;
+      window.history.pushState({}, '', nextUrl);
+      setShowToolsPage(false);
+      setTimeout(() => {
+        const target = href === '#top' ? document.body : document.querySelector(href);
+        target?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
+      }, 60);
+      return;
+    }
     const target = href === '#top' ? document.body : document.querySelector(href);
     if (!target) return;
     e.preventDefault();
@@ -111,49 +148,62 @@ export default function App() {
       />
 
       <main id="top" className="relative z-10">
-        <HeroSection
-          downloads={downloads}
-          primaryDownload={primaryDownload}
-          platformLabel={platformLabel}
-          onAnchorClick={handleAnchorClick}
-          reducedMotion={prefersReduced}
-        />
+        {showToolsPage ? (
+          <>
+            <ToolsStoreView reducedMotion={prefersReduced} />
+            <HorizonFooter
+              downloads={downloads}
+              onAnchorClick={handleAnchorClick}
+              reducedMotion={prefersReduced}
+            />
+          </>
+        ) : (
+          <>
+            <HeroSection
+              downloads={downloads}
+              primaryDownload={primaryDownload}
+              platformLabel={platformLabel}
+              onAnchorClick={handleAnchorClick}
+              reducedMotion={prefersReduced}
+            />
 
-        <ScrollNarrative reducedMotion={prefersReduced} />
+            <ScrollNarrative reducedMotion={prefersReduced} />
 
-        <BentoCapabilities reducedMotion={prefersReduced} />
+            <BentoCapabilities reducedMotion={prefersReduced} />
 
-        <ArchitectureStrip reducedMotion={prefersReduced} />
+            <ArchitectureStrip reducedMotion={prefersReduced} />
 
-        <DownloadSection
-          downloads={downloads}
-          loading={dlLoading}
-          error={dlError}
-          currentPlatform={currentPlatform}
-          primaryDownload={primaryDownload}
-          platformLabel={platformLabel}
-          reducedMotion={prefersReduced}
-        />
+            <DownloadSection
+              downloads={downloads}
+              loading={dlLoading}
+              error={dlError}
+              currentPlatform={currentPlatform}
+              primaryDownload={primaryDownload}
+              platformLabel={platformLabel}
+              reducedMotion={prefersReduced}
+            />
 
-        <ChangelogSection
-          markdown={changelogMd}
-          loading={clLoading}
-          error={clError}
-          reducedMotion={prefersReduced}
-        />
+            <ChangelogSection
+              markdown={changelogMd}
+              loading={clLoading}
+              error={clError}
+              reducedMotion={prefersReduced}
+            />
 
-        <SponsorsAndFaq
-          sponsors={sponsors}
-          sponsorsLoading={spLoading}
-          downloads={downloads}
-          reducedMotion={prefersReduced}
-        />
+            <SponsorsAndFaq
+              sponsors={sponsors}
+              sponsorsLoading={spLoading}
+              downloads={downloads}
+              reducedMotion={prefersReduced}
+            />
 
-        <HorizonFooter
-          downloads={downloads}
-          onAnchorClick={handleAnchorClick}
-          reducedMotion={prefersReduced}
-        />
+            <HorizonFooter
+              downloads={downloads}
+              onAnchorClick={handleAnchorClick}
+              reducedMotion={prefersReduced}
+            />
+          </>
+        )}
       </main>
     </MotionConfig>
   );

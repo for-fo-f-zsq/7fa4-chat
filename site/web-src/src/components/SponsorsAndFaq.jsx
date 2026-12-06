@@ -115,7 +115,7 @@ export default function SponsorsAndFaq({ sponsors, sponsorsLoading, downloads, r
               <div className="pb-4 pt-3 border-t border-[var(--border-hairline)] text-[13.5px] text-[var(--ink-secondary)] grid gap-2.5">
                 <p>每个安装包都有唯一的 SHA-256 摘要。下载后可在本地终端计算并比对下方列表：</p>
                 <ul className="grid gap-1.5 pl-4 list-disc">
-                  <li>Windows（PowerShell / CMD）：<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">certutil -hashfile 7FA4-Chat-4.0.3-x64.exe SHA256</code></li>
+                  <li>Windows（PowerShell / CMD）：<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">certutil -hashfile 7FA4-Chat-5.0.0-x64.exe SHA256</code></li>
                   <li>macOS / Linux：<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">shasum -a 256</code> 或 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">sha256sum</code> 后接文件名</li>
                 </ul>
                 <p className="text-[var(--ink-muted)]">仅字母大小写不同属正常现象；若有任意字符不一致，请删除并重新下载。{versionText}</p>

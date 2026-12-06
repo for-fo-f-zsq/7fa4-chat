@@ -1,0 +1,139 @@
+/* ========== 默认主题：浅蓝（雾蓝）==========
+   底色收成极低饱和的蓝灰（近中性），把蓝调留给按钮与链接，避免整页同一个蓝。
+   约定：浅色填充统一配深墨色文字（--text-on-accent），不出现深色实心块。
+   头像色板：--avatar-tint-1..8 为 8 组浅底，--avatar-tint-text 为统一深墨字。 */
+:root {
+  /* ---------- 背景（介于 3.6 与 4.0.0 之间） ---------- */
+  --bg-app: #F9FBFE;
+  --bg-sidebar: #EFF2F7;
+  --bg-sidebar-hover: #E6ECF4;
+  --bg-sidebar-active: #DDE5F0;
+  --bg-conversation-hover: #EFF3F9;
+  --bg-conversation-active: #E4ECF6;
+  --bg-conversation-press: #DAE4F1;
+  --bg-input: #F3F5F8;
+  --bg-input-focus: #ECF0F6;
+  --bg-input-footer-focus: #FFFFFF;
+  --bg-code-block: rgba(91, 148, 220, 0.07);
+  --bg-code-inline: rgba(91, 148, 220, 0.09);
+  --bg-code-inline-self: rgba(40, 80, 140, 0.11);
+  --bg-token-badge: #EFF3F8;
+  --bg-token-badge-hover: #E5ECF5;
+  --bg-settings-info: #FFFFFF;
+  --bg-about-content: #FFFFFF;
+  --bg-action-panel: #F6F8FB;
+  --bg-table-header: #F5F7FA;
+  --bg-role-owner: #FDEFE1;
+  --bg-role-admin: #E4EDF9;
+  --bg-role-member: #EFF4FA;
+  --bg-role-owner-hover: #FBE3CB;
+  --bg-role-admin-hover: #D8E5F6;
+  --bg-role-member-hover: #E6EDF7;
+  --bg-modal-overlay: rgba(32, 46, 70, 0.40);
+  --bg-group-detail: #FFFFFF;
+  --bg-gradient-end: #EDF2F8;
+
+  /* ---------- 边框 ---------- */
+  --border-light: #DEE3EA;
+  --border-table: #E0E5EC;
+  --border-row: #EAEFF4;
+  --border-conversation-bottom: rgba(50, 80, 120, 0.06);
+  --border-3d-light: rgba(255, 255, 255, 0.88);
+  --border-3d-dark: rgba(45, 75, 115, 0.10);
+
+  /* ---------- 文字（介于 3.6 与 4.0.0 之间） ---------- */
+  --text-primary: #1D253B;
+  --text-secondary: #667084;
+  --text-sidebar: #4E596B;
+  --text-link: #4672AA;
+  --text-link-self: #2D6CB8;
+  --text-placeholder: #8A909D;
+  --text-error: #D0534D;
+  --text-mute-warning: #D0534D;
+  --text-mute-normal: #558AD6;
+  --text-hint: #777F8D;
+  --text-self-bubble-time: rgba(20, 40, 70, 0.46);
+  --text-blockquote: #626F86;
+  --text-on-accent: #FFFFFF;
+  --text-unread-badge: #CF524D;
+  --text-role-owner: #B8763C;
+  --text-idle: #697486;
+
+  /* ---------- 品牌色（介于 3.6 #3C8CE7 与 4.0.0 #7C9CD0 之间，保持饱和度） ---------- */
+  --accent: #5D8AC4;
+  --accent-hover: #507DB8;
+  --accent-active: #4470AA;
+  --accent-light: rgba(93, 138, 196, 0.14);
+  --accent-outline: rgba(93, 138, 196, 0.34);
+  --gradient-accent: rgba(93, 138, 196, 0.24);
+  --gradient-subtle: rgba(93, 138, 196, 0.08);
+
+  /* ---------- 消息气泡 ---------- */
+  --message-self-bg: #C2DDFB;
+  --message-self-text: #101D33;
+  --message-other-bg: #FFFFFF;
+
+  /* ---------- 头像 ---------- */
+  --avatar-grad-default: #E3E9F0;
+  --avatar-icon-color: #4E6076;
+  --avatar-shadow: 0 2px 8px rgba(50, 80, 120, 0.12), 0 1px 3px rgba(50, 80, 120, 0.06);
+  --avatar-msg-shadow: 0 2px 6px rgba(50, 80, 120, 0.10), 0 1px 2px rgba(50, 80, 120, 0.04);
+
+  /* ---------- 头像色板（浅底深字，随主题切换） ---------- */
+  --avatar-tint-1: #EDF1F9;
+  --avatar-tint-2: #F7EADF;
+  --avatar-tint-3: #F3EFDC;
+  --avatar-tint-4: #E3F0F6;
+  --avatar-tint-5: #F3E8EE;
+  --avatar-tint-6: #EDE9F7;
+  --avatar-tint-7: #F7E7E4;
+  --avatar-tint-8: #E2EFE9;
+  --avatar-tint-text: #2A3547;
+
+  /* ---------- 阴影 ---------- */
+  --shadow-card: 0 2px 4px rgba(50, 80, 120, 0.08), 0 4px 12px rgba(50, 80, 120, 0.06);
+  --shadow-card-hover: 0 6px 16px rgba(50, 80, 120, 0.14), 0 2px 6px rgba(50, 80, 120, 0.06);
+  --shadow-modal: 0 16px 48px rgba(40, 70, 110, 0.22), 0 6px 16px rgba(40, 70, 110, 0.10);
+  --shadow-btn-hover: 0 8px 20px rgba(140, 175, 225, 0.32), 0 4px 8px rgba(140, 175, 225, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --shadow-logout-hover: 0 8px 20px rgba(200, 120, 110, 0.30), 0 4px 8px rgba(200, 120, 110, 0.15);
+  --shadow-bubble-hover: 0 6px 16px rgba(50, 80, 120, 0.12), 0 2px 6px rgba(50, 80, 120, 0.05);
+  --shadow-bubble-self: 0 2px 8px rgba(120, 160, 210, 0.20), 0 4px 12px rgba(120, 160, 210, 0.10);
+  --shadow-input-focus: 0 0 0 3px rgba(140, 175, 225, 0.16), 0 4px 12px rgba(120, 160, 210, 0.12), inset 0 1px 2px rgba(50, 80, 120, 0.04);
+
+  /* ---------- 滚动条 ---------- */
+  --scrollbar-thumb: #C2C9D3;
+  --scrollbar-thumb-hover: #A9B2BE;
+
+  /* ---------- 气泡箭头 ---------- */
+  --arrow-border-left: 6px solid var(--message-other-bg);
+  --arrow-border-right: 6px solid var(--message-self-bg);
+
+  /* ---------- 其他 ---------- */
+  /* @提及单独用暖褐，避免和链接/按钮挤在同一个蓝里；未定义该变量的主题走 --brand 兜底 */
+  --mention-color: #7A5B40;
+  --mention-soft: rgba(160, 125, 90, 0.16);
+  --border-self-bubble: rgba(30, 60, 100, 0.12);
+  --border-self-blockquote: rgba(30, 60, 100, 0.20);
+  --btn-ripple: rgba(255, 255, 255, 0.35);
+  --logout-hover-bg: #D08A80;
+
+  /* ---------- 等级色（洛谷，低饱和微调） ---------- */
+  --grade-x4: #C9855C; --grade-x5: #B77650; --grade-x6: #A06743;
+  --grade-c1: #5E9C93; --grade-c2: #4F8B83; --grade-c3: #417A73;
+  --grade-g1: #6E9E7B; --grade-g2: #5C8D6A; --grade-g3: #4B7B59;
+  --grade-d1: #6B8FC4; --grade-d2: #5B80B6; --grade-d3: #4C71A8; --grade-d4: #3E629B;
+  --grade-by: #8E99A9; --grade-jl: #B97BA0; --grade-uk: #87919F;
+
+  /* ---------- 状态色（低饱和马卡龙） ---------- */
+  --danger: #DF9F97;
+  --danger-hover: #D68F86;
+  --success: #8FB79E;
+  --warning: #D3AE7E;
+  --notice: #C99BB5;
+
+  /* ---------- 主题色板（公告等需要多色的场景） ---------- */
+  --palette-1: #6D93C9;
+  --palette-2: #7FA98D;
+  --palette-3: #CFA06A;
+  --palette-4: #B98BA8;
+}

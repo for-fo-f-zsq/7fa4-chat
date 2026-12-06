@@ -1,7 +1,11 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">7FA4 Chat</string>
-    <string name="title_activity_main">7FA4 Chat</string>
-    <string name="package_name">cn.forfof.chat</string>
-    <string name="custom_url_scheme">cn.forfof.chat</string>
+    <string name="sync_channel_name">同步</string>
+    <string name="sync_channel_desc">保持 7FA4 Chat 在后台运行</string>
+    <string name="sync_notification_title">7FA4 Chat 正在同步</string>
+    <string name="sync_notification_text">后台保持连接，点击返回应用</string>
+    <string name="messages_channel_name">消息</string>
+    <string name="messages_channel_desc">新消息提醒</string>
+    <string name="stop_sync">停止</string>
 </resources>

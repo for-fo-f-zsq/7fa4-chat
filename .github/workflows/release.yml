@@ -1,23 +1,39 @@
-name: Build & Release
+name: Build & Release (Tauri)
 
 # 触发方式：
-#   1. 推送形如 v4.0.0 的 tag -> 打包并发布：
-#        - GitHub Releases：保留全部历史版本（每个 tag 一个 Release，附全部构建产物）
-#        - GitLab（项目 886）：只保留最新一版 generic 包（latest/，先上传安装包→再上传元数据→校验→再清理旧包），
-#          并自动创建/更新 Release
-#   2. 手动触发 (workflow_dispatch) -> 仅打包，产物在本次 Actions run 的 Artifacts 中下载
+#   1. 推送形如 v4.0.3 的 tag -> 打包整个应用并发布：
+#        - GitHub Releases：每个 tag 一个 Release，附全部应用构建产物
+#        - GitLab（项目 886）：只保留最新一版 generic 包（latest/），并自动创建/更新 Release
+#   2. 手动触发 (workflow_dispatch) -> 仅构建与校验，产物在本次 Actions run 的 Artifacts 中下载
+#
+# 职责边界（重要）：
+#   - 本工作流只负责「整个应用」的构建与更新发布（Tauri 桌面端 + Linux 更新包 + latest.json）。
+#   - tools/* 工具包 **不再走 CI**：发布由本地构建 + 官网工具商店提交完成，见 README「工具中心」与
+#     site/README.md「工具商店」。本文件不应出现 build-tools / publish-tools / build:tools 等步骤。
+#
+# 构建产物：
+#   Linux   : 7FA4-Chat-<v>-x86_64.AppImage / 7FA4-Chat-<v>-amd64.deb / 7fa4-chat-linux-x64.tar.gz + latest.json
+#   Windows : 7FA4-Chat-<v>-x64.exe（NSIS 安装器）
+#   macOS   : 7FA4-Chat-<v>-x64.dmg / 7FA4-Chat-<v>-arm64.dmg（仅配置，未签名/未公证）
+#   更新 feed（GitLab generic latest/）：latest.json + 7fa4-chat-linux-x64.tar.gz + CHANGELOG
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
 
+# 默认最小权限；仅 release-github 提升 contents: write（GitLab 发布用外部 GITLAB_TOKEN）
 permissions:
-  contents: read    # 默认只读；仅 release job 提升为 write
+  contents: read
+
+# 同一 ref 的发布串行执行，避免两个 run 同时上传 latest/ 造成竞态
+concurrency:
+  group: app-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  # ============ 前置门禁：10 秒内校验版本号与 CHANGELOG，失败立即拦截 ============
-  # 避免忘记改 package.json 或漏写 CHANGELOG 段落时，空跑完四平台编译（15+ 分钟）才在 release 阶段报错。
+  # ============ 前置门禁：版本一致性 + CHANGELOG，失败立即拦截 ============
+  # 避免忘记同步 package.json / Cargo.toml / CHANGELOG 时，空跑完各平台编译才在发布阶段报错。
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -27,34 +43,91 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Resolve & validate version and CHANGELOG
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve & validate version (package.json / Cargo.toml / tauri.conf / CHANGELOG / tag)
         id: meta
+        shell: bash
         run: |
           set -euo pipefail
-          PKG_VERSION=$(node -p "require('./package.json').version")
+          node <<'NODE'
+          const fs = require('node:fs');
+
+          const read = (p) => fs.readFileSync(p, 'utf8');
+          const pkg = JSON.parse(read('package.json'));
+          const version = String(pkg.version || '').trim();
+          const problems = [];
+          if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
+            problems.push(`package.json version 非法: ${JSON.stringify(pkg.version)}`);
+          }
+
+          const cargoVersion = (file) => {
+            const m = read(file).match(/^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
+            return m ? m[1] : null;
+          };
+          for (const file of ['src-tauri/Cargo.toml', 'crates/7fa4-core/Cargo.toml']) {
+            const cargo = cargoVersion(file);
+            if (cargo !== version) problems.push(`${file} version=${cargo ?? '(缺失)'} != package.json ${version}`);
+          }
+
+          const tauri = JSON.parse(read('src-tauri/tauri.conf.json'));
+          if (tauri?.package?.version !== '../package.json') {
+            problems.push(`src-tauri/tauri.conf.json package.version 应为 "../package.json"，实际 ${JSON.stringify(tauri?.package?.version)}`);
+          }
+
+          const firstHeading = read('CHANGELOG').match(/^##\s+v?([0-9A-Za-z][0-9A-Za-z._-]*)\s*$/m);
+          if (!firstHeading) {
+            problems.push('CHANGELOG 中找不到 "## <version>" 段落');
+          } else if (firstHeading[1] !== version) {
+            problems.push(`CHANGELOG 顶部版本 ${firstHeading[1]} != package.json ${version}（新版本段落必须放在最上面）`);
+          }
+
+          if (problems.length) {
+            console.error('::error::版本一致性校验失败：\n- ' + problems.join('\n- '));
+            process.exit(1);
+          }
+          console.log(`版本一致性校验通过：${version}`);
+          NODE
+
           if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            if [ -z "$VERSION" ]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            PKG_VERSION=$(node -p "require('./package.json').version")
+            if [ -z "$TAG_VERSION" ]; then
               echo "::error::无法从 tag ${GITHUB_REF_NAME} 解析版本号"
               exit 1
             fi
-            if [ "$PKG_VERSION" != "$VERSION" ]; then
-              echo "::error::package.json version ($PKG_VERSION) 与 tag 版本 ($VERSION) 不一致"
+            if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
+              echo "::error::package.json version ($PKG_VERSION) 与 tag 版本 ($TAG_VERSION) 不一致"
               exit 1
             fi
-            node scripts/release/build-release-body.mjs "$VERSION" > /dev/null
-            echo "前置校验通过：version=$VERSION（package.json 与 CHANGELOG 均匹配）"
+            # CHANGELOG 段落可被 build-release-body 正确提取（发布正文直接复用）
+            node scripts/release/build-release-body.mjs "$TAG_VERSION" > /dev/null
+            echo "前置校验通过：version=$TAG_VERSION（tag / package.json / Cargo.toml / tauri.conf / CHANGELOG 均匹配）"
           else
-            VERSION="$PKG_VERSION"
-            echo "手动构建：version=$VERSION"
+            TAG_VERSION=$(node -p "require('./package.json').version")
+            echo "手动构建：version=$TAG_VERSION（跳过 tag 比对）"
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
 
-  # ============ 单测门禁：阻止失败测试的产物发布 ============
+      - name: Write job summary
+        run: |
+          set -euo pipefail
+          {
+            echo "## 发布前置校验"
+            echo ""
+            echo "- 版本: \`${{ steps.meta.outputs.version }}\`"
+            echo "- 触发: \`${GITHUB_REF}\`"
+            echo "- 版本一致性: package.json / src-tauri/Cargo.toml / crates/7fa4-core/Cargo.toml / tauri.conf.json / CHANGELOG 全部匹配"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ============ 单测门禁：渲染层检查 + Rust 核心测试，阻止失败代码进入发布 ============
   test:
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -67,40 +140,62 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
-      - name: Run tests
-        run: npm test
+      - name: Check Vue SFC bindings
+        run: npm run check:sfc
 
-  # ============ 构建：Windows (x64/arm64 拆分) / Linux / macOS 并行 ============
+      - name: Check CSS selectors
+        run: npm run check:css
+
+      - name: Renderer / release-script unit tests
+        run: |
+          set -euo pipefail
+          npm run test:md
+          npm run test:scroll
+          npm run test:notify
+          npm run test:release
+          npm run test:tools
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build (core crate)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/7fa4-core -> target
+          key: core-tests
+
+      # 平台无关核心 crate：契约测试需要 mock-shell feature；architecture 测试禁止 core 引用 tauri::
+      - name: Test platform-independent core crate
+        run: cargo test --manifest-path crates/7fa4-core/Cargo.toml --features mock-shell
+
+  # ============ 构建：Windows (NSIS) / macOS (dmg) 矩阵 ============
+  # Linux 单独放在 build-linux（ubuntu-22.04 runner + ubuntu:20.04 容器，保证 glibc 2.31）。
   build:
     needs: preflight
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             platform: win
-            eb_args: --win nsis:x64 zip:x64
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis
             artifact: dist-win-x64
-            win_arch: x64
-          - os: windows-latest
-            platform: win
-            eb_args: --win nsis:arm64 zip:arm64
-            artifact: dist-win-arm64
-            win_arch: arm64
-          - os: ubuntu-latest
-            platform: linux
-            eb_args: --linux
-            artifact: dist-linux
-            win_arch: ''
+            arch_label: x64
           - os: macos-latest
             platform: mac
-            eb_args: --mac
-            artifact: dist-mac
-            win_arch: ''
+            rust_target: x86_64-apple-darwin
+            bundles: dmg
+            artifact: dist-mac-x64
+            arch_label: x64
+          - os: macos-latest
+            platform: mac
+            rust_target: aarch64-apple-darwin
+            bundles: dmg
+            artifact: dist-mac-arm64
+            arch_label: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -115,40 +210,47 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build renderer & main (electron-vite)
+      - name: Build renderer (vite, 4 entries)
         run: npm run build
         env:
-          # renderer 依赖体积较大（Font Awesome / KaTeX / Prism / GeoGebra），默认 2GB 堆不够（mac/Linux runner 曾 OOM），放大堆上限
+          # renderer 依赖体积较大（KaTeX / Prism / 字体子集），默认 2GB 堆不够，放大堆上限
           NODE_OPTIONS: --max-old-space-size=8192
 
-      - name: Cache electron-builder binaries
-        uses: actions/cache@v4
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          path: ${{ runner.temp }}/eb-cache
-          key: eb-${{ runner.os }}-${{ matrix.win_arch || matrix.platform }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            eb-${{ runner.os }}-${{ matrix.win_arch || matrix.platform }}-
-            eb-${{ runner.os }}-
+          targets: ${{ matrix.rust_target }}
 
-      - name: Package (${{ matrix.artifact }})
-        run: npx electron-builder ${{ matrix.eb_args }} --publish never
-        env:
-          # 走直连拉取 electron / fpm / nsis 等二进制（GitHub runner 外网通畅）
-          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/eb-cache
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.rust_target }}
 
-      - name: Rename Windows manifest for parallel merge
-        if: matrix.win_arch != ''
+      # Windows / macOS：Tauri 原生 bundle（NSIS / dmg），CLI 来自 devDependencies(1.6.3)
+      - name: Build Tauri bundle (${{ matrix.artifact }})
         shell: bash
         run: |
-          other=$([ "${{ matrix.win_arch }}" = "x64" ] && echo "arm64" || echo "x64")
-          if ls build/*-"${other}".* 1>/dev/null 2>&1; then
-            echo "::error::Windows ${{ matrix.win_arch }} job 不应产出 ${other} 产物"
-            ls -la build
-            exit 1
+          set -euo pipefail
+          npm run tauri:build -- \
+            --target "${{ matrix.rust_target }}" \
+            --bundles "${{ matrix.bundles }}" \
+            --ci
+          echo "--- bundle dir ---"
+          ls -la "src-tauri/target/${{ matrix.rust_target }}/release/bundle" || true
+        env:
+          CI: 'true'
+
+      - name: Stage artifacts (Windows / macOS)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE="src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          mkdir -p dist
+          if [ -d "$BUNDLE" ]; then
+            find "$BUNDLE" -type f \( -name '*.dmg' -o -name '*.exe' \) -exec cp -v {} dist/ \;
           fi
-          if [ -f build/latest.yml ]; then
-            mv build/latest.yml "build/latest-win-${{ matrix.win_arch }}.yml"
-          fi
+          ls -la dist
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -157,126 +259,135 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: |
-            build/*.exe
-            build/*.zip
-            build/*.AppImage
-            build/*.deb
-            build/*.dmg
-            build/*.yml
-            !build/builder-debug.yml
+            dist/*.exe
+            dist/*.dmg
 
-  # ============ 构建：Android（Capacitor，复用同一渲染层）============
-  build-android:
+  # ============ 构建：Linux（deb + AppImage + 目录更新包）============
+  # GitHub 托管 runner 的 ubuntu-20.04 镜像已退役；这里用 ubuntu-22.04 runner + ubuntu:20.04 容器，
+  # 保证编译产物链接 glibc 2.31（NOILinux = Ubuntu 20.04.1），且不依赖自建 runner。
+  # 注意：ubuntu:20.04 容器内没有 Node.js，而 actions/checkout 等 JS action 需要容器内 node，
+  #       所以第一个 step 用纯 shell 引导安装 git/curl/Node 22（nodesource），之后再跑 checkout。
+  build-linux:
     needs: preflight
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    runs-on: ubuntu-22.04
+    container: ubuntu:20.04
+    timeout-minutes: 60
     env:
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      DEBIAN_FRONTEND: noninteractive
     steps:
+      - name: Bootstrap container (git + Node.js 22, required by JS actions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git
+          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+          apt-get install -y --no-install-recommends nodejs
+          node --version
+          npm --version
+
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-
-      # Capacitor 7 插件源码要求 JDK 21 工具链编译
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      # 注：不再使用 android-actions/setup-android@v3
-      #   该 action 内部执行 `sdkmanager tools`，而新版 Android SDK 仓库已下线 `tools` 包
-      #   → 恒报 "Failed to find package 'tools'" 并以 exit 1 中断（2026-09-18 起）。
-      #   ubuntu runner 已预装 cmdline-tools / platform-tools，直接使用即可。
-      - name: Setup Android SDK
+      # ---- Linux 系统依赖（WebKitGTK 4.0 ABI；focal 源里的 webkit 2.28 只用于编译链接）----
+      # squashfs-tools：AppImage 后处理（mksquashfs 重组）；python3：appimage-repack.py
+      - name: Install Linux dependencies (Ubuntu 20.04 / glibc 2.31)
+        shell: bash
         run: |
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          if [ ! -d "$SDK" ]; then echo "::error::未找到 Android SDK: $SDK"; exit 1; fi
-          SDKMGR=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
-          if [ -z "$SDKMGR" ]; then echo "::error::未找到 sdkmanager"; exit 1; fi
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "SDKMGR=$SDKMGR" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMGR")" >> "$GITHUB_PATH"
-          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-          echo "SDK=$SDK"
-          echo "sdkmanager=$SDKMGR"
-          "$SDKMGR" --version
+          set -euo pipefail
+          apt-get install -y --no-install-recommends \
+            build-essential pkg-config file \
+            python3 squashfs-tools \
+            libwebkit2gtk-4.0-dev \
+            libjavascriptcoregtk-4.0-dev \
+            libgtk-3-dev \
+            libsoup2.4-dev \
+            librsvg2-dev \
+            libglib2.0-dev \
+            libcairo2-dev
+          pkg-config --modversion webkit2gtk-4.0
+          command -v mksquashfs
+          dpkg-deb --version | head -1
 
-      - name: Install SDK components
+      # ---- Rust 工具链（容器内无 Rust；profile minimal 足够）----
+      - name: Setup Rust (rustup, minimal)
+        shell: bash
         run: |
-          # 接受许可后安装工程所需组件（compileSdk 35）；已安装时秒过
-          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-          yes | "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" >/dev/null
-          echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
-          echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          . "$HOME/.cargo/env"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo --version
 
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/build.gradle', 'android/app/build.gradle') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
+      # 注：Swatinem/rust-cache 在 container job 里稳定性一般，先不启用；首次全量编译 ~8-10 分钟可接受。
       - name: Install dependencies
-        run: npm ci
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
 
-      - name: Build Android renderer assets
-        run: npm run build:android:assets
+      - name: Build renderer (vite, 4 entries)
+        shell: bash
+        run: npm run build
         env:
+          # renderer 依赖体积较大（KaTeX / Prism / 字体子集），默认 2GB 堆不够，放大堆上限
           NODE_OPTIONS: --max-old-space-size=8192
 
-      - name: Sync Capacitor Android
-        run: npx cap sync android
-
-      - name: Decode signing keystore
-        env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      # ---- 自带 WebKitGTK 2.38.6 运行库（目标机系统 WebKit 只有 2.28.3）----
+      #     脚本无 sudo：apt-get download 固定版本，失败自动回退 Launchpad +files。
+      - name: Prepare bundled WebKitGTK 2.38.6 runtime
+        shell: bash
         run: |
-          # if 表达式不支持 secrets 上下文，改为在 step 内判断是否配置了签名密钥
-          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/app/release.keystore
-            echo "已解码签名密钥 android/app/release.keystore"
-          else
-            echo "::warning::未配置 ANDROID_KEYSTORE_B64，将使用 debug 签名（跨机器升级安装会失败）"
-          fi
+          set -euo pipefail
+          bash scripts/tauri/prepare-webkit238.sh --download
+          bash scripts/tauri/prepare-webkit238.sh --check-only
+          ls -la src-tauri/webkit238 | head -20
 
-      - name: Build APK
-        working-directory: android
+      # ---- deb + AppImage + 目录更新包（tauri build --config tauri.linux.conf.json 后处理）----
+      #     package-linux.sh 内部：tauri build --bundles deb,appimage（-j1）+ deb/AppImage 启动器化
+      #     + 7fa4-chat-linux-x64.tar.gz + 体积自检，产物统一写入 dist/。
+      - name: Package Linux (deb + AppImage + dir tarball)
+        shell: bash
         run: |
-          if [ -f app/release.keystore ]; then
-            echo "使用 release 签名构建"
-          else
-            echo "::warning::未配置 ANDROID_KEYSTORE_B64 等 Secrets，使用 debug 签名（可安装，但后续版本换签名后无法覆盖升级）"
-          fi
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
-          VERSION="${{ needs.preflight.outputs.version }}"
-          mv app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/7FA4-Chat-${VERSION}-android.apk"
+          set -euo pipefail
+          npm run tauri:build:linux
+          ls -la dist
+          ls -la dist/logs || true
+
+      # ---- CI 静态验收（--appimage-extract 无需 FUSE；--skip-gui 不需要 X/桌面）----
+      - name: Verify Linux package (static, no GUI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/logs
+          bash scripts/tauri/verify-linux-package.sh --skip-gui --no-install 2>&1 | tee dist/logs/verify-ci.log
+          # CI 证据：包内确实带 webkit238 / 启动器 / tauri-dist（verify 的 [ok] 行同时打到 stdout 与日志）
+          LOG="dist/logs/verify-ci.log"
+          grep -F '包内 webkit238/libwebkit2gtk-4.0.so.37' "$LOG"
+          grep -F 'AppRun 是自定义入口（注入 webkit238/CHAT7FA4_DIST）' "$LOG"
+          grep -F 'deb 内含 webkit238/libwebkit2gtk-4.0.so.37' "$LOG"
+          grep -F 'deb 的 /usr/bin/7fa4-chat 是启动器脚本' "$LOG"
+          ! grep -F '[FAIL]' "$LOG"
+          echo "--- verify-ci.log ---"
+          cat "$LOG"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dist-android
+          name: dist-linux-x64
           if-no-files-found: error
           retention-days: 7
-          path: android/app/build/outputs/apk/release/*.apk
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/summary.json
 
   # ============ 并行发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
-  # GitHub Release (~16s) 与 GitLab 上传并发执行，互不阻塞。
-  # 工具包已由 tools.yml 独占构建与发布，此处不再重复运行 build-tools。
+  # GitHub Release 与 GitLab 上传并发执行，互不阻塞。工具包不在此发布（见 site 工具商店）。
   release-github:
-    needs: [preflight, test, build, build-android]
+    needs: [preflight, test, build, build-linux]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
@@ -310,14 +421,17 @@ jobs:
           merge-multiple: false
           path: dist-parts
 
-      - name: Collect artifacts & merge Windows manifests
-        run: node scripts/release/merge-win-yml.mjs --collect-from dist-parts --dir dist --version "$VERSION"
+      - name: Collect artifacts (normalize Tauri names, collision check)
+        run: node scripts/release/collect-artifacts.mjs --collect-from dist-parts --dir dist --version "$VERSION"
 
-      - name: List collected files
-        run: ls -la dist
+      - name: Generate updater feed (latest.json + linux tar.gz)
+        run: node scripts/release/make-latest-json.mjs --version "$VERSION" --dist dist
 
-      - name: Validate release upload plan (dry-run)
-        run: node scripts/release/publish-gitlab.mjs --version "$VERSION"
+      - name: Attach CHANGELOG and list files
+        run: |
+          set -euo pipefail
+          cp CHANGELOG dist/CHANGELOG
+          ls -la dist
 
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
@@ -329,15 +443,15 @@ jobs:
           prerelease: false
           files: |
             dist/*.exe
-            dist/*.zip
+            dist/*.dmg
             dist/*.AppImage
             dist/*.deb
-            dist/*.dmg
-            dist/*.yml
-            dist/*.apk
+            dist/*.tar.gz
+            dist/latest.json
+            dist/CHANGELOG
 
   release-gitlab:
-    needs: [preflight, test, build, build-android]
+    needs: [preflight, test, build, build-linux]
     if: startsWith(github.ref, 'refs/tags/')
     concurrency:
       group: release-gitlab-${{ github.ref }}
@@ -367,14 +481,20 @@ jobs:
           merge-multiple: false
           path: dist-parts
 
-      - name: Collect artifacts & merge Windows manifests
-        run: node scripts/release/merge-win-yml.mjs --collect-from dist-parts --dir dist --version "$VERSION"
+      - name: Collect artifacts (normalize Tauri names, collision check)
+        run: node scripts/release/collect-artifacts.mjs --collect-from dist-parts --dir dist --version "$VERSION"
 
-      - name: Validate release upload plan (dry-run)
-        run: node scripts/release/publish-gitlab.mjs --version "$VERSION"
+      - name: Generate updater feed (latest.json + linux tar.gz)
+        run: node scripts/release/make-latest-json.mjs --version "$VERSION" --dist dist
 
-      # ---- 自建 GitLab：先并发传安装包→再传元数据→校验→再清理旧包与旧链接→重建 Release ----
-      # 逻辑已收敛至 scripts/release/publish-gitlab.mjs（复用 release-assets.mjs，支持本地 --dry-run 与单测）。
+      - name: Attach CHANGELOG and validate upload plan (dry-run)
+        run: |
+          set -euo pipefail
+          cp CHANGELOG dist/CHANGELOG
+          node scripts/release/publish-gitlab.mjs --version "$VERSION"
+
+      # ---- 自建 GitLab：先并发传安装包→再传元数据（latest.json/CHANGELOG）→校验→再清理旧包与旧链接→重建 Release ----
+      # 逻辑收敛至 scripts/release/publish-gitlab.mjs（复用 release-assets.mjs，支持本地 --dry-run 与单测）。
       - name: Publish to GitLab (only latest package + release)
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
@@ -392,9 +512,12 @@ jobs:
           fi
           node scripts/release/publish-gitlab.mjs --apply
 
-      # ---- 只读收尾核对：TOOLS 清单、官网 /api/downloads（含缓存等待）与 Actions 摘要 ----
+      # ---- 只读收尾核对：官网下载区/工具商店、线上 latest.json 与 Actions 摘要（失败不阻断已完成发布）----
       - name: Verify published endpoints & write summary
         continue-on-error: true
         env:
+          VERSION: ${{ needs.preflight.outputs.version }}
           DIST_DIR: dist
+          GITLAB_API: https://jx.7fa4.cn:9080/api/v4/projects/886
+          PACKAGE_NAME: 7FA4-Chat
         run: node scripts/release/verify-release.mjs

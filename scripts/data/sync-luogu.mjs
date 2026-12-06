@@ -5,7 +5,7 @@
  *   node scripts/sync-luogu.mjs [upstreamDir] [--out <css>] [--skip-vendor]
  *
  * upstreamDir 默认取 <repo>/../_ref/luogu-markdown-editor（参考检出目录，不在版本库内）。
- * --out <css>    把生成的 CSS 写到指定路径（默认 src/renderer/src/markdown/luogu-theme.css）。
+ * --out <css>    把生成的 CSS 写到指定路径（默认 src/markdown/luogu-theme.css）。
  *                配合 tmp/ 下的最小上游 fixture 可验证抽取/过滤逻辑，而不改动 src 生成物。
  * --skip-vendor  只生成 CSS，不复制 vendor/*.js（验证时避免改 src）。
  *
@@ -17,7 +17,7 @@
  *      并重新映射到 7fa4-chat 的主题变量，避免跟项目自己的 :root 变量撞名。
  *
  * 聊天代码块外观不在此文件生成：task-6 已把外框/头部/语言标签/复制按钮/代码区
- * 换行与滚动统一重写到 src/renderer/src/css/code-block.css。本脚本在抽取阶段过滤掉
+ * 换行与滚动统一重写到 src/css/code-block.css。本脚本在抽取阶段过滤掉
  * 上游的 .luogu-code-* 规则与全局 pre/code[class*="language-"] 的强制换行规则
  * （pre-wrap / break-all / overflow-wrap），避免重跑同步时把删掉的旧样式写回、
  * 覆盖 code-block.css 的「不换行 + 横向滚动」。token 配色（--lg-token-*）保留。
@@ -52,11 +52,11 @@ for (let i = 0; i < cliArgs.length; i++) {
 }
 
 const UPSTREAM = path.resolve(upstreamArg || path.join(ROOT, '..', '_ref', 'luogu-markdown-editor'))
-const VENDOR_DIR = path.join(ROOT, 'src', 'renderer', 'src', 'markdown', 'vendor')
+const VENDOR_DIR = path.join(ROOT, 'src', 'markdown', 'vendor')
 const OUT_CSS = outArg
   ? path.resolve(outArg)
-  : path.join(ROOT, 'src', 'renderer', 'src', 'markdown', 'luogu-theme.css')
-const THEMES_DIR = path.join(ROOT, 'src', 'renderer', 'css', 'themes')
+  : path.join(ROOT, 'src', 'markdown', 'luogu-theme.css')
+const THEMES_DIR = path.join(ROOT, 'src', 'css', 'themes')
 
 const VENDOR_FILES = [
   'luogu-parser.js',
@@ -168,7 +168,7 @@ function selectorOf(block) {
 }
 
 // ---- 代码块规则过滤 -------------------------------------------------------
-// 聊天代码块外观已由 src/renderer/src/css/code-block.css 统一接管（task-6 完全重写）：
+// 聊天代码块外观已由 src/css/code-block.css 统一接管（task-6 完全重写）：
 // 外框、头部、语言标签、复制按钮、代码区换行与滚动、行号/高亮都不再从这里生成。
 // 上游 styles.css 里的旧 .luogu-code-* 规则与全局 pre/code[class*="language-"] 的
 // 强制换行规则（pre-wrap / break-all / overflow-wrap / word-wrap）如果继续输出，
@@ -451,7 +451,7 @@ const footer = `
 
 /* ---- 代码块外观不在此文件 ----
    聊天代码块的外框、头部、语言标签、复制按钮、代码区换行/滚动、行号与高亮，
-   统一由 src/renderer/src/css/code-block.css 提供（task-6 完全重写）。
+   统一由 src/css/code-block.css 提供（task-6 完全重写）。
    上游对应的 .luogu-code-* 规则和全局 pre/code[class*="language-"] 的强制换行规则
    已在抽取阶段过滤掉，避免重跑同步时把旧样式写回并覆盖新样式。 */
 
@@ -483,7 +483,7 @@ const output = header + picked.join('\n\n') + '\n' + footer
 //    （--brand/--brand-hover/--brand-soft 等），映射层现在引用的是语义层墨色令牌。
 const projectVarSources = [
   path.join(THEMES_DIR, 'default.css'),
-  path.join(ROOT, 'src', 'renderer', 'src', 'css', 'tokens.css'),
+  path.join(ROOT, 'src', 'css', 'tokens.css'),
 ]
 const projectVars = new Set(
   projectVarSources.flatMap((file) => [

@@ -1,25 +1,24 @@
 {
   "name": "7fa4-chat",
-  "version": "4.0.3",
+  "version": "5.0.0",
   "description": "7FA4 Chat",
-  "main": "./out/main/index.js",
-  "desktopName": "7fa4-chat.desktop",
   "scripts": {
-    "dev": "electron-vite dev -c config/electron.vite.config.js -- --no-sandbox",
+    "dev": "node scripts/tauri/dev-all.mjs",
     "dev:web": "vite --config config/vite.web.config.mjs",
-    "build": "electron-vite build -c config/electron.vite.config.js && node scripts/desktop/sync-katex-assets.mjs && node scripts/desktop/prune-renderer-assets.mjs && node scripts/desktop/build-jsc.mjs",
+    "build": "vite build && node scripts/frontend/prune-renderer-assets.mjs",
     "build:web": "node scripts/web/build-web-app.mjs",
     "build:web:site": "node scripts/web/build-web-app.mjs --copy-to-site",
-    "build:android:assets": "node scripts/android/build-android-assets.mjs",
-    "sync:android": "npm run build:android:assets && npx cap sync android",
-    "build:android": "node scripts/android/build-android.mjs",
     "build:tools": "node scripts/tools/build-tools.mjs",
-    "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder",
+    "tauri:dev": "node scripts/tauri/dev.mjs",
+    "tauri:build": "tauri build",
+    "tauri:build:win": "tauri build --config src-tauri/tauri.windows.conf.json",
+    "tauri:build:linux": "bash scripts/tauri/package-linux.sh",
+    "android:build": "node android/scripts/build.mjs",
+    "android:install": "node android/scripts/build.mjs --install",
+    "android:release": "node android/scripts/build.mjs --release",
     "site:dev": "node site/server.js",
-    "site:dev:ui": "vite --config config/vite.site.config.mjs",
-    "site:build:home": "node scripts/web/build-site-home.mjs",
-    "site:build": "node scripts/web/build-site.mjs",
+    "site:dev:ui": "vite --config vite.site.config.mjs",
+    "site:build": "node scripts/web/build-site-home.mjs",
     "site:test": "node tests/site/local-check.js",
     "install:tools:local": "node scripts/tools/install-tools-local.mjs",
     "tools:local": "npm run build:tools && npm run install:tools:local",
@@ -27,14 +26,14 @@
     "check:sfc": "node tests/unit/check-sfc-bindings.mjs",
     "check:css": "node tests/unit/check-css-selectors.mjs",
     "test:md": "node tests/unit/test-markdown.mjs && node tests/unit/test-qqface.mjs && node tests/unit/test-input-footer.mjs && node tests/unit/test-markdown-tool.mjs && node tests/unit/test-msg-fmt.mjs",
-    "test:store": "node tests/unit/test-store.mjs",
     "test:scroll": "node tests/unit/test-message-scroll.mjs",
     "test:notify": "node tests/unit/test-notify-policy.mjs && node tests/unit/test-notices.mjs",
     "test:release": "node tests/unit/test-release-scripts.mjs",
-    "test:tools": "node src/renderer/src/views/tools/graph/__tests__/graph-editor.test.mjs && node src/renderer/src/views/tools/image/__tests__/image-editor.test.mjs && node src/renderer/src/views/tools/calculator/__tests__/calculator.test.mjs && node src/renderer/src/views/tools/timer/__tests__/timer.test.mjs",
-    "test": "npm run check:sfc && npm run check:css && npm run test:md && npm run test:store && npm run test:scroll && npm run test:notify && npm run test:release && npm run test:tools",
+    "test:tools": "node tools/graph_editor/src/__tests__/graph-editor.test.mjs && node tools/image/src/__tests__/image-editor.test.mjs && node tools/calculator/src/__tests__/calculator.test.mjs",
+    "test": "npm run check:sfc && npm run check:css && npm run test:md && npm run test:scroll && npm run test:notify && npm run test:release && npm run test:tools",
     "sync:luogu": "node scripts/data/sync-luogu.mjs",
-    "clean": "node scripts/clean.mjs"
+    "clean": "node scripts/clean.mjs",
+    "icons": "node scripts/frontend/sync-icons.mjs"
   },
   "author": {
     "name": "for_fo_f",
@@ -43,14 +42,6 @@
   "homepage": "https://jx.7fa4.cn:8888/7fa4-chat",
   "license": "MIT",
   "devDependencies": {
-    "@capacitor/android": "^7.6.8",
-    "@capacitor/app": "^7.1.2",
-    "@capacitor/browser": "^7.0.5",
-    "@capacitor/cli": "^7.6.8",
-    "@capacitor/core": "^7.6.8",
-    "@capacitor/filesystem": "^7.1.8",
-    "@capacitor/local-notifications": "^7.0.7",
-    "@capacitor/share": "^7.0.4",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/noto-sans-sc": "^5.3.1",
@@ -58,15 +49,13 @@
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "@fontsource-variable/space-grotesk": "^5.3.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "1.6.3",
     "@vitejs/plugin-react": "^4.7.0",
     "@vitejs/plugin-vue": "^5.2.3",
-    "electron": "^41.7.1",
-    "electron-builder": "^26.8.1",
-    "electron-builder-sandbox-fix": "^1.1.1",
-    "electron-vite": "^5.0.0",
     "fake-indexeddb": "^6.2.5",
     "happy-dom": "^20.11.12",
     "html2canvas": "^1.4.1",
+    "js-yaml": "^4.3.2",
     "katex": "^0.18.7",
     "lenis": "^1.3.28",
     "lucide-react": "^1.80.0",
@@ -78,141 +67,5 @@
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.13"
-  },
-  "//dependencies": "只保留主进程运行时真正 require 的包。渲染层依赖（vue/prismjs/html2canvas/md5）由 vite bundle 进 out/renderer；katex 运行期只需 katex.min.css + woff2，由 scripts/sync-katex-assets.mjs 同步到 resources/katex 并走 extraResources；@capacitor/* 只在渲染层 platform/web-api.js 被 import（vite 已 bundle），Android 的插件发现走 @capacitor/cli 的 getDependencies()，它同时读 dependencies 与 devDependencies（dist/plugin.js:71-72），故放 devDependencies 不影响 cap sync。electron-builder 只按 dependencies 收集 node_modules，放进去会被原样打进 app.asar（实测每端多出约 23MB）。注意：因此 node_modules 必须全量安装（npm install，不要带 --omit=dev）。files 里不要再列 package.json：electron-builder 的 fileTransformer 会兜底注入一份含 main 的 package.json，显式列出反而会把开发用的完整 package.json（含 build 配置与注释）原样打进 asar。",
-  "//appImage": "AppImage 的 squashfs 压缩算法必须与根级 compression 解耦。electron-builder 26 的默认 FUSE2 toolset 下，根级 compression=\"maximum\" 会让 AppImage 改用 xz，并附 -Xdict-size 100% -b 1048576（1MB 块 + 满字典）；AppImage 挂载后每读一个文件都要解压所在块，首屏要读数百个文件，实测启动从 1s 恶化到 42s（NoiLinux / 内核 5.4）。故此处显式 gzip：体积回到约 171MB（xz 为 118MB），但启动恢复正常。根级 maximum 仍作用于 nsis / deb 等安装包，不受影响。推导逻辑见 app-builder-lib/out/targets/appimage/AppImageTarget.js。",
-  "dependencies": {
-    "bytenode": "^1.6.0",
-    "electron-updater": "^6.8.9",
-    "express": "^5.2.1",
-    "http-proxy-middleware": "^3.0.5"
-  },
-  "build": {
-    "appId": "com.7fa4.chat",
-    "productName": "7FA4 Chat",
-    "npmRebuild": false,
-    "compression": "maximum",
-    "directories": {
-      "output": "build"
-    },
-    "win": {
-      "icon": "resources/icon/icon.ico",
-      "artifactName": "7FA4-Chat-${version}-${arch}.${ext}",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "installerIcon": "resources/icon/icon.ico",
-      "uninstallerIcon": "resources/icon/icon.ico",
-      "buildUniversalInstaller": false
-    },
-    "linux": {
-      "icon": "resources/icon/icon.png",
-      "syncDesktopName": true,
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "deb",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
-      "category": "Utility",
-      "maintainer": "for_fo_f <15982878810@163.com>",
-      "artifactName": "7FA4-Chat-${version}-${arch}.${ext}"
-    },
-    "appImage": {
-      "compression": "gzip"
-    },
-    "mac": {
-      "category": "public.app-category.utilities",
-      "icon": "resources/icon/icon.png",
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
-      "artifactName": "7FA4-Chat-${version}-${arch}-mac.${ext}"
-    },
-    "dmg": {
-      "artifactName": "7FA4-Chat-${version}-${arch}.${ext}"
-    },
-    "msi": {
-      "warningsAsErrors": false
-    },
-    "asar": true,
-    "asarUnpack": [],
-    "electronLanguages": [
-      "zh-CN"
-    ],
-    "extraMetadata": {
-      "main": "./out/main/loader.js"
-    },
-    "files": [
-      "out/**/*",
-      "!node_modules/.cache",
-      "!src",
-      "node_modules/**/*",
-      "!node_modules/@types/**",
-      "!node_modules/undici-types/**"
-    ],
-    "extraResources": [
-      {
-        "from": "resources/icon/",
-        "to": "icon/",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "resources/katex",
-        "to": "katex",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
-    "afterPack": "./scripts/desktop/after-pack.cjs",
-    "publish": {
-      "provider": "generic",
-      "url": "https://jx.7fa4.cn:9080/api/v4/projects/886/packages/generic/7FA4-Chat/latest"
-    }
   }
 }

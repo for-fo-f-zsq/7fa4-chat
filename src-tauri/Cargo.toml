@@ -1,0 +1,101 @@
+[package]
+name = "chat7fa4-tauri"
+version = "5.0.0"
+description = "7FA4 Chat 桌面壳（Tauri 1.8 + Rust 主进程：本地 HTTP origin + axum RPC/SSE）"
+authors = ["for_fo_f <15982878810@163.com>"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[dependencies]
+# 平台无关主逻辑（crates/7fa4-core）；桌面壳只是它的一个 HostShell 实现。
+chat7fa4_core = { package = "chat7fa4-core", path = "../crates/7fa4-core" }
+# ---- 壳与窗口 ----------------------------------------------------------------
+# 注意：不启用 tray-icon（VM 无 libayatana-appindicator3-dev；托盘降级为「关窗隐藏+单实例唤起」）。
+# dialog：文件选择/另存对话框（rfd gtk3 后端，Linux 桌面已有）。
+tauri = { version = "1.8", features = ["shell-open", "dialog"] }
+
+# ---- HTTP 服务（本地 origin + /__rpc + /__events） ---------------------------
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+futures-util = "0.3"
+anyhow = "1"
+
+# ---- 通用 --------------------------------------------------------------------
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rand = "0.8"
+hex = "0.4"
+url = "2"
+
+# ---- 反代（proxy.rs） ---------------------------------------------------------
+# 不建 reqwest cookie jar：WebKit cookie store 是唯一罐；TLS 用 rustls（Ubuntu 20.04 免 openssl-dev）。
+# blocking：download-url 在专用线程里同步抓取（避免往 axum/tokio 线程塞异步链）。
+# cookies：oj/client.rs 用 `cookie_provider` 注入自持的持久化 jar。
+# stream：P5 媒体下载流式回传预留（P1 不直接用）。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "blocking", "cookies", "stream"] }
+
+# ---- OJ 客户端（oj/，docs/RUST-ENGINE.md §2.1/§4-P1） -------------------------
+# cookie_store：自持 jar 才能枚举/落盘（reqwest 内置 Jar 不可序列化，无法满足 0600 原子写）；
+# 关 default 的 public_suffix（OJ 单域，不需要 PSL），只留 serde_json 用于 save_json/load_json。
+# md-5：登录口令 `md5(pwd + "syzoj2_xxx")`（与渲染层一致，§1.3）。
+cookie_store = { version = "0.21", default-features = false, features = ["serde_json"] }
+md-5 = "0.10"
+
+# ---- 存储内核（storage.rs / settings.rs） ------------------------------------
+# bundled：自带 SQLite 源码，Ubuntu 20.04 无需 libsqlite3-dev，且版本对齐 node:sqlite。
+rusqlite = { version = "0.32", features = ["bundled"] }
+aes-gcm = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+
+# ---- 原生能力（native.rs / windows.rs） --------------------------------------
+# arboard：剪贴板文本/图片（X11/Wayland/Windows 都有后端）。
+arboard = "3"
+# png：剪贴板写图时把 PNG 解码成 RGBA。
+png = "0.17"
+
+# ---- 平台专属依赖（target 分段） ---------------------------------------------
+# notify-rust：lib 本身跨平台，后端按平台选。
+# - Linux/BSD：zbus（纯 Rust D-Bus，无 libnotify-dev；GNOME 3.36 起支持 actions，VM 已验证）；
+# - Windows：crate 内置 winrt（tauri-winrt-notification）后端，**不需要任何 feature**，
+#   且 feature "z" 仅在 unix 目标下引入 zbus，故 Windows 段必须不带 feature 才能编过。
+# 两段互斥，`cfg(not(linux))` 覆盖 Windows/macOS（macOS 后端同样内置、无需 feature）。
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = { version = "4", default-features = false, features = ["z"] }
+# 窗口边缘缩放：gtk/gdk 与 tauri 1.8 用的版本一致（复用其已编译产物，无额外下载）。
+gtk = "0.15"
+gdk = "0.15"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+notify-rust = { version = "4", default-features = false }
+
+# winreg：Windows 自启写 HKCU\Software\Microsoft\Windows\CurrentVersion\Run（winreg 内部用
+# windows-sys，不引入 unsafe 到本 crate——本 crate `#![forbid(unsafe_code)]`）。
+[target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.56"
+# Windows 启用系统托盘（Linux NOILinux 缺 libayatana-appindicator3，保持仅 Windows 启用）
+tauri = { version = "1.8", features = ["system-tray"] }
+
+# ---- 后续任务依赖 ------------------------------------------------------------
+# tools.rs → zip（纯 Rust deflate，无 C 依赖，Windows / NOILinux 均可直接编译）。
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[features]
+# Tauri v1 生产构建标志：启用后 generate_context! 以 distDir 内嵌静态资源（dev 模式走 devPath）。
+# 骨架阶段窗口用 WindowUrl::External 指向本地 HTTP，不依赖内嵌资源；smoke.sh 仍带该 feature 构建以贴近正式产物。
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+

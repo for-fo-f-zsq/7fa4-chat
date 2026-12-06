@@ -1,0 +1,26 @@
+﻿[package]
+name = "chat7fa4-android-jni"
+# cdylib 产物 libchat7fa4_core.so（System.loadLibrary("chat7fa4_core") 对应）。
+version = "4.0.3"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+description = "7FA4 Chat Android JNI 壳：把 core 的 axum/SSE HTTP origin 与 HostShell 契约接到 Kotlin/WebView 壳"
+
+[lib]
+name = "chat7fa4_core"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+chat7fa4-core = { path = "../7fa4-core" }
+jni = { version = "0.21", features = ["invocation"] }
+serde_json = "1"
+base64 = "0.22"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+panic = "abort"
