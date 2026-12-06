@@ -186,7 +186,10 @@ if [[ "$FORCE" -eq 1 ]]; then
   NEED_WEB_BUILD=1
   NEED_RESTART=1
 else
-  if echo "$CHANGED" | grep -qE '^(package\.json|package-lock\.json)$'; then
+  # 只有依赖清单（package-lock.json）变化或 node_modules 缺失才需要重装依赖；
+  # 单纯改 package.json 的版本号/脚本（发布时最常见）不应该再触发几分钟的 npm ci，
+  # 也能规避 5.15 内核上 npm ci 偶发卡在 io_uring 导致整轮部署超时。
+  if echo "$CHANGED" | grep -qE '^package-lock\.json$' || [[ ! -d node_modules ]]; then
     NEED_NPM_INSTALL=1
     NEED_WEB_BUILD=1
     NEED_RESTART=1
@@ -244,7 +247,7 @@ rollback() {
   git reset --hard "$OLD_SHA"
   local rollback_failed=0
   if [[ "$NEED_NPM_INSTALL" -eq 1 ]]; then
-    if ! npm ci --ignore-scripts --no-audit --no-fund; then
+    if ! timeout 600 npm ci --ignore-scripts --no-audit --no-fund && [[ ! -d node_modules ]]; then
       log "ERROR: 回滚阶段 npm ci 失败"
       rollback_failed=1
     fi
@@ -272,7 +275,16 @@ rollback() {
 
 if [[ "$NEED_NPM_INSTALL" -eq 1 ]]; then
   log "安装依赖 (跳过安装脚本) ..."
-  npm ci --ignore-scripts --no-audit --no-fund || rollback
+  # 5.15 内核上 npm ci 偶发卡在 io_uring（D 状态进程不可杀）。限时执行，
+  # 超时且有现成 node_modules 时降级继续构建，避免一次依赖安装卡死整轮部署。
+  if ! timeout 600 npm ci --ignore-scripts --no-audit --no-fund; then
+    if [[ -d node_modules ]]; then
+      log "WARN: npm ci 失败/超时（可能卡在 io_uring），沿用现有 node_modules 继续构建"
+    else
+      log "ERROR: npm ci 失败且 node_modules 不存在，回滚"
+      rollback
+    fi
+  fi
 fi
 
 if [[ "$NEED_WEB_BUILD" -eq 1 ]]; then
