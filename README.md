@@ -1,4 +1,4 @@
-# [下载安装包](https://github.com/for-fo-f-zsq/7fa4-chat/releases)
+﻿# [下载安装包](https://github.com/for-fo-f-zsq/7fa4-chat/releases)
 
 推荐从 **GitHub Releases** 下载（**全部历史版本**都会保留）：
 
@@ -36,7 +36,7 @@
 ### 仓库目录结构
 
 ```text
-7fa4-chat-tauri/
+7fa4-chat/
 - index.html / site-notice.html / tool-window.html   # 3 个前端入口
 - vite.config.mjs          # 前端构建配置（桌面端，产物 → dist/）
 - config/vite.web.config.mjs # 网页版构建配置（产物 → out/web/，部署到 /7fa4-chat/web/）

@@ -1,4 +1,4 @@
-# Android 版设计（A1：桌面 Tauri 1.8 不动 + 原生 Kotlin/WebView 壳 + 复用 Rust 主逻辑）
+﻿# Android 版设计（A1：桌面 Tauri 1.8 不动 + 原生 Kotlin/WebView 壳 + 复用 Rust 主逻辑）
 
 > 状态：设计已定稿方向（用户 2026-12-05 拍板 A1），待实施
 > 关键词：A1、主逻辑单份、HostShell、本地 HTTP origin、JNI、前台服务
@@ -11,7 +11,7 @@
   - 前端 `dist/` 单份，所有 js/vue 文件桌面/Android 共用，不出现 `if (android)` 分支散落；
   - Rust 主逻辑（OJ 网络、轮询引擎、存储、反代、工具平台、更新检查）单份，放在 `7fa4-core` crate；
   - 唯一允许分叉的是「壳适配层」：桌面 `TauriShell` 与 Android `AndroidShell` 各实现同一个 `HostShell` trait。
-- 桌面不变量：`D:\projects\7fa4-chat-tauri` 现有 Tauri 1.8 桌面版行为不变（`cargo test` 现有全绿、`npm run build` 不变），**NOILinux（Ubuntu 20.04 + webkit2gtk 4.0）必须继续可用**，因此不升级桌面 Tauri。
+- 桌面不变量：`D:\projects\7fa4-chat` 现有 Tauri 1.8 桌面版行为不变（`cargo test` 现有全绿、`npm run build` 不变），**NOILinux（Ubuntu 20.04 + webkit2gtk 4.0）必须继续可用**，因此不升级桌面 Tauri。
 - 不在本期范围：计时器浮动窗（全平台删除，见 §11）、iOS、Web 版（另开设计）。
 
 ## 2. 已取证的事实（2026-12-05 实测，作为设计依据）

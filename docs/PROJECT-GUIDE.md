@@ -1,4 +1,4 @@
-# 7FA4 Chat 项目框架与开发指南（Tauri 版）
+﻿# 7FA4 Chat 项目框架与开发指南（Tauri 版）
 
 本文是迁移到 **Tauri 1.8 + Rust 主进程（Phase B 主流 Tauri 形态）** 后的完整说明：项目框架、运行方式、测试方法、打包与 NOILinux 分发。
 目标平台：Windows（WebView2 + 系统托盘）/ Linux（NOILinux 20.04.1，系统 WebKitGTK 2.28.3，**安装包自带 WebKitGTK 2.38.6**）；Web / Android 暂缓开发（旧适配代码已删除，服务器 `/web/` 托管保留）。
@@ -251,7 +251,7 @@ node scripts/tauri-shim/check-webkit-compat.mjs    # 校验 dist 产物的 WebKi
 
 ```powershell
 # Windows 上必须设置 TEMP/TMP 到仓库内目录，避免 8.3 短路径权限问题
-$env:TEMP='d:\projects\7fa4-chat-tauri\.tmp\testtemp'; $env:TMP=$env:TEMP
+$env:TEMP='d:\projects\7fa4-chat\.tmp\testtemp'; $env:TMP=$env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 cd src-tauri
 cargo check --all-targets

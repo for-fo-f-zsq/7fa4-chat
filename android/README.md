@@ -1,4 +1,4 @@
-# 7FA4 Chat · Android 壳（A1 方案实现）
+﻿# 7FA4 Chat · Android 壳（A1 方案实现）
 
 纯 Kotlin/WebView 外壳 + 复用 Rust 主逻辑（`crates/7fa4-core`），不依赖 Tauri。
 架构与契约细节见 [`../docs/android-design.md`](../docs/android-design.md)（§5 JNI / §5.1 HostShell / §5.2 壳方法 / §7 启动时序）。
@@ -105,7 +105,7 @@ node android/scripts/build.mjs --release
 手工等价命令（**已在本机真机验证**）：
 
 ```powershell
-$Repo = "D:\projects\7fa4-chat-tauri"
+$Repo = "D:\projects\7fa4-chat"
 # 1. web 前端 → assets/dist（base=/ 是关键）
 Set-Location $Repo
 node node_modules\vite\bin\vite.js build --config config\vite.web.config.mjs --base=/ `
@@ -192,7 +192,7 @@ $adb = "D:\tools\android-sdk\platform-tools\adb.exe"
 
 ```powershell
 $env:JAVA_HOME="D:\tools\jdk-17"; $env:ANDROID_HOME="D:\tools\android-sdk"
-Set-Location D:\projects\7fa4-chat-tauri\android
+Set-Location D:\projects\7fa4-chat\android
 
 # 纯 JVM 单测（版本比较 / 通知渠道 / Insets / JSON 参数 / 更新清单）——25 个，全部通过
 .\gradlew.bat :app:testDebugUnitTest --console=plain

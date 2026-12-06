@@ -1,7 +1,7 @@
 # 桌面端架构（Tauri 1.8 + Rust）
 
-> **分支状态**：这是 Tauri 迁移的**开发分支**，尚未并入主线（主线仍是 Electron 4.0.3）。
-> 本仓库 `D:\projects\7fa4-chat-tauri` 目前没有 git 历史，单独开发、单独打包。
+> **分支状态**：Tauri 迁移已并入主线（`main`，5.0.0）；原 Electron 4.0.3 代码保存在 `electron` 分支。
+> 本仓库位于 `D:\projects\7fa4-chat`（Electron 旧仓可直接检出 `electron` 分支，或使用 `D:\projects\7fa4-chat-electron`）。
 
 本文是现行运行期架构，代码在 `src-tauri/`，渲染层在仓库根（`src/`、`public/`、`dist/`）。
 
