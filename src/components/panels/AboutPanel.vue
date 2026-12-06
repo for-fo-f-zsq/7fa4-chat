@@ -140,7 +140,8 @@ const platformLabel = computed(() => {
 })
 
 function openGuide() {
-  window.dispatchEvent(new Event('open-onboarding'))
+  // 先展示功能分类介绍（消息/通知/工具），介绍最后一页可继续进入实操教程。
+  window.dispatchEvent(new Event('open-welcome'))
 }
 
 function openFeedback() {

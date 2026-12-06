@@ -193,9 +193,19 @@ export function isUserHiddenBySetting(u) {
 // ========== ranklist 慢速爬取 ==========
 let _ranklistFetching = false
 let _ranklistTimer = null
+// 首爬（全量消息同步）完成前不爬 ranklist：否则每页都要占用 OJ 长连接，
+// 和首屏同步抢带宽/会话，直接把首屏拖慢（旧 Electron 版本就是这个口径）。
+let _ranklistReady = false
 const RANKLIST_PAGE_DELAY = 1200
 
+export function setRanklistReady(ready) {
+  _ranklistReady = ready === true
+  if (_ranklistReady) startRanklistFetch()
+  else stopRanklistFetch()
+}
+
 export function startRanklistFetch() {
+  if (!_ranklistReady) return
   if (_ranklistTimer) return
   _doFetchRanklist()
   _ranklistTimer = setInterval(_doFetchRanklist, 10 * 60 * 1000)
@@ -210,6 +220,7 @@ export function stopRanklistFetch() {
 }
 
 async function _doFetchRanklist() {
+  if (!_ranklistReady) return
   if (_ranklistFetching) return
   _ranklistFetching = true
   try {

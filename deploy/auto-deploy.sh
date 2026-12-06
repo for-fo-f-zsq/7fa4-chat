@@ -171,8 +171,9 @@ if [[ "$POST_PULL" -eq 0 && "$OLD_SHA" != "$NEW_SHA" ]]; then
   fi
 fi
 
-# 判断是否仅改了纯桌面/安卓/文档文件；除此之外的任何网页/服务端/脚本更新都自动构建并部署
-NON_WEB_ONLY_RE='^(src/main/|src/preload/|android/|resources/|\.github/|README\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.gitattributes)'
+# 判断是否仅改了纯桌面/安卓/文档文件；除此之外的任何网页/服务端/脚本更新都自动构建并部署。
+# Tauri 仓库的纯桌面路径是 src-tauri/ 与 crates/（旧版 Electron 的 src/main/、src/preload/ 已不存在）。
+NON_WEB_ONLY_RE='^(src-tauri/|crates/|android/|dist-tools/|dist-packages/|resources/|docs/|deploy/|\.github/|README\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.gitattributes)'
 HAS_WEB_OR_SITE_CHANGE=0
 if [[ -n "$CHANGED" ]]; then
   if echo "$CHANGED" | grep -qvE "$NON_WEB_ONLY_RE"; then
@@ -253,6 +254,10 @@ rollback() {
       log "ERROR: 回滚阶段 site:build 失败"
       rollback_failed=1
     fi
+    if ! NODE_OPTIONS="--max-old-space-size=${NODE_MAX_MEM}" npm run build:web:site; then
+      log "ERROR: 回滚阶段 build:web:site 失败"
+      rollback_failed=1
+    fi
   fi
   write_deploy_meta "$OLD_SHA" || rollback_failed=1
   restart_service || rollback_failed=1
@@ -273,6 +278,11 @@ fi
 if [[ "$NEED_WEB_BUILD" -eq 1 ]]; then
   log "执行统一网页构建 (npm run site:build) ..."
   NODE_OPTIONS="--max-old-space-size=${NODE_MAX_MEM}" npm run site:build || rollback
+  # 网页端（轻客户端）与官网一起自动构建并同步到 site/public/web。
+  # 历史上这里只跑 site:build（仅官网首页），网页端需要手工部署，导致 /web/ 版本落后；
+  # 现在 build:web:site 会产出 out/web 并原子同步到 site/public/web。
+  log "构建网页端并同步到 site/public/web (npm run build:web:site) ..."
+  NODE_OPTIONS="--max-old-space-size=${NODE_MAX_MEM}" npm run build:web:site || rollback
 fi
 
 write_deploy_meta "$NEW_SHA"

@@ -8,7 +8,7 @@ import {
   syncKeyedCollection,
 } from '../../store.js'
 import { clearPendingVotes } from '../../utils/poll.js'
-import { startRanklistFetch, stopRanklistFetch } from '../../utils/users.js'
+import { setRanklistReady, stopRanklistFetch } from '../../utils/users.js'
 import { resetNoticeState } from './useNotices.js'
 // Tauri 桌面端唯一数据通道：Rust OJ 引擎（RPC + SSE 事件）。
 // web / Android 的 HTTP 轮询（safeFetch / tryLogin、/chat/chat、/chat/info、/chat/target-times …）已整体移除，
@@ -207,20 +207,24 @@ export function usePollingSync({
   /**
    * 等引擎完成首次全量爬取（oj-initial-done 或 oj-snapshot.initialDone === true）。
    * 只有全部 3 个 type 爬完并入库后才解除 store.initializing。
+   * @param {{ allowSnapshot?: boolean }} opts allowSnapshot=false 时只认本会话的 oj-initial-done 事件：
+   *   快照里的 initialDone 可能是上一次运行遗留的 true，用它放行会让 ranklist 在首爬期间开跑。
    */
-  async function waitEngineInitialDone(timeoutMs = 120000) {
+  async function waitEngineInitialDone(timeoutMs = 120000, { allowSnapshot = true } = {}) {
     if (engineInitialDone) {
       await engineChatsQueue
       return true
     }
-    try {
-      const snap = await engineSnapshot()
-      if (snap && snap.initialDone) {
-        engineInitialDone = true
-        await engineChatsQueue
-        return true
-      }
-    } catch {}
+    if (allowSnapshot) {
+      try {
+        const snap = await engineSnapshot()
+        if (snap && snap.initialDone) {
+          engineInitialDone = true
+          await engineChatsQueue
+          return true
+        }
+      } catch {}
+    }
     if (engineInitialDone) {
       await engineChatsQueue
       return true
@@ -280,10 +284,12 @@ export function usePollingSync({
     recordStage('同步消息列表')
     // 网页版首屏只做 info + target-times 基线，不等待引擎「全量爬取完成」事件；
     // 若等它，事件时机/引擎 RPC 异常时启动遮罩会永远不消失（用户实测卡在「正在加载消息…」）。
-    if (!isWebBrowser()) await waitEngineInitialDone()
+    // 桌面：只认本会话的 oj-initial-done，不认快照遗留的 initialDone（否则 ranklist 会抢首爬）。
+    if (!isWebBrowser()) await waitEngineInitialDone(120000, { allowSnapshot: false })
     store.initializing = false
     recordStage('初始同步完成')
-    startRanklistFetch()
+    // 首爬完成之后才允许爬 ranklist（每页都要占 OJ 长连接，先爬会拖慢首屏）。
+    setRanklistReady(true)
   }
 
   /**
@@ -300,6 +306,8 @@ export function usePollingSync({
     initialSynced = false
     // 上一次登录/重连遗留的 initial 记账必须清空，否则本次初始同步会提前放行未读/通知。
     engineInitialDone = false
+    // 首爬未完成前不许爬 ranklist（旧 Electron 口径）；清的状态在 runInitialSync 尾部恢复。
+    setRanklistReady(false)
     engineChatsQueue = Promise.resolve()
     bindVisibilityWake()
     await ensureEngineSubscribed()
@@ -691,6 +699,7 @@ export function usePollingSync({
     store.initializing = true
     persistence.resetLoadedUid()
     engineInitialDone = false
+    setRanklistReady(false)
     engineChatsQueue = Promise.resolve()
     try {
       store.users = {}
@@ -721,7 +730,7 @@ export function usePollingSync({
   async function logout(toLogin = false, clearCred = false) {
     stopPolling()
     persistence.resetLoadedUid()
-    stopRanklistFetch()
+    setRanklistReady(false)
     webExhausted.clear()
     await new Promise((r) => setTimeout(r, 100))
     await persistence.flushData()

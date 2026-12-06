@@ -8,6 +8,13 @@
   -webkit-backdrop-filter: blur(var(--overlay-blur));
 }
 
+/* 桌面主窗顶部有 32px 自绘标题栏（html.has-titlebar 由 App.vue 在桌面壳加在 <html> 上）：
+   遮罩从标题栏下沿开始，否则 backdrop-filter 会把标题栏一起模糊染色，
+   视觉上就像「顶部被什么遮挡了」。网页版/安卓没有自绘标题栏，不受影响。 */
+html.has-titlebar .ui-modal-overlay {
+  top: 32px;
+}
+
 .ui-modal {
   position: fixed;
   inset: 0;

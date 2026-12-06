@@ -30,51 +30,65 @@
         </div>
       </div>
 
-      <div v-else-if="page === 1" key="arch" class="announcement-page announcement-page--highlights">
+      <div v-else-if="page === 1" key="arch" class="announcement-page announcement-page--spec">
         <div class="announcement-head">
           <h2><i class="fas fa-rocket" aria-hidden="true"></i> 全新底座：Tauri + Rust</h2>
-          <p class="announcement-head-sub">桌面端迁移到 Tauri，消息爬取改用 Rust 原生实现，性能与资源占用大幅改善</p>
+          <p class="announcement-head-sub">重点：性能大幅提升，安装包体积大幅减小</p>
         </div>
 
         <div class="announcement-scroll">
-          <div class="announcement-grid motion-stagger">
-            <article v-for="(item, idx) in ARCH_HIGHLIGHTS" :key="idx" class="announcement-card">
-              <div class="announcement-card-icon">
-                <i :class="item.icon" aria-hidden="true"></i>
-              </div>
-              <div class="announcement-card-body">
-                <div class="announcement-card-top">
-                  <span class="announcement-card-tag">{{ item.tag }}</span>
+          <ol class="announcement-specs motion-stagger">
+            <li v-for="(item, idx) in ARCH_HIGHLIGHTS" :key="idx" class="announcement-spec">
+              <span class="announcement-spec-index u-tabular-nums">{{ String(idx + 1).padStart(2, '0') }}</span>
+              <div class="announcement-spec-main">
+                <div class="announcement-spec-top">
+                  <i :class="item.icon" aria-hidden="true"></i>
                   <h3>{{ item.title }}</h3>
+                  <span class="announcement-spec-tag">{{ item.tag }}</span>
                 </div>
                 <p>{{ item.desc }}</p>
               </div>
-            </article>
+            </li>
+          </ol>
+
+          <div class="announcement-metrics motion-stagger">
+            <div class="announcement-metric">
+              <strong>Tauri</strong>
+              <span>桌面外壳</span>
+            </div>
+            <div class="announcement-metric">
+              <strong>Rust</strong>
+              <span>消息引擎</span>
+            </div>
+            <div class="announcement-metric">
+              <strong>三端</strong>
+              <span>共用核心</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <div v-else-if="page === 2" key="tools" class="announcement-page announcement-page--highlights">
+      <div v-else-if="page === 2" key="tools" class="announcement-page announcement-page--timeline">
         <div class="announcement-head">
           <h2><i class="fas fa-cubes" aria-hidden="true"></i> 工具模块重构 · 协议公开</h2>
-          <p class="announcement-head-sub">工具变成可独立构建、独立发版的项目，公开协议欢迎任何开发者参与</p>
+          <p class="announcement-head-sub">重点：公开工具协议（TP2），欢迎所有开发者参与开发</p>
         </div>
 
         <div class="announcement-scroll">
-          <div class="announcement-grid motion-stagger">
-            <article v-for="(item, idx) in TOOL_HIGHLIGHTS" :key="idx" class="announcement-card">
-              <div class="announcement-card-icon">
+          <ol class="announcement-timeline motion-stagger">
+            <li v-for="(item, idx) in TOOL_HIGHLIGHTS" :key="idx" class="announcement-step">
+              <div class="announcement-step-dot">
                 <i :class="item.icon" aria-hidden="true"></i>
               </div>
-              <div class="announcement-card-body">
-                <div class="announcement-card-top">
-                  <span class="announcement-card-tag">{{ item.tag }}</span>
+              <div class="announcement-step-body">
+                <div class="announcement-step-top">
+                  <span class="announcement-step-tag">{{ item.tag }}</span>
                   <h3>{{ item.title }}</h3>
                 </div>
                 <p>{{ item.desc }}</p>
               </div>
-            </article>
-          </div>
+            </li>
+          </ol>
         </div>
       </div>
 
@@ -98,30 +112,46 @@
             <div class="announcement-sponsor-scroll">
               <SponsorTable :sponsors="sponsors" :show-empty="false" />
             </div>
+            <button type="button" class="announcement-sponsor-link" @click="openSponsors">
+              查看官网完整赞助名单
+              <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>
+            </button>
           </div>
         </div>
       </div>
 
-      <div v-else-if="page === 4" key="contribute" class="announcement-page announcement-page--highlights">
+      <div v-else-if="page === 4" key="contribute" class="announcement-page announcement-page--contribute">
         <div class="announcement-head">
           <h2><i class="fas fa-hands-helping" aria-hidden="true"></i> 欢迎为 7FA4 Chat 贡献</h2>
-          <p class="announcement-head-sub">开发者暂时 AFK，更新频率可能降低；代码、文档与工具全部开源，欢迎任何人接手或参与</p>
+          <p class="announcement-head-sub">代码、文档与工具全部开源，欢迎任何人接手或参与</p>
         </div>
 
         <div class="announcement-scroll">
-          <div class="announcement-grid motion-stagger">
-            <article v-for="(item, idx) in CONTRIBUTE_HIGHLIGHTS" :key="idx" class="announcement-card">
-              <div class="announcement-card-icon">
-                <i :class="item.icon" aria-hidden="true"></i>
-              </div>
-              <div class="announcement-card-body">
-                <div class="announcement-card-top">
-                  <span class="announcement-card-tag">{{ item.tag }}</span>
-                  <h3>{{ item.title }}</h3>
-                </div>
+          <div class="announcement-note">
+            <i class="fas fa-hourglass-half" aria-hidden="true"></i>
+            <div class="announcement-note-body">
+              <strong>{{ MAINTAIN.title }}</strong>
+              <p>{{ MAINTAIN.desc }}</p>
+            </div>
+          </div>
+
+          <div class="announcement-channels motion-stagger">
+            <a
+              v-for="(item, idx) in CONTRIBUTE_CHANNELS"
+              :key="idx"
+              class="announcement-channel"
+              :href="item.url"
+              target="_blank"
+              rel="noopener"
+              @click.prevent="openLink(item.url)"
+            >
+              <i :class="item.icon" aria-hidden="true"></i>
+              <div class="announcement-channel-body">
+                <h3>{{ item.title }}</h3>
                 <p>{{ item.desc }}</p>
               </div>
-            </article>
+              <i class="fas fa-arrow-up-right-from-square announcement-channel-arrow" aria-hidden="true"></i>
+            </a>
           </div>
         </div>
       </div>
@@ -160,6 +190,7 @@ import { onMounted, ref, watch } from 'vue'
 import bundledChangelog from '../../../CHANGELOG?raw'
 import { UiButton, UiModal } from '@/ui'
 import { assetUrl } from '@/platform/asset-base.js'
+import { officialSiteUrl } from '@/utils/env.js'
 import { useDonateQr } from '@/composables/modals/useDonateQr.js'
 import ChangelogViewer from '@/components/common/ChangelogViewer.vue'
 import DonateQrBox from '@/components/common/DonateQrBox.vue'
@@ -178,13 +209,13 @@ const ARCH_HIGHLIGHTS = [
     icon: 'fas fa-rocket',
     tag: '架构',
     title: '桌面端全面迁移到 Tauri',
-    desc: '替换 Electron 外壳：安装包更小、内存占用更低、启动更快；桌面端、Android 与网页版共用同一套前端与 Rust 核心，三端体验保持一致。',
+    desc: '替换 Electron 外壳后，安装包体积大幅减小、内存占用明显下降、冷启动更快；桌面、Android 与网页版共用同一套前端与 Rust 核心。',
   },
   {
     icon: 'fas fa-bolt',
     tag: '性能',
     title: '消息爬取改为 Rust 原生实现',
-    desc: '消息同步、增量拉取与本地数据全部下沉到 Rust 核心：多线程并发 + 长连接复用，首屏同步与长时间挂机更稳更省资源，内存与 CPU 占用明显下降。',
+    desc: '消息同步、增量拉取与本地数据全部下沉到 Rust 核心：多线程并发 + 长连接复用，同步速度大幅提升，首屏更快、长时间挂机更稳更省资源。',
   },
   {
     icon: 'fas fa-gauge-high',
@@ -211,7 +242,7 @@ const TOOL_HIGHLIGHTS = [
     icon: 'fas fa-file-code',
     tag: '协议',
     title: '公开工具协议（TP2）',
-    desc: '发布工具协议文档：manifest 清单、权限声明、主题令牌、能力协商与调用模型全部公开，任何前端开发者都能为 7FA4 Chat 接入自己的工具。',
+    desc: '发布工具协议 TP2：manifest 清单、权限声明、主题令牌、能力协商与调用模型全部公开，任何前端开发者都能按协议为 7FA4 Chat 开发自己的工具。',
   },
   {
     icon: 'fas fa-store',
@@ -223,34 +254,33 @@ const TOOL_HIGHLIGHTS = [
     icon: 'fas fa-code-branch',
     tag: '参与',
     title: '欢迎来开发工具',
-    desc: '计算器、图编辑器等工具源码全部开源；你可以提交新工具、改进现有工具，或直接按协议文档接入自己的插件。',
+    desc: '工具源码全部开源；欢迎提交新工具、改进现有工具，或按 TP2 协议接入自己的插件——审核通过即可在官方商店发布。',
   },
 ]
 
-const CONTRIBUTE_HIGHLIGHTS = [
-  {
-    icon: 'fas fa-hands-helping',
-    tag: '社区',
-    title: '欢迎为 7FA4 Chat 贡献',
-    desc: '项目完全开源、无广告也无商业团队。无论是反馈问题、修 Bug、写文档、做主题，还是开发工具，任何形式的贡献都欢迎。',
-  },
-  {
-    icon: 'fas fa-hourglass-half',
-    tag: '维护状态',
-    title: '开发者暂时 AFK，更新频率可能降低',
-    desc: '主要开发者近期会暂时离开一段时间（AFK），日常维护与更新频率可能下降；现有功能与你的数据不受影响，遇到问题仍可先提交记录。',
-  },
+const MAINTAIN = {
+  title: '开发者已 AFO',
+  desc: '开发者暂时AFO，短期不再活跃于 OI 与高频日常维护，更新频率会降低。',
+}
+
+const CONTRIBUTE_CHANNELS = [
   {
     icon: 'fab fa-github',
-    tag: '渠道',
-    title: '想法与代码请走 GitHub',
-    desc: '有任何新功能想法、Bug 报告或 Pull Request，欢迎前往 GitHub 仓库提交：github.com/for-fo-f-zsq/7fa4-chat。提交前请先阅读仓库的贡献说明。',
+    title: '欢迎大叫为7FA4-Chat贡献',
+    desc: '新功能想法、Bug 报告或 Pull Request，欢迎前往 GitHub 仓库提交；建议提交前请先阅读仓库的贡献说明。',
+    url: 'https://github.com/for-fo-f-zsq/7fa4-chat',
   },
   {
-    icon: 'fas fa-terminal',
-    tag: '工具',
-    title: '工具与协议同样欢迎',
-    desc: '工具协议文档、模板工程与示例工具都在开源仓库里；你可以按协议开发独立工具，审核通过后发布到官方商店。',
+    icon: 'fas fa-code-branch',
+    title: '欢迎大家开发属于自己的工具',
+    desc: '工具协议文档、模板工程与示例工具都在开源仓库里，按协议开发独立工具，审核通过后发布到官方商店。',
+    url: 'https://github.com/for-fo-f-zsq/7fa4-chat/tree/main/docs/tools',
+  },
+  {
+    icon: 'fas fa-lightbulb',
+    title: '问题与建议随时可提',
+    desc: '使用中遇到问题或有改进建议，走 GitHub Issues 或应用内反馈都可以，记录会一直保留。',
+    url: 'https://github.com/for-fo-f-zsq/7fa4-chat/issues',
   },
 ]
 
@@ -259,6 +289,26 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close'])
+
+/** 外链统一入口：桌面/安卓壳走系统浏览器，网页版新开标签页（避免被主窗口导航拦截）。 */
+function openLink(url) {
+  if (!url) return
+  const api = window.api
+  if (api?.openExternal) {
+    try {
+      api.openExternal(url)
+    } catch {
+      /* ignore */
+    }
+    return
+  }
+  window.open(url, '_blank', 'noopener')
+}
+
+/** 官网赞助名单（站内有 #sponsors 锚点，公告页只展示前 N 位，完整名单去官网看）。 */
+function openSponsors() {
+  openLink(`${officialSiteUrl()}#sponsors`)
+}
 
 const iconUrl = assetUrl('icon.png')
 const appVersion = ref('')

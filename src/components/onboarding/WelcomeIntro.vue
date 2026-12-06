@@ -20,6 +20,7 @@
               <img v-if="page === 0" :src="iconUrl" alt="7FA4 Chat" class="welcome-logo" />
               <i v-else :class="'fas ' + pages[page].icon"></i>
             </div>
+            <p v-if="pages[page].tag" class="welcome-tag">{{ pages[page].tag }}</p>
             <h1>{{ pages[page].title }}</h1>
             <p class="welcome-desc">{{ pages[page].desc }}</p>
             <ul class="welcome-points">
@@ -65,34 +66,42 @@ const iconUrl = assetUrl('icon.png')
 
 const pages = [
   {
-    icon: 'fa-comments',
     title: '欢迎使用 7FA4 Chat',
     desc: '连接 OJ 的桌面聊天客户端。用 OJ 账号直接登录，和同学实时聊天。',
     points: ['账号沿用 OJ，不需要另外注册', '群聊、私信、@提醒一站搞定'],
   },
   {
-    icon: 'fa-bolt',
-    title: '消息即时同步',
-    desc: '只拉有新消息的会话，空闲时几乎不发请求，快且省流量。',
-    points: ['表情、图片、文件、投票都能发', '断线会自动重连，不打断浏览'],
+    tag: '消息',
+    icon: 'fa-comments',
+    title: '消息：和同学聊天',
+    desc: '群聊、私聊、@我的消息都在一个窗口里；只拉有变化的会话，空闲时几乎不发请求。',
+    points: [
+      '群聊 / 私聊 / @我的消息分开提醒',
+      '表情、图片、文件、投票、Markdown 都能发',
+      '搜索、置顶、按会话免打扰',
+    ],
   },
   {
-    icon: 'fa-pen-nib',
-    title: 'Markdown 双栏编辑',
-    desc: '左边写、右边实时预览：公式、代码块、表格和洛谷扩展语法都支持。',
-    points: ['Enter 发送，Ctrl+Enter / Shift+Enter 换行', '消息支持长文可展开收起'],
+    tag: '通知',
+    icon: 'fa-bell',
+    title: '通知：新消息不会错过',
+    desc: '未读红点、桌面通知、通知弹窗三种提醒，点一下直达对应会话。',
+    points: [
+      '群聊只在 @我 时弹通知，避免刷屏',
+      '通知弹窗可展开查看并直接回复',
+      '每个会话能单独静音 / 免打扰',
+    ],
   },
   {
-    icon: 'fa-palette',
-    title: '主题与外观',
-    desc: '六套内置主题，也可以自定义配色；机器吃力时切到「性能」档即可关闭动效。',
-    points: ['雾蓝 / 暖沙 / 鼠尾草 / 暗夜 / 石墨 / 高对比', '字号、圆角、密度都可以调'],
-  },
-  {
+    tag: '工具',
     icon: 'fa-toolbox',
-    title: '内置工具箱',
-    desc: 'Graph Editor、计算器、Markdown 工具、图像画板，用到时一键下载，不占安装包。',
-    points: ['工具与聊天窗口互不干扰', '按需远程加载，用完随时切换回会话'],
+    title: '工具：用到再下载',
+    desc: '计算器、Graph Editor、Markdown、图像、数学、计时器收在工具箱里，用到时再下载，不占安装包。',
+    points: [
+      '工具开独立窗口，不打断聊天',
+      '工具更新与聊天版本彼此独立',
+      '协议公开，可以自己开发并发布工具',
+    ],
   },
 ]
 

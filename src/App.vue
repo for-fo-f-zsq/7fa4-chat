@@ -1,5 +1,7 @@
 <template>
-  <div class="app-stage">
+  <!-- 桌面窗口的自绘标题栏放在应用最外层：登录页、新手教程、公告等所有页面/弹层都共用它。 -->
+  <WindowTitleBar v-if="desktopShell" title="7FA4 Chat" />
+  <div class="app-stage" :style="desktopShell ? { height: 'calc(100% - 32px)' } : null">
     <Transition name="page" mode="out-in">
       <div class="app-view" :key="viewKey">
         <LoginView
@@ -80,6 +82,7 @@ import AnnouncementModal from './components/modals/AnnouncementModal.vue'
 import FeedbackModal from './components/modals/FeedbackModal.vue'
 import Onboarding from './components/onboarding/Onboarding.vue'
 import WelcomeIntro from './components/onboarding/WelcomeIntro.vue'
+import WindowTitleBar from './components/common/WindowTitleBar.vue'
 
 const canvasEl = ref(null)
 
@@ -188,6 +191,8 @@ function handleBeforeUnload() {
 }
 
 onMounted(() => {
+  // 所有桌面平台（Windows/Linux/macOS）都有 32px 自绘标题栏：全屏遮罩据此避让，不要盖住标题栏。
+  if (desktopShell) document.documentElement.classList.add('has-titlebar')
   loadUsersDb()
   initUpdateCheck()
   if (isEngineMode()) {
@@ -197,6 +202,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  document.documentElement.classList.remove('has-titlebar')
   window.removeEventListener('beforeunload', handleBeforeUnload)
   if (copiedTimer) clearTimeout(copiedTimer)
 })

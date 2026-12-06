@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "chat7fa4-core"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "chat7fa4-tauri"
-version = "4.0.3"
+version = "5.0.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

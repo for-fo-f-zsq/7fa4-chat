@@ -1,6 +1,5 @@
 <template>
   <div class="login-root">
-    <WindowTitleBar v-if="desktopShell" title="7FA4 Chat" />
     <div class="container">
       <div class="box">
         <UiButton class="btn-guest" variant="text" size="sm" icon="fas fa-arrow-left" title="返回主界面（游客模式）" @click="emit('guest')">返回</UiButton>
@@ -70,14 +69,10 @@
 import { ref, onMounted, watch } from 'vue'
 import md5 from 'md5'
 import { tryLogin } from '../utils.js'
-import { isDesktopShell, isWebBrowser } from '../utils/env.js'
-import WindowTitleBar from '../components/common/WindowTitleBar.vue'
+import { isWebBrowser } from '../utils/env.js'
 import { UiBanner, UiButton, UiDropdown, UiIconButton, UiInput, UiSwitch } from '@/ui'
 
 const emit = defineEmits(['login', 'guest'])
-
-// 自绘标题栏只属于桌面窗口；安卓/网页版整体隐藏。
-const desktopShell = isDesktopShell()
 
 const username = ref('')
 const password = ref('')

@@ -12,7 +12,7 @@
   "tauri": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' tool: https://tool.localhost http://127.0.0.1:* http://localhost:*; connect-src 'self' data: blob:; font-src 'self' data:"
+      "csp": "default-src 'self'; img-src 'self' data: blob: https://jx.7fa4.cn:8888; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' tool: https://tool.localhost http://127.0.0.1:* http://localhost:*; connect-src 'self' data: blob:; font-src 'self' data:"
     },
     "allowlist": {
       "shell": {

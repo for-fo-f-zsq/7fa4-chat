@@ -1,7 +1,6 @@
 <template>
   <div class="app motion-fade-in">
-    <!-- 自绘标题栏只属于桌面窗口；安卓/网页版没有窗口最小化/最大化语义。 -->
-    <WindowTitleBar v-if="desktopShell" title="7FA4 Chat" />
+    <!-- 标题栏由 App.vue 统一渲染（桌面窗口），界面内不再单独放。 -->
 
     <ChatBannerStack
       :logined="store.logined"
@@ -169,9 +168,8 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { store } from '../store.js'
 import { UiBanner } from '../ui'
-import { isAndroidShell, isDesktopShell } from '../utils/env.js'
+import { isAndroidShell } from '../utils/env.js'
 
-import WindowTitleBar from '../components/common/WindowTitleBar.vue'
 import NavBar from '../components/common/NavBar.vue'
 import ToolHost from '../components/common/ToolHost.vue'
 import ChatBannerStack from '../components/chat/ChatBannerStack.vue'
@@ -226,8 +224,6 @@ const {
   startForward, onForwardConfirm, closeForwardModal, onImageToolSend, onDropFile,
   sendPat, onPollVote, batchForward, onOpenPreview, onPreviewStep, onPreviewCopy, onPreviewForward, onPreviewDownload, onPreviewEdit,
 } = chatActions
-
-const desktopShell = isDesktopShell()
 
 // 安卓系统返回键：会话内先回列表，其它页面回聊天，列表页返回 false 交给系统（退到后台）。
 const androidBackHandler = () => {

@@ -6,7 +6,10 @@
   flex-shrink: 0;
   background: var(--surface-0);
   border-bottom: var(--border-width) solid var(--line-hairline);
-  z-index: var(--z-header);
+  /* 自绘标题栏必须画在弹窗/公告/加载遮罩之上：那些遮罩是 body 级 fixed inset:0，
+     默认 z-index 会连标题栏一起模糊+染色，视觉上像「顶部被遮挡」。 */
+  position: relative;
+  z-index: calc(var(--z-modal) + 10);
   user-select: none;
 }
 
