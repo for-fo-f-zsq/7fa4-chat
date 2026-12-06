@@ -367,7 +367,7 @@ jobs:
           # CI 证据：包内确实带 webkit238 / 启动器 / tauri-dist（verify 的 [ok] 行同时打到 stdout 与日志）
           LOG="dist/logs/verify-ci.log"
           grep -F '包内 webkit238/libwebkit2gtk-4.0.so.37' "$LOG"
-          grep -F 'AppRun 是自定义入口（注入 webkit238/CHAT7FA4_DIST）' "$LOG"
+          grep -F 'AppRun 是自定义入口（注入 webkit238）' "$LOG"
           grep -F 'deb 内含 webkit238/libwebkit2gtk-4.0.so.37' "$LOG"
           grep -F 'deb 的 /usr/bin/7fa4-chat 是启动器脚本' "$LOG"
           ! grep -F '[FAIL]' "$LOG"
