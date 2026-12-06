@@ -13,7 +13,7 @@
  *   - 注意：该实例的 Generic Package 对同名 PUT 会新增文件条目、不会原地覆盖，
  *     因此清理阶段按 file_name 只保留 id 最大（最新上传）的条目。
  *
- * 扁平映射（发布端与客户端必须完全一致；客户端见 src/main/index.js、src/renderer/src/platform/web-api.js）：
+ * 扁平映射（发布端与客户端必须完全一致；客户端见 src-tauri/src/tools.rs）：
  *   flatName(relPath) = relPath.split('/').join('__')
  *   relPath 对工具文件 = `${tool.dir}/${file.path}`，清单 = 'tools.json'
  *   例：calculator/1.0.0/index.html        -> calculator__1.0.0__index.html

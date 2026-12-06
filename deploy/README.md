@@ -16,7 +16,7 @@
 ## 以后如何零 SSH 上线新功能？
 
 1. **新增或修改网页功能**：
-   - 修改现有网页端（`src/renderer/`）：推送到 `main` 后服务器自动执行 `npm run site:build` 并原子更新 `/7fa4-chat/web/`。
+   - 修改现有网页端（`./`）：推送到 `main` 后服务器自动执行 `npm run site:build` 并原子更新 `/7fa4-chat/web/`。
    - 新增独立网页页面/子应用：把静态产物放进或构建到 `site/public/<模块名>/`（如 `site/public/docs/index.html`），并把构建命令追加到 [scripts/web/build-site.mjs](../scripts/web/build-site.mjs) 中；`site/server.js` 会自动支持子目录 `index.html` 路由与斜杠重定向。
    - 新增服务端 API：直接在 `site/server.js` 中挂载路由并推送 `main`，服务器会自动重启服务并检验 `/healthz`。
 2. **免 SSH 查看线上是否部署成功**：
@@ -41,8 +41,8 @@ sudo FEEDBACK_ADMIN_PASSWORD="你的后台密码" bash deploy/setup-server.sh
 
 `auto-deploy.sh` 会对比 `git diff --name-only <old> <new>` 仅执行必要步骤：
 
-1. `package.json` / `package-lock.json` 变化：`ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci`（跳过 100MB+ 的 Electron 下载）。
-2. `src/renderer/**`、`config/vite.web.config.mjs`、`scripts/web/build-web-app.mjs`、`scripts/web/build-site.mjs` 变化：执行 `npm run site:build`，通过 staging 目录原子切换 `site/public/web/`。
+1. `package.json` / `package-lock.json` 变化：`npm ci`（服务器部署只需 Node 依赖，不含桌面端构建产物）。
+2. `./**`、`config/vite.web.config.mjs`、`scripts/web/build-web-app.mjs`、`scripts/web/build-site.mjs` 变化：执行 `npm run site:build`，通过 staging 目录原子切换 `site/public/web/`。
 3. `site/`、`CHANGELOG`、`assets/`、`deploy/`、`package.json` 变化或服务不健康：免密执行 `sudo -n systemctl restart 7fa4-chat-site`。
 4. 轮询 `http://127.0.0.1:5300/healthz`，若失败则自动 `git reset --hard <old>` 并恢复上一版服务。
 

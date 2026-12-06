@@ -1,906 +1,637 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import Lenis from 'lenis';
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Clipboard,
-  Eye,
-  EyeOff,
-  Inbox,
-  KeyRound,
+  Activity,
+  AlertTriangle,
+  ChevronRight,
+  ClipboardList,
+  ExternalLink,
+  Heart,
+  LayoutDashboard,
   Loader2,
-  LogOut,
-  NotebookPen,
+  LogIn,
+  Megaphone,
+  Menu,
+  MessageSquare,
   RefreshCw,
-  Save,
-  Search,
-  Trash2,
-  ZoomIn
+  ShieldCheck,
+  Sparkles,
+  Users,
+  Wrench,
+  X,
+  Zap
 } from 'lucide-react';
-import TechBackdrop from './components/TechBackdrop';
-import SubpageHeader from './components/SubpageHeader';
-import SubpageFooter from './components/SubpageFooter';
-import LightboxDialog from './components/LightboxDialog';
-import { copyTextToClipboard, handlePointerSpotlight } from './utils/format';
-import { sitePath } from './utils/siteBase';
+import AdminOverview from './components/admin/AdminOverview';
+import AdminFeedbackPage from './components/admin/AdminFeedbackPage';
+import AdminToolsPage from './components/admin/AdminToolsPage';
+import AdminSponsorPage from './components/admin/AdminSponsorPage';
+import AdminAuditPage from './components/admin/AdminAuditPage';
+import AdminAdminsPage from './components/admin/AdminAdminsPage';
+import AdminAnnouncementPage from './components/admin/AdminAnnouncementPage';
+import { Badge } from './components/admin/AdminUI';
+import { adminGet } from './utils/adminApi';
 
-const MEMO_MAX = 50_000;
-const MEMO_COLLAPSED_KEY = '7fa4-admin-memo-collapsed';
+const SECTIONS = [
+  {
+    id: 'overview',
+    label: '概览',
+    description: '数据总览与最近动态',
+    icon: LayoutDashboard,
+    devOnly: false
+  },
+  {
+    id: 'feedback',
+    label: '反馈管理',
+    description: '处理用户反馈与截图',
+    icon: MessageSquare,
+    devOnly: false
+  },
+  {
+    id: 'tools',
+    label: '工具审核',
+    description: '审核、上下架与删除工具',
+    icon: Wrench,
+    devOnly: false
+  },
+  {
+    id: 'sponsors',
+    label: '赞助与赞赏',
+    description: '维护赞助名单与赞赏码',
+    icon: Heart,
+    devOnly: false
+  },
+  {
+    id: 'audit',
+    label: '审计日志',
+    description: '后台写操作记录',
+    icon: Activity,
+    devOnly: false
+  },
+  {
+    id: 'admins',
+    label: '管理员管理',
+    description: 'dev / admin 名单',
+    icon: Users,
+    devOnly: true
+  },
+  {
+    id: 'announcement',
+    label: '公告与备忘录',
+    description: '站点公告与个人备忘',
+    icon: Megaphone,
+    devOnly: false
+  }
+];
 
-const PLATFORM_LABELS = {
-  windows: 'Windows',
-  linux: 'Linux',
-  web: '网页版',
-  macos: 'macOS',
-  android: 'Android',
-  unknown: '未知'
-};
+const SECTION_IDS = SECTIONS.map((s) => s.id);
 
-function formatDateTime(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function readHashSection() {
+  if (typeof window === 'undefined') return 'overview';
+  const raw = (window.location.hash || '').replace(/^#\/?/, '').trim();
+  return SECTION_IDS.includes(raw) ? raw : 'overview';
 }
 
-async function adminApi(subPath, opts = {}) {
-  const res = await fetch(sitePath(`api/feedback/admin${subPath}`), {
-    credentials: 'same-origin',
-    ...opts
-  });
-  const data = await res.json().catch(() => ({}));
-  return { status: res.status, data };
+function LevelBadge({ level }) {
+  return level === 'dev' ? (
+    <Badge tone="rose" className="inline-flex items-center gap-1">
+      <ShieldCheck className="h-2.5 w-2.5" width={10} height={10} />
+      开发者 dev
+    </Badge>
+  ) : (
+    <Badge tone="indigo" className="inline-flex items-center gap-1">
+      <Sparkles className="h-2.5 w-2.5" width={10} height={10} />
+      管理员 admin
+    </Badge>
+  );
+}
+
+function StatePanel({ icon: Icon, tone = 'indigo', title, description, children }) {
+  const toneClasses = {
+    indigo: 'border-indigo-400/25 bg-indigo-500/[0.07] text-indigo-300',
+    rose: 'border-rose-400/25 bg-rose-500/[0.07] text-rose-300',
+    amber: 'border-amber-400/25 bg-amber-500/[0.07] text-amber-300'
+  };
+  return (
+    <div className="flex min-h-screen items-center justify-center px-4 py-16">
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.28, ease: 'easeOut' }}
+        className="w-full max-w-lg rounded-3xl border border-[var(--border-hairline)] bg-[#080b13]/92 p-8 text-center shadow-[0_30px_120px_-40px_rgba(3,4,7,0.95)] backdrop-blur-xl sm:p-10"
+      >
+        <div className={`mx-auto grid h-14 w-14 place-items-center rounded-2xl border ${toneClasses[tone]}`}>
+          <Icon className="h-6 w-6" width={24} height={24} />
+        </div>
+        <h1 className="mt-5 text-[21px] font-semibold tracking-tight text-[var(--ink-primary)]">{title}</h1>
+        <p className="mx-auto mt-2.5 max-w-md text-[13.5px] leading-relaxed text-[var(--ink-muted)]">{description}</p>
+        <div className="mt-6 flex flex-col items-center justify-center gap-2.5 sm:flex-row">{children}</div>
+      </motion.div>
+    </div>
+  );
+}
+
+function Toasts({ items, onDismiss }) {
+  return (
+    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[80] flex flex-col items-center gap-2 sm:inset-x-auto sm:right-6 sm:items-end">
+      <AnimatePresence initial={false}>
+        {items.map((t) => (
+          <motion.div
+            key={t.id}
+            layout
+            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+            className={[
+              'pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[12.5px] shadow-lg backdrop-blur-md',
+              t.tone === 'err'
+                ? 'border-rose-400/35 bg-rose-950/70 text-rose-100'
+                : t.tone === 'info'
+                  ? 'border-cyan-400/30 bg-cyan-950/70 text-cyan-50'
+                  : 'border-emerald-400/30 bg-emerald-950/70 text-emerald-50'
+            ].join(' ')}
+          >
+            <span className="mt-[2px] shrink-0">
+              {t.tone === 'err' ? (
+                <AlertTriangle className="h-3.5 w-3.5" width={14} height={14} />
+              ) : t.tone === 'info' ? (
+                <Zap className="h-3.5 w-3.5" width={14} height={14} />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" width={14} height={14} />
+              )}
+            </span>
+            <span className="min-w-0 flex-1 break-words leading-relaxed">{t.message}</span>
+            <button
+              type="button"
+              onClick={() => onDismiss(t.id)}
+              aria-label="关闭提示"
+              className="shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 cursor-pointer"
+            >
+              <X className="h-3 w-3" width={12} height={12} />
+            </button>
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
 }
 
 export default function AdminApp() {
-  const prefersReduced = useReducedMotion() ?? false;
-
-  // 'checking' | 'login' | 'ready'
   const [phase, setPhase] = useState('checking');
-  const [password, setPassword] = useState('');
-  const [showPw, setShowPw] = useState(false);
-  const [loginBusy, setLoginBusy] = useState(false);
-  const [loginError, setLoginError] = useState('');
+  const [user, setUser] = useState(null);
+  const [errorDetail, setErrorDetail] = useState('');
+  const [section, setSection] = useState(readHashSection);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [refreshingUser, setRefreshingUser] = useState(false);
+  const [announcement, setAnnouncement] = useState(null);
+  const [announcementDismissed, setAnnouncementDismissed] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const toastSeq = useRef(0);
+  const toastTimers = useRef(new Map());
 
-  const [items, setItems] = useState([]);
-  const [loadingList, setLoadingList] = useState(false);
-  const [tab, setTab] = useState('all'); // 'all' | 'new' | 'handled'
-  const [platformFilter, setPlatformFilter] = useState('all');
-  const [query, setQuery] = useState('');
+  const notify = useCallback((message, tone = 'ok') => {
+    if (!message) return;
+    const id = ++toastSeq.current;
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    const timer = window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+      toastTimers.current.delete(id);
+    }, 4200);
+    toastTimers.current.set(id, timer);
+  }, []);
 
-  const [confirmDeleteId, setConfirmDeleteId] = useState('');
-  const [deletingId, setDeletingId] = useState('');
-  const [togglingId, setTogglingId] = useState('');
-  const [copiedId, setCopiedId] = useState('');
-
-  // Personal admin memo
-  const [memoCollapsed, setMemoCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem(MEMO_COLLAPSED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [memoText, setMemoText] = useState('');
-  const [memoSavedText, setMemoSavedText] = useState('');
-  const [memoUpdatedAt, setMemoUpdatedAt] = useState(null);
-  const [memoStatus, setMemoStatus] = useState({ text: '未加载', tone: 'muted' });
-  const [memoSaving, setMemoSaving] = useState(false);
-  const memoLoadedRef = useRef(false);
-  const memoDirtyRef = useRef(false);
-  const memoTimerRef = useRef(0);
-  const memoLatestTextRef = useRef('');
-
-  // Lightbox state
-  const [lightboxImages, setLightboxImages] = useState([]);
-  const [lightboxIdx, setLightboxIdx] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', 'dark');
+  const dismissToast = useCallback((id) => {
+    const timer = toastTimers.current.get(id);
+    if (timer) window.clearTimeout(timer);
+    toastTimers.current.delete(id);
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   useEffect(() => {
-    if (prefersReduced) return;
-    const lenis = new Lenis({
-      lerp: 0.22,
-      wheelMultiplier: 1.35,
-      touchMultiplier: 1.4,
-      smoothWheel: true
-    });
-    let rafId = 0;
-    const raf = (time) => {
-      lenis.raf(time);
-      rafId = requestAnimationFrame(raf);
-    };
-    rafId = requestAnimationFrame(raf);
+    const timers = toastTimers.current;
     return () => {
-      cancelAnimationFrame(rafId);
-      lenis.destroy();
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
     };
-  }, [prefersReduced]);
-
-  const loadMemo = async (forceSync) => {
-    try {
-      const r = await adminApi('/memo');
-      if (r.status === 401) {
-        setPhase('login');
-        return;
-      }
-      if (r.status === 200 && r.data?.ok) {
-        const srvText = typeof r.data.content === 'string' ? r.data.content : '';
-        const srvUpdated = r.data.updatedAt || null;
-        setMemoSavedText(srvText);
-        setMemoUpdatedAt(srvUpdated);
-        if (forceSync || !memoDirtyRef.current) {
-          memoLatestTextRef.current = srvText;
-          setMemoText(srvText);
-          memoDirtyRef.current = false;
-          memoLoadedRef.current = true;
-          setMemoStatus({
-            text: srvUpdated ? '已同步' : '已就绪',
-            tone: srvUpdated ? 'ok' : 'muted'
-          });
-        } else {
-          memoLoadedRef.current = true;
-          setMemoStatus({ text: '有未保存修改', tone: 'warn' });
-        }
-      }
-    } catch {
-      if (!memoLoadedRef.current) {
-        setMemoStatus({ text: '备忘录加载失败', tone: 'err' });
-      }
-    }
-  };
-
-  const loadList = async () => {
-    setLoadingList(true);
-    try {
-      const r = await adminApi('/list');
-      if (r.status === 401) {
-        setPhase('login');
-        return;
-      }
-      setItems(Array.isArray(r.data?.items) ? r.data.items : []);
-      setConfirmDeleteId('');
-      setPhase('ready');
-      await loadMemo(!memoLoadedRef.current);
-    } finally {
-      setLoadingList(false);
-    }
-  };
-
-  useEffect(() => {
-    loadList();
-    return () => window.clearTimeout(memoTimerRef.current);
   }, []);
 
-  const saveMemo = async (manual = false, explicitContent) => {
-    window.clearTimeout(memoTimerRef.current);
-    if (memoSaving) return;
-    const content = explicitContent !== undefined ? explicitContent : memoLatestTextRef.current;
-    if (content.length > MEMO_MAX) {
-      setMemoStatus({ text: `超出 ${MEMO_MAX} 字限制`, tone: 'err' });
+  const applyAuthStatus = useCallback((status, data) => {
+    if (status === 401) {
+      setPhase('unauthorized');
       return;
     }
-    if (!manual && content === memoSavedText) {
-      memoDirtyRef.current = false;
-      setMemoStatus({
-        text: memoUpdatedAt ? '已同步' : '已就绪',
-        tone: memoUpdatedAt ? 'ok' : 'muted'
-      });
+    if (status === 503) {
+      setPhase('ojdown');
       return;
     }
-    setMemoSaving(true);
-    setMemoStatus({ text: '保存中…', tone: 'muted' });
-    try {
-      const r = await adminApi('/memo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content })
-      });
-      if (r.status === 401) {
-        setPhase('login');
+    if (status === 403) {
+      setPhase('forbidden');
+      setErrorDetail(data?.error?.message || '');
+    }
+  }, []);
+
+  const resolveIdentity = useCallback(
+    async (silent = false) => {
+      if (silent) setRefreshingUser(true);
+      else setPhase('checking');
+      const r = await adminGet('/me');
+      if (!silent) setRefreshingUser(false);
+      setRefreshingUser(false);
+      if (r.status === 200 && r.data?.user) {
+        setUser(r.data.user);
+        setPhase('ready');
+        setErrorDetail('');
+        return r.data.user;
+      }
+      setUser(null);
+      applyAuthStatus(r.status, r.data);
+      if (r.networkError) setPhase('ojdown');
+      else if (![401, 403, 503].includes(r.status)) setPhase('error');
+      return null;
+    },
+    [applyAuthStatus]
+  );
+
+  useEffect(() => {
+    resolveIdentity();
+    const onAuthError = (event) => {
+      const status = Number(event?.detail?.status) || 401;
+      if (status === 503) setPhase('ojdown');
+      else if (status === 403) setPhase('forbidden');
+      else setPhase('unauthorized');
+      setUser(null);
+    };
+    const onOjDown = () => setPhase('ojdown');
+    window.addEventListener('admin:auth-error', onAuthError);
+    window.addEventListener('admin:oj-down', onOjDown);
+    return () => {
+      window.removeEventListener('admin:auth-error', onAuthError);
+      window.removeEventListener('admin:oj-down', onOjDown);
+    };
+  }, [resolveIdentity]);
+
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    let cancelled = false;
+    (async () => {
+      const r = await adminGet('/announcement');
+      if (cancelled || r.status !== 200) return;
+      const text = r.data?.announcement?.text || '';
+      if (text) setAnnouncement(r.data.announcement);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    if (user?.level !== 'dev' && section === 'admins') {
+      setSection('overview');
+    }
+  }, [phase, user, section]);
+
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const onHashChange = () => {
+      const next = readHashSection();
+      if (next === 'admins' && user?.level !== 'dev') return;
+      setSection(next);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [phase, user]);
+
+  const navigate = useCallback(
+    (nextId) => {
+      if (!SECTION_IDS.includes(nextId)) return;
+      if (nextId === 'admins' && user?.level !== 'dev') {
+        notify('管理员管理仅开发者 dev 可访问', 'err');
         return;
       }
-      if (r.status === 200 && r.data?.ok) {
-        const savedStr = typeof r.data.content === 'string' ? r.data.content : content;
-        const ts = r.data.updatedAt || new Date().toISOString();
-        setMemoSavedText(savedStr);
-        setMemoUpdatedAt(ts);
-        if (memoLatestTextRef.current !== content) {
-          memoDirtyRef.current = memoLatestTextRef.current !== savedStr;
-          if (memoDirtyRef.current) {
-            setMemoStatus({ text: '有未保存修改', tone: 'warn' });
-            memoTimerRef.current = window.setTimeout(() => saveMemo(false), 900);
-          } else {
-            setMemoStatus({ text: '已保存', tone: 'ok' });
-          }
-        } else {
-          memoDirtyRef.current = false;
-          setMemoStatus({ text: '已保存', tone: 'ok' });
-        }
-      } else {
-        memoDirtyRef.current = true;
-        setMemoStatus({
-          text: `保存失败：${r.data?.error || '请重试'}`,
-          tone: 'err'
-        });
-      }
-    } catch {
-      memoDirtyRef.current = true;
-      setMemoStatus({ text: '保存失败：网络错误', tone: 'err' });
-    } finally {
-      setMemoSaving(false);
-    }
-  };
-
-  const handleMemoChange = (val) => {
-    memoLatestTextRef.current = val;
-    setMemoText(val);
-    const dirty = val !== memoSavedText;
-    memoDirtyRef.current = dirty;
-    window.clearTimeout(memoTimerRef.current);
-    if (val.length > MEMO_MAX) {
-      setMemoStatus({ text: `超出 ${MEMO_MAX} 字限制`, tone: 'err' });
-      return;
-    }
-    if (dirty) {
-      setMemoStatus({ text: '有未保存修改', tone: 'warn' });
-      memoTimerRef.current = window.setTimeout(() => saveMemo(false), 900);
-    } else {
-      setMemoStatus({
-        text: memoUpdatedAt ? '已同步' : '已就绪',
-        tone: memoUpdatedAt ? 'ok' : 'muted'
-      });
-    }
-  };
-
-  const toggleMemoCollapse = () => {
-    setMemoCollapsed((prev) => {
-      const next = !prev;
+      setSection(nextId);
+      setSidebarOpen(false);
       try {
-        window.localStorage.setItem(MEMO_COLLAPSED_KEY, next ? '1' : '0');
+        window.history.replaceState(null, '', `#/${nextId}`);
       } catch {
-        /* ignore */
+        window.location.hash = `#/${nextId}`;
       }
-      return next;
-    });
-  };
+    },
+    [user, notify]
+  );
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    if (loginBusy) return;
-    setLoginError('');
-    setLoginBusy(true);
+  const visibleSections = useMemo(
+    () => SECTIONS.filter((s) => !s.devOnly || user?.level === 'dev'),
+    [user]
+  );
+  const activeSection = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
+
+  const openOjLogin = () => {
     try {
-      const r = await adminApi('/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password })
-      });
-      if (r.status === 200) {
-        setPassword('');
-        await loadList();
-      } else {
-        setLoginError(r.data?.error || '密码错误或登录失败');
-      }
+      window.open(`${window.location.origin}/`, '_blank', 'noopener');
     } catch {
-      setLoginError('网络错误，请稍后重试');
-    } finally {
-      setLoginBusy(false);
+      window.location.href = '/';
     }
   };
 
-  const handleLogout = async () => {
-    window.clearTimeout(memoTimerRef.current);
-    await adminApi('/logout', { method: 'POST' }).catch(() => {});
-    setItems([]);
-    setConfirmDeleteId('');
-    setDeletingId('');
-    memoLoadedRef.current = false;
-    memoDirtyRef.current = false;
-    memoLatestTextRef.current = '';
-    setMemoText('');
-    setMemoSavedText('');
-    setMemoUpdatedAt(null);
-    setPhase('login');
-  };
+  if (phase === 'checking') {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-4">
+        <div className="relative">
+          <div className="absolute -inset-6 rounded-full bg-indigo-500/15 blur-2xl" />
+          <Loader2 className="relative h-8 w-8 animate-spin text-indigo-300" width={32} height={32} />
+        </div>
+        <p className="text-[13px] tracking-wide text-[var(--ink-muted)]">正在验证 7FA4 OJ 登录态…</p>
+      </div>
+    );
+  }
 
-  const handleToggleStatus = async (item) => {
-    const nextStatus = item.status === 'handled' ? 'new' : 'handled';
-    setTogglingId(item.id);
-    try {
-      const r = await adminApi('/status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: item.id, status: nextStatus })
-      });
-      if (r.status === 401) {
-        setPhase('login');
-        return;
-      }
-      if (r.status === 200) {
-        setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, status: nextStatus } : it)));
-      }
-    } finally {
-      setTogglingId('');
-    }
-  };
+  if (phase === 'unauthorized') {
+    return (
+      <StatePanel
+        icon={LogIn}
+        tone="indigo"
+        title="未检测到 7FA4 OJ 登录态"
+        description="管理后台已改为直接校验 7FA4 OJ 登录态。请先在 OJ 站点登录，然后回到本页刷新。"
+      >
+        <button
+          type="button"
+          onClick={openOjLogin}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-indigo-500 px-5 py-2.5 text-[13px] font-semibold text-white transition-all hover:brightness-110"
+        >
+          <ExternalLink className="h-3.5 w-3.5" width={14} height={14} />
+          前往 OJ 登录
+        </button>
+        <button
+          type="button"
+          onClick={() => resolveIdentity()}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-strong)] bg-white/[0.04] px-5 py-2.5 text-[13px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-white/10"
+        >
+          <RefreshCw className="h-3.5 w-3.5" width={14} height={14} />
+          刷新重试
+        </button>
+      </StatePanel>
+    );
+  }
 
-  const handleConfirmDelete = async (targetId) => {
-    setDeletingId(targetId);
-    try {
-      const r = await adminApi('/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: targetId })
-      });
-      if (r.status === 401) {
-        setPhase('login');
-        return;
-      }
-      if (r.status === 200 || r.status === 404) {
-        setItems((prev) => {
-          const next = prev.filter((it) => it.id !== targetId);
-          if (r.status === 200 && typeof r.data?.total === 'number' && r.data.total !== next.length) {
-            loadList();
-          }
-          return next;
-        });
-        setConfirmDeleteId('');
-      }
-    } finally {
-      setDeletingId('');
-    }
-  };
+  if (phase === 'forbidden') {
+    return (
+      <StatePanel
+        icon={ShieldCheck}
+        tone="amber"
+        title="当前 OJ 账号没有后台权限"
+        description={
+          errorDetail ||
+          '你的 7FA4 OJ 账号已验证，但不在管理员名单中。如需访问后台，请联系开发者（dev）将你的 OJ UID 加入管理员名单。'
+        }
+      >
+        <button
+          type="button"
+          onClick={() => resolveIdentity()}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-strong)] bg-white/[0.04] px-5 py-2.5 text-[13px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-white/10"
+        >
+          <RefreshCw className="h-3.5 w-3.5" width={14} height={14} />
+          重新检测身份
+        </button>
+      </StatePanel>
+    );
+  }
 
-  const handleCopyId = async (id) => {
-    if (await copyTextToClipboard(id)) {
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((curr) => (curr === id ? '' : curr)), 1600);
-    }
-  };
+  if (phase === 'ojdown') {
+    return (
+      <StatePanel
+        icon={AlertTriangle}
+        tone="rose"
+        title="无法连接 OJ 验证身份"
+        description="后台需要向 7FA4 OJ 校验你的登录态，但 OJ 服务当前不可达或响应超时（3 秒）。请确认 OJ 服务正常运行后重试。"
+      >
+        <button
+          type="button"
+          onClick={() => resolveIdentity()}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-indigo-500 px-5 py-2.5 text-[13px] font-semibold text-white transition-all hover:brightness-110"
+        >
+          <RefreshCw className="h-3.5 w-3.5" width={14} height={14} />
+          重新验证
+        </button>
+      </StatePanel>
+    );
+  }
 
-  const newCount = useMemo(() => items.filter((it) => it.status !== 'handled').length, [items]);
-  const handledCount = items.length - newCount;
-
-  const availablePlatforms = useMemo(() => {
-    const counts = new Map();
-    for (const it of items) {
-      const p = it.platform || 'unknown';
-      counts.set(p, (counts.get(p) || 0) + 1);
-    }
-    return Array.from(counts.entries());
-  }, [items]);
-
-  const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return items.filter((it) => {
-      if (tab === 'new' && it.status === 'handled') return false;
-      if (tab === 'handled' && it.status !== 'handled') return false;
-      if (platformFilter !== 'all' && (it.platform || 'unknown') !== platformFilter) return false;
-      if (!q) return true;
-      const haystack = `${it.content || ''} ${it.contact || ''} ${it.id || ''} ${it.version || ''} ${it.page || ''}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [items, tab, platformFilter, query]);
-
-  const memoStatusColor =
-    memoStatus.tone === 'ok'
-      ? 'text-emerald-400'
-      : memoStatus.tone === 'warn'
-        ? 'text-amber-300'
-        : memoStatus.tone === 'err'
-          ? 'text-rose-400'
-          : 'text-[var(--ink-muted)]';
+  if (phase === 'error' || !user) {
+    return (
+      <StatePanel
+        icon={AlertTriangle}
+        tone="rose"
+        title="身份验证失败"
+        description="读取后台身份时发生异常，请稍后重试。若问题持续存在，请检查 site 服务端日志与 OJ 服务状态。"
+      >
+        <button
+          type="button"
+          onClick={() => resolveIdentity()}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-indigo-500 px-5 py-2.5 text-[13px] font-semibold text-white transition-all hover:brightness-110"
+        >
+          <RefreshCw className="h-3.5 w-3.5" width={14} height={14} />
+          重试
+        </button>
+      </StatePanel>
+    );
+  }
 
   return (
-    <MotionConfig reducedMotion="user">
-      <TechBackdrop reducedMotion={prefersReduced} />
-      <SubpageHeader badgeText="反馈管理" activePage="admin" />
+    <div className="min-h-screen text-[var(--ink-primary)]">
+      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+        <div className="absolute -left-40 -top-40 h-[420px] w-[420px] rounded-full bg-indigo-600/10 blur-[120px]" />
+        <div className="absolute -right-32 top-1/3 h-[380px] w-[380px] rounded-full bg-cyan-500/[0.07] blur-[120px]" />
+        <div className="absolute bottom-0 left-1/3 h-[320px] w-[520px] rounded-full bg-violet-600/[0.06] blur-[120px]" />
+      </div>
 
-      <main className="relative z-10 min-h-[calc(100vh-88px)] pt-28 pb-20 px-4 sm:px-6">
-        <div className="max-w-[1140px] mx-auto">
-          {phase === 'checking' && (
-            <div className="py-32 flex flex-col items-center justify-center gap-3 text-[var(--ink-muted)]">
-              <Loader2 className="w-6 h-6 animate-spin text-indigo-400" />
-              <span className="text-[13.5px] font-mono">正在验证管理员会话…</span>
-            </div>
-          )}
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="关闭导航"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-40 cursor-default bg-black/60 backdrop-blur-sm lg:hidden"
+        />
+      )}
 
-          {phase === 'login' && (
-            <motion.section
-              initial={prefersReduced ? false : { opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-              onPointerMove={handlePointerSpotlight}
-              className="spotlight-card max-w-[420px] mx-auto mt-10 rounded-3xl border border-[var(--border-strong)] p-7 sm:p-8 shadow-[0_28px_70px_-32px_rgba(0,0,0,0.92)]"
-            >
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-10 h-10 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 grid place-items-center text-indigo-300">
-                  <KeyRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h1 className="text-[20px] font-bold text-[var(--ink-primary)]">反馈管理控制台</h1>
-                  <p className="text-[12px] font-mono text-[var(--ink-muted)]">ADMIN CONSOLE</p>
-                </div>
-              </div>
-
-              <p className="text-[13.5px] text-[var(--ink-muted)] mb-6 leading-relaxed">
-                输入管理口令后可查阅全部用户反馈、截图附件以及跨设备同步的个人备忘录。
-              </p>
-
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="adm-password" className="text-[13px] font-medium text-[var(--ink-secondary)] block">
-                    管理密码
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="adm-password"
-                      name="password"
-                      type={showPw ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      enterKeyHint="done"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="输入 FEEDBACK_ADMIN_PASSWORD"
-                      className="w-full rounded-xl border border-[var(--border-strong)] bg-[#060911]/85 pl-4 pr-14 py-2.5 min-h-[44px] text-[15px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] outline-none focus:border-indigo-400/80 focus:ring-2 focus:ring-indigo-500/25 transition-colors"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPw((v) => !v)}
-                      aria-pressed={showPw}
-                      aria-label={showPw ? '隐藏密码' : '显示密码'}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 px-2.5 py-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-white/8 transition-colors cursor-pointer"
-                    >
-                      {showPw ? <EyeOff className="w-4 h-4 pointer-events-none" /> : <Eye className="w-4 h-4 pointer-events-none" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div role="alert" className="min-h-[20px] text-[13px] text-rose-400">
-                  {loginError}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loginBusy}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-5 rounded-full bg-white text-[#050811] text-[14px] font-semibold hover:opacity-92 disabled:opacity-60 transition-all cursor-pointer"
-                >
-                  {loginBusy ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>验证中…</span>
-                    </>
-                  ) : (
-                    <span>进入控制台</span>
-                  )}
-                </button>
-              </form>
-            </motion.section>
-          )}
-
-          {phase === 'ready' && (
-            <motion.div
-              initial={prefersReduced ? false : { opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4 }}
-              className="space-y-6"
-            >
-              {/* Top Bar & Telemetry Pills */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="text-[26px] sm:text-[30px] font-bold tracking-tight text-[var(--ink-primary)]">
-                      用户反馈控制台
-                    </h1>
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] font-mono">
-                      <span className="px-2.5 py-1 rounded-full border border-[var(--border-hairline)] bg-white/[0.04] text-[var(--ink-secondary)]">
-                        全部 <strong className="text-[var(--ink-primary)]">{items.length}</strong>
-                      </span>
-                      <span className="px-2.5 py-1 rounded-full border border-indigo-400/35 bg-indigo-500/15 text-indigo-300">
-                        待处理 <strong>{newCount}</strong>
-                      </span>
-                      <span className="px-2.5 py-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 text-emerald-300">
-                        已处理 <strong>{handledCount}</strong>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={loadList}
-                    disabled={loadingList}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--border-strong)] bg-white/[0.04] text-[13px] font-medium text-[var(--ink-primary)] hover:bg-white/10 disabled:opacity-60 transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin text-cyan-400' : ''}`} />
-                    <span>刷新</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--border-hairline)] bg-white/[0.03] text-[13px] font-medium text-[var(--ink-secondary)] hover:border-rose-400/40 hover:text-rose-300 transition-colors cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>退出</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Personal Server-Synced Memo Card */}
-              <section
-                aria-label="个人备忘录"
-                onPointerMove={handlePointerSpotlight}
-                className="spotlight-card rounded-2xl border border-[var(--border-strong)] p-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <NotebookPen className="w-4 h-4 text-cyan-400" />
-                    <h2 className="text-[16px] font-semibold text-[var(--ink-primary)]">个人备忘录</h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono border border-cyan-400/30 bg-cyan-400/10 text-cyan-300">
-                      仅管理员可见 · 跨设备服务端同步
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={toggleMemoCollapse}
-                    aria-expanded={!memoCollapsed}
-                    aria-controls="admin-memo-body"
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[12px] font-medium border border-[var(--border-hairline)] bg-white/[0.04] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
-                  >
-                    <span>{memoCollapsed ? '展开' : '收起'}</span>
-                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${memoCollapsed ? '-rotate-90' : ''}`} />
-                  </button>
-                </div>
-
-                {!memoCollapsed && (
-                  <div id="admin-memo-body" className="mt-3.5 space-y-3">
-                    <textarea
-                      aria-label="个人备忘录内容"
-                      rows={4}
-                      maxLength={MEMO_MAX}
-                      value={memoText}
-                      onChange={(e) => handleMemoChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                          e.preventDefault();
-                          saveMemo(true, e.currentTarget.value);
-                        }
-                      }}
-                      placeholder="记录待跟进事项、排查思路或版本备忘…（支持自动防抖保存与 Ctrl+S 手动保存，与反馈数据完全独立）"
-                      className="site-textarea-autosize w-full min-h-[112px] resize-y rounded-xl border border-[var(--border-hairline)] bg-[#060911]/85 px-4 py-3 text-[14px] leading-relaxed text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] outline-none focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 transition-colors"
-                    />
-
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-3 text-[12.5px] font-mono tabular-nums">
-                        <span className={`font-sans font-medium ${memoStatusColor}`}>{memoStatus.text}</span>
-                        <span className="text-[var(--ink-faint)]">·</span>
-                        <span className="text-[var(--ink-muted)]">
-                          上次保存：{memoUpdatedAt ? formatDateTime(memoUpdatedAt) : '尚未保存'}
-                        </span>
-                        <span className="text-[var(--ink-faint)]">·</span>
-                        <span className="text-[var(--ink-muted)]">
-                          {memoText.length} / {MEMO_MAX}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={memoSaving}
-                        onClick={() => saveMemo(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-[#050811] text-[12.5px] font-semibold hover:opacity-92 disabled:opacity-60 transition-all cursor-pointer"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>保存备忘录</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* Search & Filter Toolbar (<search> semantic landmark) */}
-              <search aria-label="筛选和搜索反馈" className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div
-                    role="tablist"
-                    aria-label="状态筛选"
-                    className="inline-flex items-center gap-1 p-1 rounded-full border border-[var(--border-hairline)] bg-white/[0.03]"
-                  >
-                    {[
-                      { id: 'all', label: '全部', count: items.length },
-                      { id: 'new', label: '待处理', count: newCount },
-                      { id: 'handled', label: '已处理', count: handledCount }
-                    ].map((t) => {
-                      const active = tab === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setTab(t.id)}
-                          className={[
-                            'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] transition-all cursor-pointer',
-                            active
-                              ? 'bg-indigo-500/22 text-[var(--ink-primary)] font-semibold border border-indigo-400/40 shadow-sm'
-                              : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] border border-transparent'
-                          ].join(' ')}
-                        >
-                          <span>{t.label}</span>
-                          <span className="font-mono text-[11px] opacity-80 tabular-nums">{t.count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {availablePlatforms.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setPlatformFilter('all')}
-                        className={[
-                          'px-2.5 py-1 rounded-full text-[12px] border transition-colors cursor-pointer',
-                          platformFilter === 'all'
-                            ? 'border-cyan-400/40 bg-cyan-400/12 text-cyan-200 font-medium'
-                            : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                        ].join(' ')}
-                      >
-                        全平台
-                      </button>
-                      {availablePlatforms.map(([pf, count]) => (
-                        <button
-                          key={pf}
-                          type="button"
-                          onClick={() => setPlatformFilter((curr) => (curr === pf ? 'all' : pf))}
-                          className={[
-                            'px-2.5 py-1 rounded-full text-[12px] border transition-colors cursor-pointer',
-                            platformFilter === pf
-                              ? 'border-cyan-400/40 bg-cyan-400/12 text-cyan-200 font-medium'
-                              : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                          ].join(' ')}
-                        >
-                          {PLATFORM_LABELS[pf] || pf} {count}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="relative w-full lg:w-[300px]">
-                  <Search className="w-4 h-4 text-[var(--ink-faint)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    aria-label="搜索反馈内容、联系方式或编号"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    autocorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder="搜索内容 / 联系方式 / 编号…"
-                    className="w-full rounded-full border border-[var(--border-strong)] bg-[#060911]/85 pl-9 pr-4 py-2 text-[13.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] outline-none focus:border-indigo-400/80 focus:ring-2 focus:ring-indigo-500/20 transition-colors"
-                  />
-                </div>
-              </search>
-
-              {/* Feedback Items Stream */}
-              {filteredItems.length === 0 ? (
-                <div className="spotlight-card rounded-2xl border border-[var(--border-hairline)] py-16 px-6 text-center space-y-3">
-                  <Inbox className="w-9 h-9 mx-auto text-[var(--ink-faint)]" />
-                  <p className="text-[14.5px] text-[var(--ink-muted)]">没有符合当前条件的反馈条目</p>
-                  {(tab !== 'all' || platformFilter !== 'all' || query.trim()) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTab('all');
-                        setPlatformFilter('all');
-                        setQuery('');
-                      }}
-                      className="inline-flex items-center px-4 py-1.5 rounded-full text-[12.5px] border border-[var(--border-strong)] bg-white/[0.04] text-[var(--ink-primary)] hover:bg-white/10 transition-colors cursor-pointer"
-                    >
-                      清空筛选条件
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <AnimatePresence initial={false}>
-                    {filteredItems.map((it) => {
-                      const isHandled = it.status === 'handled';
-                      const isConfirming = confirmDeleteId === it.id;
-                      const isDeleting = deletingId === it.id;
-                      const isToggling = togglingId === it.id;
-                      const attachments = Array.isArray(it.attachments) ? it.attachments : [];
-
-                      return (
-                        <motion.article
-                          key={it.id}
-                          layout
-                          initial={prefersReduced ? false : { opacity: 0, y: 10 }}
-                          animate={{ opacity: isHandled ? 0.78 : 1, y: 0 }}
-                          exit={prefersReduced ? undefined : { opacity: 0, scale: 0.98 }}
-                          onPointerMove={handlePointerSpotlight}
-                          className={[
-                            'spotlight-card rounded-2xl border border-[var(--border-hairline)] border-l-[3px] p-5 sm:p-6 transition-opacity hover:opacity-100',
-                            isHandled ? 'border-l-emerald-400/70' : 'border-l-indigo-400'
-                          ].join(' ')}
-                        >
-                          <div className="flex flex-wrap items-center gap-2 mb-3">
-                            <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-medium border border-indigo-400/30 bg-indigo-500/12 text-indigo-300">
-                              {PLATFORM_LABELS[it.platform] || it.platform || '未知'}
-                            </span>
-                            <span
-                              className={[
-                                'px-2.5 py-0.5 rounded-full text-[11.5px] font-medium border',
-                                isHandled
-                                  ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
-                                  : 'border-rose-400/35 bg-rose-500/15 text-rose-300'
-                              ].join(' ')}
-                            >
-                              {isHandled ? '已处理' : '待处理'}
-                            </span>
-                            <time
-                              dateTime={it.createdAt}
-                              className="sm:ml-auto font-mono text-[12px] text-[var(--ink-muted)] tabular-nums"
-                            >
-                              {formatDateTime(it.createdAt)}
-                            </time>
-                          </div>
-
-                          <p className="text-[14.5px] leading-[1.72] text-[var(--ink-primary)] whitespace-pre-wrap break-words mb-4">
-                            {it.content}
-                          </p>
-
-                          {(it.version || it.contact || it.page || it.ip) && (
-                            <div className="flex flex-wrap gap-x-5 gap-y-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--border-hairline)] bg-[#060911]/60 text-[12px] text-[var(--ink-muted)] mb-4">
-                              {it.version && (
-                                <span>
-                                  版本 <code className="font-mono text-[var(--ink-secondary)]">{it.version}</code>
-                                </span>
-                              )}
-                              {it.contact && (
-                                <span className="break-all">
-                                  联系 <span className="text-[var(--ink-secondary)]">{it.contact}</span>
-                                </span>
-                              )}
-                              {it.page && (
-                                <span className="break-all">
-                                  来源 <span className="font-mono text-[var(--ink-secondary)]">{it.page}</span>
-                                </span>
-                              )}
-                              {it.ip && (
-                                <span>
-                                  IP <code className="font-mono text-[var(--ink-secondary)]">{it.ip}</code>
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {attachments.length > 0 && (
-                            <div className="flex flex-wrap gap-2.5 mb-4">
-                              {attachments.map((att, attIdx) => {
-                                const src = sitePath(att.url);
-                                return (
-                                  <button
-                                    key={att.file}
-                                    type="button"
-                                    onClick={() => {
-                                      setLightboxImages(
-                                        attachments.map((a, idx) => ({
-                                          src: sitePath(a.url),
-                                          alt: a.name || `反馈 ${it.id} 截图 ${idx + 1}`,
-                                          label: a.name || a.file
-                                        }))
-                                      );
-                                      setLightboxIdx(attIdx);
-                                      setLightboxOpen(true);
-                                    }}
-                                    aria-label={`预览截图 ${att.name || att.file}`}
-                                    className="group relative w-24 h-24 rounded-xl overflow-hidden border border-[var(--border-strong)] bg-[#0b0e17] cursor-zoom-in focus-visible:outline-2 focus-visible:outline-cyan-400"
-                                  >
-                                    <img
-                                      src={src}
-                                      alt={att.name || '截图附件'}
-                                      loading="lazy"
-                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                                    />
-                                    <span className="absolute inset-0 bg-black/0 group-hover:bg-black/30 grid place-items-center transition-colors">
-                                      <ZoomIn className="w-5 h-5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={isDeleting || isToggling}
-                                onClick={() => handleToggleStatus(it)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-medium border border-[var(--border-strong)] bg-white/[0.04] text-[var(--ink-primary)] hover:bg-white/10 disabled:opacity-50 transition-colors cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>{isHandled ? '标记待处理' : '标记已处理'}</span>
-                              </button>
-
-                              {!isConfirming ? (
-                                <button
-                                  type="button"
-                                  data-delete={it.id}
-                                  disabled={isDeleting}
-                                  onClick={() => setConfirmDeleteId(it.id)}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-medium border border-rose-400/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/22 disabled:opacity-50 transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>删除</span>
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    data-confirm-delete={it.id}
-                                    disabled={isDeleting}
-                                    onClick={() => handleConfirmDelete(it.id)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold bg-rose-500 text-white hover:brightness-110 disabled:opacity-60 transition-all cursor-pointer"
-                                  >
-                                    {isDeleting ? '删除中…' : '确认删除'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isDeleting}
-                                    onClick={() => setConfirmDeleteId('')}
-                                    className="inline-flex items-center px-3 py-1.5 rounded-full text-[12.5px] border border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-                                  >
-                                    取消
-                                  </button>
-                                </>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => handleCopyId(it.id)}
-                              title="点击复制反馈编号"
-                              className="inline-flex items-center gap-1.5 font-mono text-[12px] text-[var(--ink-muted)] hover:text-cyan-300 transition-colors cursor-pointer"
-                            >
-                              <span>{it.id}</span>
-                              {copiedId === it.id ? (
-                                <Check className="w-3 h-3 text-emerald-400" />
-                              ) : (
-                                <Clipboard className="w-3 h-3 opacity-65" />
-                              )}
-                            </button>
-                          </div>
-                        </motion.article>
-                      );
-                    })}
-                  </AnimatePresence>
-                </div>
-              )}
-            </motion.div>
-          )}
+      <aside
+        className={[
+          'fixed inset-y-0 left-0 z-50 flex w-[264px] flex-col border-r border-[var(--border-hairline)] bg-[#05070c]/95 backdrop-blur-xl transition-transform duration-200 ease-out lg:translate-x-0',
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        ].join(' ')}
+      >
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-5 py-4">
+          <div className="grid h-9 w-9 place-items-center rounded-xl border border-indigo-400/30 bg-indigo-500/15 text-indigo-200">
+            <Zap className="h-4 w-4" width={16} height={16} />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[14px] font-semibold tracking-tight">7FA4 管理控制台</div>
+            <div className="text-[10.5px] uppercase tracking-[0.16em] text-[var(--ink-faint)]">Admin Console</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="关闭导航"
+            className="ml-auto rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-white/10 hover:text-[var(--ink-primary)] lg:hidden cursor-pointer"
+          >
+            <X className="h-4 w-4" width={16} height={16} />
+          </button>
         </div>
-      </main>
 
-      <SubpageFooter label="反馈管理" />
+        <nav aria-label="后台导航" className="flex-1 overflow-y-auto px-3 py-4">
+          <div className="mb-2 px-2 text-[10.5px] uppercase tracking-[0.14em] text-[var(--ink-faint)]">管理</div>
+          <ul className="space-y-1">
+            {visibleSections.map((item) => {
+              const active = item.id === activeSection.id;
+              const Icon = item.icon;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={[
+                      'group flex w-full cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-all',
+                      active
+                        ? 'border-indigo-400/30 bg-indigo-500/[0.14] text-[var(--ink-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]'
+                        : 'border-transparent text-[var(--ink-muted)] hover:bg-white/[0.045] hover:text-[var(--ink-primary)]'
+                    ].join(' ')}
+                  >
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-indigo-300' : 'text-[var(--ink-faint)] group-hover:text-[var(--ink-secondary)]'}`}
+                      width={16}
+                      height={16}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium">{item.label}</span>
+                      <span className="block truncate text-[10.5px] text-[var(--ink-faint)]">{item.description}</span>
+                    </span>
+                    {item.devOnly && <Badge tone="rose">dev</Badge>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
 
-      <LightboxDialog
-        open={lightboxOpen}
-        images={lightboxImages}
-        index={lightboxIdx}
-        onIndexChange={setLightboxIdx}
-        onClose={() => setLightboxOpen(false)}
-      />
-    </MotionConfig>
+          <div className="mt-6 rounded-xl border border-[var(--border-hairline)] bg-white/[0.02] p-3.5">
+            <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--ink-secondary)]">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" width={14} height={14} />
+              OJ 身份直连
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--ink-faint)]">
+              后台每次请求都会向 7FA4 OJ 校验 Cookie，权限以管理员名单为准，无需额外口令。
+            </p>
+          </div>
+        </nav>
+
+        <div className="border-t border-[var(--border-hairline)] px-4 py-3.5 text-[10.5px] text-[var(--ink-faint)]">
+          7FA4 Chat · Admin
+        </div>
+      </aside>
+
+      <div className="lg:pl-[264px]">
+        <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[#05070c]/80 backdrop-blur-xl">
+          <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="打开导航"
+              className="rounded-lg border border-[var(--border-hairline)] p-2 text-[var(--ink-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--ink-primary)] lg:hidden cursor-pointer"
+            >
+              <Menu className="h-4 w-4" width={16} height={16} />
+            </button>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-faint)]">
+                <span>管理后台</span>
+                <ChevronRight className="h-3 w-3" width={12} height={12} />
+                <span className="truncate text-[var(--ink-secondary)]">{activeSection.label}</span>
+              </div>
+              <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--ink-primary)]">{activeSection.label}</h1>
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="hidden items-center gap-2.5 rounded-full border border-[var(--border-hairline)] bg-white/[0.03] px-3 py-1.5 sm:flex">
+                <span className="grid h-6 w-6 place-items-center rounded-full bg-indigo-500/20 text-[10.5px] font-semibold text-indigo-200">
+                  {String(user.name || user.uid).slice(0, 1).toUpperCase()}
+                </span>
+                <span className="max-w-[150px] truncate text-[12.5px] font-medium text-[var(--ink-primary)]">{user.name}</span>
+                <span className="font-mono text-[11px] text-[var(--ink-faint)]">uid={user.uid}</span>
+                <LevelBadge level={user.level} />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => resolveIdentity(true)}
+                disabled={refreshingUser}
+                title="重新校验 OJ 身份"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-white/[0.03] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--ink-primary)] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshingUser ? 'animate-spin text-cyan-300' : ''}`} width={14} height={14} />
+                <span className="hidden sm:inline">重新校验</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 border-t border-[var(--border-hairline)]/70 px-4 py-1.5 sm:px-6 sm:hidden">
+            <span className="truncate text-[11.5px] text-[var(--ink-secondary)]">{user.name}</span>
+            <span className="font-mono text-[10.5px] text-[var(--ink-faint)]">uid={user.uid}</span>
+            <span className="ml-auto">
+              <LevelBadge level={user.level} />
+            </span>
+          </div>
+        </header>
+
+        {announcement && !announcementDismissed && (
+          <div className="px-4 pt-4 sm:px-6">
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3.5 py-2.5 text-[12.5px] text-amber-100">
+              <Megaphone className="mt-[2px] h-3.5 w-3.5 shrink-0" width={14} height={14} />
+              <p className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed">{announcement.text}</p>
+              <button
+                type="button"
+                onClick={() => setAnnouncementDismissed(true)}
+                aria-label="关闭公告"
+                className="shrink-0 cursor-pointer rounded p-0.5 opacity-70 transition-opacity hover:opacity-100"
+              >
+                <X className="h-3 w-3" width={12} height={12} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <main className="px-4 pb-14 pt-4 sm:px-6 sm:pt-5">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeSection.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+            >
+              {activeSection.id === 'overview' && (
+                <AdminOverview user={user} navigate={navigate} notify={notify} />
+              )}
+              {activeSection.id === 'feedback' && <AdminFeedbackPage user={user} notify={notify} />}
+              {activeSection.id === 'tools' && (
+                <AdminToolsPage user={user} notify={notify} onAuthError={(status) => applyAuthStatus(status)} />
+              )}
+              {activeSection.id === 'sponsors' && <AdminSponsorPage user={user} notify={notify} />}
+              {activeSection.id === 'audit' && <AdminAuditPage />}
+              {activeSection.id === 'admins' && user.level === 'dev' && <AdminAdminsPage user={user} notify={notify} />}
+              {activeSection.id === 'announcement' && <AdminAnnouncementPage user={user} notify={notify} />}
+            </motion.div>
+          </AnimatePresence>
+
+          <footer className="mt-10 flex flex-col items-center justify-between gap-1.5 border-t border-[var(--border-hairline)] pt-4 text-[11px] text-[var(--ink-faint)] sm:flex-row">
+            <span className="inline-flex items-center gap-1.5">
+              <ClipboardList className="h-3 w-3" width={12} height={12} />
+              7FA4 Chat 管理控制台 · 身份由 7FA4 OJ 提供
+            </span>
+            <span>所有写操作均记录审计日志</span>
+          </footer>
+        </main>
+      </div>
+
+      <Toasts items={toasts} onDismiss={dismissToast} />
+    </div>
   );
 }

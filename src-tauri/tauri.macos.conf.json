@@ -1,0 +1,59 @@
+{
+  "$schema": "https://schema.tauri.app/config/1",
+  "build": {
+    "distDir": "../dist",
+    "devPath": "http://127.0.0.1:5173",
+    "withGlobalTauri": true
+  },
+  "package": {
+    "productName": "7FA4 Chat",
+    "version": "../package.json"
+  },
+  "tauri": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' tool: https://tool.localhost http://127.0.0.1:* http://localhost:*; connect-src 'self' data: blob:; font-src 'self' data:"
+    },
+    "allowlist": {
+      "shell": {
+        "open": true
+      }
+    },
+    "bundle": {
+      "active": true,
+      "identifier": "com.forfof.chat7fa4",
+      "targets": [
+        "dmg"
+      ],
+      "icon": [
+        "icons/32x32.png",
+        "icons/128x128.png",
+        "icons/128x128@2x.png",
+        "icons/icon.png",
+        "icons/icon.icns"
+      ],
+      "shortDescription": "7FA4 Chat desktop client",
+      "longDescription": "7FA4 Chat desktop client for macOS. Uses the system WKWebView (no bundled WebKit).",
+      "publisher": "7FA4 Chat",
+      "copyright": "Copyright (c) 2025 7FA4 Chat",
+      "category": "SocialNetworking",
+      "macOS": {
+        "minimumSystemVersion": "10.13"
+      },
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        }
+      }
+    }
+  }
+}

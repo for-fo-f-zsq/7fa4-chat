@@ -26,7 +26,7 @@ if (!globalThis.navigator?.userAgent) {
 // ---------- 2. 打包 utils ----------
 const outfile = path.join(os.tmpdir(), `msg-fmt-${process.pid}-${Date.now()}.mjs`)
 await esbuild.build({
-  entryPoints: [path.join(ROOT, 'src/renderer/src/utils.js')],
+  entryPoints: [path.join(ROOT, 'src/utils.js')],
   bundle: true,
   format: 'esm',
   platform: 'browser',

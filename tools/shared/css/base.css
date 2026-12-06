@@ -1,0 +1,104 @@
+/* ============================================================================
+   base.css — 全局底座（唯一全局层）
+   加载顺序：themes/*.css → tokens.css → base.css → motion.css → utilities.css
+   职责：reset / 全局排版 / 应用背景 / 滚动条 / 焦点可见 / 平台与安全区 / 第三方内容白名单
+   下方「迁移期组件规则」按域迁入各组件 scoped 后整段删除；A 域（.app、.title-bar*、.app-body、
+   .view-fade/.app::after/.particle-canvas/@keyframes appFadeIn）已于 P2-A 迁出：
+   .app、.app::after、.app-body、.title-bar*、.list-resize-bar → ChatView scoped（chat-view.css）；
+   .view-fade/.particle-canvas → App.vue scoped（页面切换改 <Transition name="fade">）；
+   LoginView 的 title-bar 由 D 域在 login-view.css scoped 内补一份（见 .team/refactor/css/A-handoff.md §6）。
+   ========================================================================== */
+
+/* ---------- 1. reset（全部包在 :where() 内保持 0 特异性，永不压过任何组件类） ---------- */
+:where(*), :where(*)::before, :where(*)::after { margin: 0; padding: 0; box-sizing: border-box; }
+:where(html, body) { height: 100%; }
+:where(body) {
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-normal);
+    color: var(--fg);
+    background-color: var(--surface-0);
+    background-image: var(--gradient-panel);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
+/* ---------- 2. 应用容器与安全区（Android 15 edge-to-edge） ---------- */
+#app {
+    width: 100%; height: 100%; overflow: hidden;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+}
+#app > * { min-width: 0; min-height: 0; }
+
+/* ---------- 3. 全局排版（:where() 零特异性） ---------- */
+:where(h1, h2, h3, h4, h5, h6) {
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+    color: var(--fg);
+}
+:where(h1) { font-size: var(--text-3xl); }
+:where(h2) { font-size: var(--text-2xl); }
+:where(h3) { font-size: var(--text-xl); }
+:where(h4) { font-size: var(--text-lg); }
+:where(h5, h6) { font-size: var(--text-base); }
+:where(p) { line-height: var(--leading-relaxed); }
+:where(small) { font-size: var(--text-sm); color: var(--fg-muted); }
+:where(code, pre, kbd, samp) { font-family: var(--font-mono); font-size: 0.92em; }
+:where(button, input, textarea, select) { font: inherit; color: inherit; }
+:where(button) { background: none; border: 0; padding: 0; cursor: pointer; }
+:where(img, svg, video, canvas) { display: block; max-width: 100%; }
+:where(ul, ol) { list-style: none; }
+:where(a) { color: var(--fg-link); text-decoration: none; }
+:where(a:hover) { color: var(--brand-hover); }
+:where([hidden]) { display: none; }
+::selection { background: var(--brand-soft); color: var(--fg); }
+
+/* ---------- 4. 焦点可见（唯一来源，原语可使用 --focus-ring） ---------- */
+:focus { outline: none; }
+:focus-visible {
+    outline: var(--focus-width) solid var(--focus-color);
+    outline-offset: var(--focus-offset);
+}
+
+/* ---------- 5. 滚动条（全局一次；组件禁止再写 ::-webkit-scrollbar） ---------- */
+:where(*) { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+:where(*)::-webkit-scrollbar { width: 7px; height: 7px; }
+:where(*)::-webkit-scrollbar-track { background: transparent; }
+:where(*)::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: var(--radius-pill);
+    transition: background-color var(--motion-dur-fast) var(--motion-ease-standard);
+}
+:where(*)::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); border: 1.5px solid transparent; background-clip: padding-box; }
+:where(*)::-webkit-scrollbar-corner { background: transparent; }
+
+/* ---------- 6. 平台（Web / Capacitor Android） ---------- */
+body.web { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+body.web :is(input, textarea, [contenteditable='true']) { user-select: text; -webkit-user-select: text; }
+/* web/移动端不显示桌面窗口标题栏（P1：迁移期曾丢失，导致所有页面整体下移 32px） */
+body.web .title-bar { display: none; }
+
+/* ---------- 7. 第三方/内容白名单 ---------- */
+/* 搜索关键词高亮（utils.highlightKeyword 产出的 <mark class="search-highlight">） */
+mark.search-highlight {
+    background: var(--brand-soft);
+    color: var(--brand);
+    border-radius: var(--radius-xs);
+    padding: 0 2px;
+}
+
+/* ---------- 7. 页面级标题（跨页面共享排版：消息/工具/设置/关于/公告/搜索） ---------- */
+.page-title i {
+    color: var(--brand);
+    margin-right: var(--space-3);
+}
+

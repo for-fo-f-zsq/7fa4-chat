@@ -1,0 +1,198 @@
+/* UiIconButton — 图标按钮原语（正常类特异性 + CSS 变量钩子，外部样式可平滑覆写） */
+.ui-icon-btn {
+  --ibtn-size: var(--control-h-md);
+  --ibtn-icon: var(--icon-lg);
+  --ibtn-radius: var(--radius-md);
+  --ibtn-bg: transparent;
+  --ibtn-fg: var(--fg-muted);
+  --ibtn-border: transparent;
+  --ibtn-hover-bg: var(--surface-hover);
+  --ibtn-hover-fg: var(--fg);
+  --ibtn-hover-border: var(--ibtn-border);
+  --ibtn-active-bg: var(--surface-press);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ibtn-size);
+  height: var(--ibtn-size);
+  padding: 0;
+  border: var(--border-width) solid var(--ibtn-border);
+  border-radius: var(--ibtn-radius);
+  background: var(--ibtn-bg);
+  color: var(--ibtn-fg);
+  font-size: var(--ibtn-icon);
+  line-height: 1;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    border-color var(--motion-dur-fast) var(--motion-ease-standard),
+    color var(--motion-dur-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
+}
+
+.ui-icon-btn--sm {
+  --ibtn-size: var(--control-h-sm);
+  --ibtn-icon: var(--icon-md);
+}
+
+.ui-icon-btn--md {
+  --ibtn-size: var(--control-h-md);
+  --ibtn-icon: var(--icon-lg);
+}
+
+.ui-icon-btn--lg {
+  --ibtn-size: var(--control-h-lg);
+  --ibtn-icon: var(--icon-xl);
+}
+
+.ui-icon-btn--round {
+  --ibtn-radius: var(--radius-pill);
+}
+
+.ui-icon-btn--ghost {
+  --ibtn-bg: transparent;
+  --ibtn-fg: var(--fg-muted);
+  --ibtn-hover-bg: var(--surface-hover);
+  --ibtn-hover-fg: var(--fg);
+}
+
+.ui-icon-btn--soft {
+  --ibtn-bg: var(--surface-2);
+  --ibtn-fg: var(--fg);
+  --ibtn-hover-bg: var(--surface-hover);
+  --ibtn-hover-fg: var(--fg);
+}
+
+.ui-icon-btn--solid {
+  --ibtn-bg: var(--brand-fill);
+  --ibtn-fg: var(--on-brand);
+  --ibtn-hover-bg: var(--brand-fill-hover);
+  --ibtn-hover-fg: var(--on-brand);
+  --ibtn-active-bg: var(--brand-fill-active);
+  box-shadow: var(--elev-brand);
+}
+
+html:not(.theme-midnight):not(.theme-graphite):not(.theme-contrast) .ui-icon-btn--solid {
+  --ibtn-bg: var(--brand-soft);
+  --ibtn-fg: var(--brand);
+  --ibtn-border: var(--brand-line);
+  --ibtn-hover-bg: color-mix(in srgb, var(--brand-fill) 20%, transparent);
+  --ibtn-hover-fg: var(--brand-hover);
+  --ibtn-active-bg: color-mix(in srgb, var(--brand-fill) 28%, transparent);
+  box-shadow: none;
+}
+
+.ui-icon-btn--overlay {
+  --ibtn-bg: transparent;
+  --ibtn-fg: var(--on-overlay);
+  --ibtn-hover-bg: var(--overlay-hover);
+  --ibtn-hover-fg: var(--on-overlay);
+  --ibtn-active-bg: var(--overlay-active);
+}
+
+.ui-icon-btn--danger {
+  --ibtn-fg: var(--status-danger-ink);
+  --ibtn-hover-bg: var(--status-danger-soft);
+  --ibtn-hover-fg: var(--status-danger-ink);
+}
+
+.ui-icon-btn--danger.ui-icon-btn--solid {
+  --ibtn-bg: var(--status-danger);
+  --ibtn-fg: var(--on-danger);
+  --ibtn-hover-bg: var(--status-danger-hover);
+  --ibtn-hover-fg: var(--on-danger-hover);
+  box-shadow: var(--elev-1);
+}
+
+.ui-icon-btn.is-active {
+  --ibtn-bg: var(--brand-soft);
+  --ibtn-fg: var(--brand);
+  --ibtn-hover-bg: var(--brand-soft);
+  --ibtn-hover-fg: var(--brand);
+}
+
+.ui-icon-btn--overlay.is-active {
+  --ibtn-bg: var(--overlay-active);
+  --ibtn-fg: var(--on-overlay);
+  --ibtn-hover-bg: var(--overlay-active);
+  --ibtn-hover-fg: var(--on-overlay);
+}
+
+.ui-icon-btn:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.ui-icon-btn--overlay:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.72);
+}
+
+.ui-icon-btn.is-disabled {
+  opacity: var(--opacity-disabled);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.ui-icon-btn.is-loading {
+  cursor: progress;
+}
+
+.ui-icon-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.ui-icon-btn-spinner {
+  pointer-events: none;
+}
+
+.ui-icon-btn-badge {
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  right: calc(var(--space-1) * -1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-4);
+  height: var(--space-4);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--status-danger);
+  color: var(--on-danger);
+  box-shadow: 0 0 0 1.5px var(--surface-0);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .ui-icon-btn:hover:not(.is-disabled) {
+    background: var(--ibtn-hover-bg);
+    border-color: var(--ibtn-hover-border);
+    color: var(--ibtn-hover-fg);
+  }
+}
+
+.ui-icon-btn:active:not(.is-disabled) {
+  background: var(--ibtn-active-bg);
+  transform: scale(var(--press-scale, 0.97));
+}
+
+@media (pointer: coarse) {
+  .ui-icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--ibtn-size) - var(--control-h-touch)) / 2);
+  }
+}

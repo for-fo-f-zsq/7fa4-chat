@@ -7,7 +7,7 @@ const PLATFORMS = [
   { id: 'windows', name: 'Windows', sub: 'Windows 10 / 11 · 安装版与便携版', Icon: Monitor },
   { id: 'macos', name: 'macOS', sub: 'macOS 11+ · Apple Silicon & Intel', Icon: Laptop },
   { id: 'linux', name: 'Linux', sub: 'AppImage 与 deb · x86_64 & arm64', Icon: Terminal },
-  { id: 'android', name: 'Android', sub: 'Android 8.0 及以上 · Capacitor 7 APK', Icon: Smartphone }
+  { id: 'android', name: 'Android', sub: 'Android 8.0 及以上 · 原生 WebView APK', Icon: Smartphone }
 ];
 
 export default function DownloadSection({ downloads, loading, error, currentPlatform, primaryDownload, platformLabel, reducedMotion }) {

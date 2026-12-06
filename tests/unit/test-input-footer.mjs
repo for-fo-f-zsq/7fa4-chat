@@ -65,9 +65,9 @@ const outfile = path.join(os.tmpdir(), `input-footer-${process.pid}-${Date.now()
 await esbuild.build({
   stdin: {
     contents: `
-      export { default as InputFooter } from './src/renderer/src/components/chat/InputFooter.vue'
+      export { default as InputFooter } from './src/components/chat/InputFooter.vue'
       export { createApp, nextTick, reactive, h, defineComponent } from 'vue'
-      export { store } from './src/renderer/src/store.js'
+      export { store } from './src/store.js'
     `,
     resolveDir: ROOT,
     sourcefile: 'test-entry.js',
@@ -78,7 +78,7 @@ await esbuild.build({
   platform: 'browser',
   target: 'es2022',
   outfile,
-  alias: { '@': path.join(ROOT, 'src/renderer/src') },
+  alias: { '@': path.join(ROOT, 'src') },
   plugins: [vueSfc],
   loader: { '.css': 'empty' },
   define: {
@@ -107,21 +107,29 @@ function chk(name, cond, detail = '') { results.push([name, !!cond, detail]) }
 const tick = () => new Promise((r) => setTimeout(r, 0))
 const flush = async (n = 3) => { for (let i = 0; i < n; i++) { await nextTick(); await tick() } }
 
-/** fetch 打桩：默认成功，可切换成失败 */
-let fetchMode = 'ok'
-globalThis.fetch = async () => {
-  if (fetchMode === 'fail') throw new Error('offline-stub')
-  return {
-    ok: true,
-    headers: { get: () => 'application/json' },
-    json: async () => ({
-      success: true,
-      chat: { id: 900 + Math.floor(Math.random() * 100), sender_id: 1, send_time: Date.now() / 1000, content: 'x' },
-      remain_token_count: 5,
-      used_token_count: 1,
-    }),
-  }
+/** Rust 引擎打桩：默认发送成功，可切换成失败。
+ *  桌面端渲染层的收发全部经 window.__TAURI__.tauri.invoke('rpc', …)，不再有 fetch。 */
+let sendMode = 'ok'
+let sentChat = null
+win.__TAURI__ = {
+  tauri: {
+    invoke: async (cmd, payload) => {
+      if (cmd !== 'rpc') return null
+      const method = payload?.method
+      if (method === 'oj-send') {
+        if (sendMode === 'fail') throw { code: 'network', message: 'offline-stub' }
+        return {
+          success: true,
+          chats: [{ id: 900 + Math.floor(Math.random() * 100), sender_id: 1, send_time: Date.now() / 1000, content: 'x' }],
+          token: { remain: 5, total: 6 },
+        }
+      }
+      return { ok: true, data: { success: true } }
+    },
+  },
+  event: { listen: async () => () => {} },
 }
+globalThis.__TAURI__ = win.__TAURI__
 
 /**
  * 挂载并返回各部件。
@@ -333,14 +341,14 @@ chk('跟随滚动：写入后无回灌抖动（位置稳定）', pvEl.scrollTop 
 // -- 11. 发送失败时保留内容并提示 --
 {
   const g = await mountFooter()
-  fetchMode = 'fail'
+  sendMode = 'fail'
   type(g.editor, '会失败的消息')
   await flush()
   key(g.editor, 'Enter')
   await flush(6)
   chk('失败：显示错误提示', !!g.root.querySelector('.error'), g.root.querySelector('.error')?.textContent)
   chk('失败：内容保留在输入框', g.editor.value.includes('会失败的消息'))
-  fetchMode = 'ok'
+  sendMode = 'ok'
 }
 
 // -- 12. 草稿：切会话存、切回来恢复 --

@@ -1,24 +1,13 @@
 #!/usr/bin/env node
 /**
- * scripts/build-tools.mjs —— 逐个构建 tools/<id> 并生成 dist-tools/tools.json。
+ * scripts/tools/build-tools.mjs —— 逐个构建 tools/<id>、生成 manifest.json（含 SHA-256）、
+ * 打包独立 .zip 插件包，并生成 dist-tools/tools.json（可选 --seed 写入 site/data/tools/）。
  *
  * 用法：
- *   node scripts/build-tools.mjs                 # 构建全部工具
- *   node scripts/build-tools.mjs --only calculator            # 只构建一个
- *   node scripts/build-tools.mjs --only calculator,timer      # 只构建多个
- *   node scripts/build-tools.mjs --clean         # 先清空 dist-tools/ 再构建
- *
- * 流程：
- *   1. 读 tools/<id>/tool.json（id/name/desc/version/minAppVersion/entry）；
- *   2. 对每个工具调用本地 vite：`node node_modules/vite/bin/vite.js build --config tools.vite.config.mjs`，
- *      通过环境变量传 TOOL_ID / TOOL_VERSION（tools.vite.config.mjs 负责 root/outDir/base 等）；
- *   3. math 工具构建后把 tools/math/geogebra/（GeoGebra 官方 calculator.html + HTML5 运行时）原样复制到
- *      dist-tools/math/<version>/geogebra/ —— 它不经过 Vite 打包，只是静态资源；
- *   4. 扫描 dist-tools/ 生成 dist-tools/tools.json（spec §2 schema，含每个文件的 size 与 sha256）；
- *   5. 打印逐工具体积表与总耗时/总体积。
- *
- * 依赖约束：只用 Node 标准库 + 本地 node_modules 里已有的 vite，不新增任何依赖，也不依赖 bash。
- * Windows / Linux / macOS 均可直接运行（CI 里是 ubuntu + node 22）。
+ *   node scripts/tools/build-tools.mjs                       # 构建全部工具 + 生成 zip
+ *   node scripts/tools/build-tools.mjs --only calculator     # 只构建指定工具
+ *   node scripts/tools/build-tools.mjs --clean               # 先清空 dist-tools/ 再构建
+ *   node scripts/tools/build-tools.mjs --seed                # 构建并把官方包写入 site/data/tools/
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -34,6 +23,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createZipBuffer } from './zip-util.mjs'
 
 const MANIFEST_SCHEMA = 1
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
@@ -42,15 +32,12 @@ const TOOL_ID_RE = /^[a-z0-9][a-z0-9_-]*$/
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const toolsDir = resolve(rootDir, 'tools')
 const distDir = resolve(rootDir, 'dist-tools')
+const packagesDir = join(distDir, 'packages')
 const manifestPath = join(distDir, 'tools.json')
 const viteBin = join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js')
-const viteConfig = join(rootDir, 'config', 'tools.vite.config.mjs')
-// GeoGebra 静态资源属于 math 工具自己，不再随主程序打包（主程序里已没有内置数学页）
+const viteConfig = join(rootDir, 'scripts', 'tools', 'tools.vite.config.mjs')
 const geogebraSrcDir = resolve(rootDir, 'tools', 'math', 'geogebra')
-
-/* ------------------------------------------------------------------ *
- * 小工具
- * ------------------------------------------------------------------ */
+const siteToolsDataDir = resolve(rootDir, 'site', 'data', 'tools')
 
 function log(msg = '') {
   console.log(msg)
@@ -77,11 +64,14 @@ function toPosix(p) {
   return p.split(sep).join('/')
 }
 
-function sha256File(filePath) {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+function sha256Buffer(buf) {
+  return createHash('sha256').update(buf).digest('hex')
 }
 
-/** 递归列出目录下所有文件（返回绝对路径 + 相对目录的 posix 路径） */
+function sha256File(filePath) {
+  return sha256Buffer(readFileSync(filePath))
+}
+
 function walkFiles(dir, base = dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
@@ -103,19 +93,16 @@ function readViteVersion() {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * 参数解析
- * ------------------------------------------------------------------ */
-
 function printUsage() {
-  log(`用法：node scripts/build-tools.mjs [--only <id[,id...]>] [--clean]
+  log(`用法：node scripts/tools/build-tools.mjs [--only <id[,id...]>] [--clean] [--seed]
   --only <ids>  只构建指定工具（逗号分隔；不传则构建 tools/ 下全部）
   --clean       构建前清空 dist-tools/
+  --seed        构建后把 .zip 与 catalog.json 写入 site/data/tools/
   -h, --help    显示本帮助`)
 }
 
 function parseArgs(argv) {
-  const opts = { only: null, clean: false, help: false }
+  const opts = { only: null, clean: false, seed: false, help: false }
   const raw = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -123,6 +110,8 @@ function parseArgs(argv) {
       opts.help = true
     } else if (arg === '--clean') {
       opts.clean = true
+    } else if (arg === '--seed') {
+      opts.seed = true
     } else if (arg === '--only') {
       const value = argv[++i]
       if (!value) fail('--only 后需要跟工具 id（逗号分隔），例如 --only calculator')
@@ -143,24 +132,22 @@ function parseArgs(argv) {
   return opts
 }
 
-/* ------------------------------------------------------------------ *
- * 工具清单
- * ------------------------------------------------------------------ */
-
 function listTools() {
   if (!existsSync(toolsDir)) fail(`工具源码目录不存在：${toolsDir}`)
 
   const dirs = readdirSync(toolsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && entry.name !== 'shared')
     .map((entry) => entry.name)
     .sort()
 
   const tools = []
   for (const dirName of dirs) {
     const toolRoot = join(toolsDir, dirName)
-    const metaPath = join(toolRoot, 'tool.json')
+    const manifestJsonPath = join(toolRoot, 'manifest.json')
+    const legacyToolJsonPath = join(toolRoot, 'tool.json')
+    const metaPath = existsSync(manifestJsonPath) ? manifestJsonPath : legacyToolJsonPath
     if (!existsSync(metaPath)) {
-      log(`[warn] 跳过 tools/${dirName}：缺少 tool.json`)
+      log(`[warn] 跳过 tools/${dirName}：缺少 manifest.json / tool.json`)
       continue
     }
 
@@ -168,56 +155,71 @@ function listTools() {
     try {
       meta = JSON.parse(readFileSync(metaPath, 'utf8'))
     } catch (e) {
-      fail(`tools/${dirName}/tool.json 不是合法 JSON：${e.message}`)
+      fail(`tools/${dirName} 清单不是合法 JSON：${e.message}`)
     }
 
     if (typeof meta.id !== 'string' || !TOOL_ID_RE.test(meta.id)) {
-      fail(`tools/${dirName}/tool.json 的 id 非法：${JSON.stringify(meta.id)}（期望小写字母/数字/-/_）`)
+      fail(`tools/${dirName} 清单的 id 非法：${JSON.stringify(meta.id)}`)
     }
     if (meta.id !== dirName) {
-      fail(`tools/${dirName}/tool.json 的 id（${meta.id}）必须与目录名一致`)
+      fail(`tools/${dirName} 清单的 id（${meta.id}）必须与目录名一致`)
     }
     if (typeof meta.name !== 'string' || !meta.name.trim()) {
-      fail(`tools/${dirName}/tool.json 缺少 name`)
+      fail(`tools/${dirName} 清单缺少 name`)
     }
     if (typeof meta.version !== 'string' || !SEMVER_RE.test(meta.version)) {
-      fail(`tools/${dirName}/tool.json 的 version 非法：${JSON.stringify(meta.version)}（期望 x.y.z）`)
+      fail(`tools/${dirName} 清单的 version 非法：${JSON.stringify(meta.version)}`)
     }
-    if (typeof meta.minAppVersion !== 'string' || !SEMVER_RE.test(meta.minAppVersion)) {
-      fail(
-        `tools/${dirName}/tool.json 的 minAppVersion 非法：${JSON.stringify(meta.minAppVersion)}（期望 x.y.z）`
-      )
-    }
+    const minAppVersion = typeof meta.minAppVersion === 'string' && SEMVER_RE.test(meta.minAppVersion)
+      ? meta.minAppVersion
+      : '4.0.0'
 
     const entry = typeof meta.entry === 'string' && meta.entry ? meta.entry : 'index.html'
     if (!existsSync(join(toolRoot, entry))) {
-      fail(`tools/${dirName}/${entry} 不存在（tool.json 的 entry 指向了不存在的文件）`)
-    }
-    if (!existsSync(join(toolRoot, 'index.html'))) {
-      // Vite 以 root 下的 index.html 作为唯一入口，缺了它构建必然失败，提前报错更清晰
-      fail(`tools/${dirName}/index.html 不存在（Vite 构建入口）`)
+      fail(`tools/${dirName}/${entry} 不存在`)
     }
 
     tools.push({
+      ...meta,
       id: meta.id,
       name: meta.name.trim(),
-      desc: typeof meta.desc === 'string' ? meta.desc.trim() : '',
-      // 图标：Font Awesome class（如 "fas fa-calculator"），客户端直接用于 <i :class>，缺省给拼图占位
+      summary: typeof meta.summary === 'string' ? meta.summary.trim() : (typeof meta.desc === 'string' ? meta.desc.trim() : ''),
+      description: typeof meta.description === 'string' ? meta.description.trim() : (typeof meta.desc === 'string' ? meta.desc.trim() : ''),
+      desc: typeof meta.desc === 'string' ? meta.desc.trim() : (typeof meta.summary === 'string' ? meta.summary.trim() : ''),
       icon: typeof meta.icon === 'string' && meta.icon.trim() ? meta.icon.trim() : 'fas fa-puzzle-piece',
+      author: Number.isFinite(Number(meta.author)) ? Number(meta.author) : 991,
+      authorName: typeof meta.authorName === 'string' && meta.authorName.trim() ? meta.authorName.trim() : '7FA4 官方',
+      category: typeof meta.category === 'string' && meta.category.trim() ? meta.category.trim() : 'utility',
       version: meta.version,
-      minAppVersion: meta.minAppVersion,
+      minAppVersion,
+      protocolVersion: Number(meta.protocolVersion) || 1,
+      permissions: Array.isArray(meta.permissions) ? meta.permissions : [],
+      network: meta.network && typeof meta.network === 'object' ? meta.network : { enabled: false, domains: [] },
+      csp: meta.csp && typeof meta.csp === 'object' ? meta.csp : { inlineScript: false, wasm: false, iframe: [], dataFont: false },
+      window: meta.window && typeof meta.window === 'object' ? meta.window : { width: 960, height: 680, minWidth: 480, minHeight: 360 },
+      actions: Array.isArray(meta.actions) ? meta.actions : [],
+      changelog: typeof meta.changelog === 'string' ? meta.changelog : '',
       entry,
       root: toolRoot
     })
   }
 
-  if (tools.length === 0) fail(`tools/ 下没有找到任何工具（需要 tools/<id>/tool.json）`)
+  if (tools.length === 0) fail(`tools/ 下没有找到任何工具（需要 tools/<id>/manifest.json）`)
   return tools
 }
 
-/* ------------------------------------------------------------------ *
- * 构建
- * ------------------------------------------------------------------ */
+function copyGeogebra(outDir) {
+  if (!existsSync(geogebraSrcDir)) {
+    fail(`[math] GeoGebra 资源目录不存在：${geogebraSrcDir}`)
+  }
+  const dest = join(outDir, 'geogebra')
+  rmSync(dest, { recursive: true, force: true })
+  cpSync(geogebraSrcDir, dest, { recursive: true })
+  const files = walkFiles(dest)
+  const size = files.reduce((sum, file) => sum + statSync(file.full).size, 0)
+  log(`[math] 已复制 GeoGebra 运行时：${files.length} 个文件，${formatBytes(size)}`)
+  return { files: files.length, size }
+}
 
 function buildTool(tool) {
   const outDir = resolve(distDir, tool.id, tool.version)
@@ -237,45 +239,53 @@ function buildTool(tool) {
     }
   })
 
-  if (result.error) {
-    fail(`[${tool.id}] 无法启动 vite：${result.error.message}`)
-  }
-  if (result.status !== 0) {
-    fail(`[${tool.id}] vite build 失败（退出码 ${result.status}）`)
-  }
+  if (result.error) fail(`[${tool.id}] 无法启动 vite：${result.error.message}`)
+  if (result.status !== 0) fail(`[${tool.id}] vite build 失败（退出码 ${result.status}）`)
   if (!existsSync(join(outDir, 'index.html'))) {
     fail(`[${tool.id}] 构建完成但产物缺少 index.html：${outDir}`)
   }
 
-  // GeoGebra 工具：官方 calculator.html 是独立整页应用，不能交给 Vite 处理（体积大、非 ESM），
-  // 构建后从 tools/math/geogebra 原样复制。
   let copied = null
   if (tool.id === 'math') {
     copied = copyGeogebra(outDir)
   }
 
+  // 计算静态产物文件哈希并写入包内 manifest.json
+  const rawFiles = walkFiles(outDir)
+    .filter((f) => f.rel !== 'manifest.json')
+    .map((file) => ({
+      path: file.rel,
+      size: statSync(file.full).size,
+      sha256: sha256File(file.full)
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+
+  const { root: _root, ...manifestFields } = tool
+  const pkgManifest = {
+    ...manifestFields,
+    files: rawFiles
+  }
+  const outManifestPath = join(outDir, 'manifest.json')
+  writeFileSync(outManifestPath, `${JSON.stringify(pkgManifest, null, 2)}\n`, 'utf8')
+
+  // 打包成独立 .zip（含 manifest.json 与全部静态资源）
+  const zipEntries = walkFiles(outDir).sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
+  const zipBuf = createZipBuffer(zipEntries)
+  const zipOutDir = join(packagesDir, tool.id)
+  mkdirSync(zipOutDir, { recursive: true })
+  const zipPath = join(zipOutDir, `${tool.version}.zip`)
+  writeFileSync(zipPath, zipBuf)
+
+  log(`[zip]   ${toPosix(relative(rootDir, zipPath))} (${formatBytes(zipBuf.length)}, ${zipEntries.length} 个文件)`)
+
   return {
     durationMs: Date.now() - startedAt,
-    geogebra: copied
+    geogebra: copied,
+    zipPath,
+    zipSize: zipBuf.length,
+    zipSha256: sha256Buffer(zipBuf)
   }
 }
-
-function copyGeogebra(outDir) {
-  if (!existsSync(geogebraSrcDir)) {
-    fail(`[math] GeoGebra 资源目录不存在：${geogebraSrcDir}`)
-  }
-  const dest = join(outDir, 'geogebra')
-  rmSync(dest, { recursive: true, force: true })
-  cpSync(geogebraSrcDir, dest, { recursive: true })
-  const files = walkFiles(dest)
-  const size = files.reduce((sum, file) => sum + statSync(file.full).size, 0)
-  log(`[math] 已复制 GeoGebra 运行时：${files.length} 个文件，${formatBytes(size)} → ${toPosix(relative(rootDir, dest))}/`)
-  return { files: files.length, size }
-}
-
-/* ------------------------------------------------------------------ *
- * 产物扫描 + 清单
- * ------------------------------------------------------------------ */
 
 function buildManifest(tools) {
   const entries = []
@@ -289,10 +299,12 @@ function buildManifest(tools) {
     }
 
     const files = walkFiles(versionDir)
-      .map((file) => {
-        const size = statSync(file.full).size
-        return { path: file.rel, size, sha256: sha256File(file.full) }
-      })
+      .filter((f) => f.rel !== 'manifest.json')
+      .map((file) => ({
+        path: file.rel,
+        size: statSync(file.full).size,
+        sha256: sha256File(file.full)
+      }))
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 
     if (files.length === 0) fail(`[${tool.id}] 产物目录为空：${versionDir}`)
@@ -300,17 +312,38 @@ function buildManifest(tools) {
       fail(`[${tool.id}] 产物中找不到 entry（${tool.entry}）`)
     }
 
+    const zipPath = join(packagesDir, tool.id, `${tool.version}.zip`)
+    const zipExists = existsSync(zipPath)
+    const zipSize = zipExists ? statSync(zipPath).size : 0
+    const zipSha256 = zipExists ? sha256File(zipPath) : ''
+
     const size = files.reduce((sum, file) => sum + file.size, 0)
     entries.push({
       id: tool.id,
       name: tool.name,
+      summary: tool.summary,
+      description: tool.description,
       desc: tool.desc,
       icon: tool.icon,
+      author: tool.author,
+      authorName: tool.authorName,
+      isOfficial: tool.author === 991,
+      category: tool.category,
       version: tool.version,
       dir: `${tool.id}/${tool.version}`,
       entry: tool.entry,
       size,
+      zipFile: zipExists ? `packages/${tool.id}/${tool.version}.zip` : '',
+      zipSize,
+      zipSha256,
       minAppVersion: tool.minAppVersion,
+      protocolVersion: tool.protocolVersion,
+      permissions: tool.permissions,
+      network: tool.network,
+      csp: tool.csp,
+      window: tool.window,
+      actions: tool.actions,
+      changelog: tool.changelog,
       files
     })
   }
@@ -318,7 +351,6 @@ function buildManifest(tools) {
   if (missing.length > 0) {
     log('')
     log(`[warn] 以下工具尚未构建，未写入 tools.json：${missing.join(', ')}`)
-    log('[warn] 如果这是 --only 局部构建可以忽略；要发布到 GitLab 前请执行一次全量构建。')
   }
 
   const manifest = {
@@ -331,9 +363,64 @@ function buildManifest(tools) {
   return { manifest, missing }
 }
 
-/* ------------------------------------------------------------------ *
- * 主流程
- * ------------------------------------------------------------------ */
+function seedSiteTools(manifest) {
+  const sitePkgDir = join(siteToolsDataDir, 'packages')
+  const catalogPath = join(siteToolsDataDir, 'catalog.json')
+  mkdirSync(sitePkgDir, { recursive: true })
+
+  let existing = { items: [] }
+  if (existsSync(catalogPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(catalogPath, 'utf8'))
+      if (parsed && Array.isArray(parsed.items)) existing = parsed
+    } catch { /* ignore */ }
+  }
+
+  const now = new Date().toISOString()
+  const byId = new Map(existing.items.map((item) => [item.id, item]))
+
+  for (const item of manifest.tools) {
+    if (!item.zipFile) continue
+    const srcZip = join(distDir, item.zipFile)
+    const relPkg = `packages/${item.id}/${item.version}.zip`
+    const destZip = join(siteToolsDataDir, relPkg)
+    mkdirSync(dirname(destZip), { recursive: true })
+    cpSync(srcZip, destZip)
+
+    const prev = byId.get(item.id)
+    byId.set(item.id, {
+      id: item.id,
+      name: item.name,
+      summary: item.summary,
+      description: item.description,
+      version: item.version,
+      author: item.author,
+      authorName: item.authorName,
+      isOfficial: item.author === 991,
+      category: item.category,
+      icon: item.icon,
+      iconUrl: '',
+      downloads: prev?.downloads || 0,
+      size: item.zipSize || item.size,
+      sha256: item.zipSha256,
+      updatedAt: now,
+      createdAt: prev?.createdAt || now,
+      permissions: item.permissions,
+      network: item.network,
+      csp: item.csp,
+      window: item.window,
+      actions: item.actions,
+      changelog: item.changelog,
+      readme: '',
+      files: item.files,
+      status: 'published',
+      packageFile: relPkg
+    })
+  }
+
+  writeFileSync(catalogPath, `${JSON.stringify({ items: [...byId.values()] }, null, 2)}\n`, 'utf8')
+  log(`[seed] 已同步 ${manifest.tools.length} 个官方工具包到 ${toPosix(relative(rootDir, siteToolsDataDir))}/`)
+}
 
 function main() {
   const opts = parseArgs(process.argv.slice(2))
@@ -342,22 +429,16 @@ function main() {
     return
   }
 
-  if (!existsSync(viteBin)) {
-    fail(`找不到本地 vite：${viteBin}。请先在项目根目录执行 npm ci / npm install。`)
-  }
-  if (!existsSync(viteConfig)) {
-    fail(`找不到构建配置：${viteConfig}`)
-  }
+  if (!existsSync(viteBin)) fail(`找不到本地 vite：${viteBin}`)
+  if (!existsSync(viteConfig)) fail(`找不到构建配置：${viteConfig}`)
 
   const allTools = listTools()
-  const selected = opts.only
-    ? allTools.filter((tool) => opts.only.includes(tool.id))
-    : allTools
+  const selected = opts.only ? allTools.filter((tool) => opts.only.includes(tool.id)) : allTools
 
   if (opts.only) {
     const unknown = opts.only.filter((id) => !allTools.some((tool) => tool.id === id))
     if (unknown.length > 0) {
-      fail(`--only 指定了不存在的工具：${unknown.join(', ')}（可用：${allTools.map((t) => t.id).join(', ')}）`)
+      fail(`--only 指定了不存在的工具：${unknown.join(', ')}`)
     }
   }
   if (selected.length === 0) fail('没有选中任何工具')
@@ -374,30 +455,31 @@ function main() {
   log('==============================================================')
 
   const startedAt = Date.now()
-  const results = []
   for (const tool of selected) {
-    const result = buildTool(tool)
-    results.push({ tool, ...result })
+    buildTool(tool)
   }
 
   const { manifest, missing } = buildManifest(allTools)
+  if (opts.seed) {
+    seedSiteTools(manifest)
+  }
 
-  // 体积汇总
   log('')
   log('==============================================================')
   log('产物汇总')
   log('==============================================================')
-  const idWidth = Math.max(10, ...manifest.tools.map((item) => item.id.length))
-  log(`${'工具'.padEnd(idWidth)}  ${'版本'.padEnd(8)} ${'文件数'.padStart(6)}  ${'体积'.padStart(10)}`)
+  const idWidth = Math.max(12, ...manifest.tools.map((item) => item.id.length))
+  log(`${'工具'.padEnd(idWidth)}  ${'版本'.padEnd(8)} ${'文件数'.padStart(6)}  ${'静态体积'.padStart(10)}  ${'ZIP 体积'.padStart(10)}`)
   for (const item of manifest.tools) {
     log(
-      `${item.id.padEnd(idWidth)}  ${item.version.padEnd(8)} ${String(item.files.length).padStart(6)}  ${formatBytes(item.size).padStart(10)}`
+      `${item.id.padEnd(idWidth)}  ${item.version.padEnd(8)} ${String(item.files.length).padStart(6)}  ${formatBytes(item.size).padStart(10)}  ${formatBytes(item.zipSize).padStart(10)}`
     )
   }
   const totalFiles = manifest.tools.reduce((sum, item) => sum + item.files.length, 0)
   const totalSize = manifest.tools.reduce((sum, item) => sum + item.size, 0)
+  const totalZip = manifest.tools.reduce((sum, item) => sum + item.zipSize, 0)
   log('--------------------------------------------------------------')
-  log(`${'合计'.padEnd(idWidth)}  ${''.padEnd(8)} ${String(totalFiles).padStart(6)}  ${formatBytes(totalSize).padStart(10)}`)
+  log(`${'合计'.padEnd(idWidth)}  ${''.padEnd(8)} ${String(totalFiles).padStart(6)}  ${formatBytes(totalSize).padStart(10)}  ${formatBytes(totalZip).padStart(10)}`)
   if (missing.length > 0) log(`未构建：${missing.join(', ')}（tools.json 未包含）`)
   log('')
   log(`清单：${toPosix(relative(rootDir, manifestPath))}（schema ${manifest.schema}，${manifest.tools.length} 个工具）`)

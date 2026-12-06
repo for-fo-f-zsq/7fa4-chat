@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>7FA4 Chat</title>
+  </head>
+  <body>
+    <!--
+      编译期内嵌页占位（仅用于 Tauri `generate_context!` 通过构建检查）。
+
+      7FA4 Chat 的窗口 URL 是 `WindowUrl::External(http://127.0.0.1:<port>/)`，
+      真实页面由内置 HTTP 服务从磁盘 `distDir`（打包后是 `<安装目录>/tauri-dist/`）提供，
+      因此内嵌资源永远不会被渲染。把打包用的 `build.distDir` 指向本目录（stub），
+      可避免把 24MB 渲染产物重复编进二进制（二进制 31.8MB → 约 8MB）。
+
+      不要在这里放真实页面；真实产物在 dist（由 `npm run build` / `npm run dev` 生成）。
+    -->
+    <p>7FA4 Chat runtime stub page — 真实页面由内置 HTTP 服务提供。</p>
+  </body>
+</html>

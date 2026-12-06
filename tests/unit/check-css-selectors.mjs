@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const SCAN_DIRS = ['src/renderer/src', 'tools']
+const SCAN_DIRS = ['src', 'tools']
 const EXTS = new Set(['.css', '.vue'])
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-tools', 'vendor', 'out', '.git'])
 

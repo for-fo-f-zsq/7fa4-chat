@@ -33,16 +33,16 @@ const outfile = path.join(os.tmpdir(), `data-sync-${process.pid}-${Date.now()}.m
 await esbuild.build({
   stdin: {
     contents: `
-      export { store, updateConnStatus, getConnHourlySnapshot, resetConnStatusHistory } from './src/renderer/src/store.js'
-      export * from './src/renderer/src/utils/chatSync.js'
-      export * from './src/renderer/src/utils/poll.js'
-      export * from './src/renderer/src/utils/notify.js'
-      export { useUnreadNotifications } from './src/renderer/src/composables/chat/useUnreadNotifications.js'
-      export { useChatPersistence, pruneOwnVotes, recordOwnVote } from './src/renderer/src/composables/chat/useChatPersistence.js'
-      export { useTokenRecovery } from './src/renderer/src/composables/chat/useTokenRecovery.js'
-      export { usePollingSync } from './src/renderer/src/composables/chat/usePollingSync.js'
-      export { useToolsManager } from './src/renderer/src/composables/modals/useToolsManager.js'
-      export { useChatActions } from './src/renderer/src/composables/chat/useChatActions.js'
+      export { store, updateConnStatus, getConnHourlySnapshot, resetConnStatusHistory } from './src/store.js'
+      export * from './src/utils/chatSync.js'
+      export * from './src/utils/poll.js'
+      export * from './src/utils/notify.js'
+      export { useUnreadNotifications } from './src/composables/chat/useUnreadNotifications.js'
+      export { useChatPersistence, pruneOwnVotes, recordOwnVote } from './src/composables/chat/useChatPersistence.js'
+      export { useTokenRecovery } from './src/composables/chat/useTokenRecovery.js'
+      export { usePollingSync } from './src/composables/chat/usePollingSync.js'
+      export { useToolsManager } from './src/composables/modals/useToolsManager.js'
+      export { useChatActions } from './src/composables/chat/useChatActions.js'
     `,
     resolveDir: ROOT,
     loader: 'js',
@@ -537,13 +537,13 @@ function chk(name, cond, detail = '') {
 // ===== 12. #24 PollCard.vue 真实挂载交互（点击他人自拟、单选清空、多选限选、emit customPick） =====
 {
   const { parse: parseSfc, compileScript, compileTemplate } = await import('@vue/compiler-sfc')
-  const pollCardPath = path.join(ROOT, 'src/renderer/src/components/chat/PollCard.vue')
+  const pollCardPath = path.join(ROOT, 'src/components/chat/PollCard.vue')
   const cardOut = path.join(os.tmpdir(), `pollcard-${process.pid}-${Date.now()}.mjs`)
   await esbuild.build({
     stdin: {
       contents: `
         export { createApp, h, ref, nextTick } from 'vue'
-        export { default as PollCard } from './src/renderer/src/components/chat/PollCard.vue'
+        export { default as PollCard } from './src/components/chat/PollCard.vue'
       `,
       resolveDir: ROOT,
       loader: 'js',
@@ -554,7 +554,7 @@ function chk(name, cond, detail = '') {
     target: 'es2022',
     outfile: cardOut,
     loader: { '.css': 'empty' },
-    alias: { '@': path.join(ROOT, 'src/renderer/src') },
+    alias: { '@': path.join(ROOT, 'src') },
     plugins: [
       {
         name: 'vue-sfc',

@@ -13,9 +13,9 @@ globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
 
 const { ref, nextTick, defineComponent, createApp } = await import('vue')
-const { useMessageScroll } = await import('../../src/renderer/src/composables/chat/useMessageScroll.js')
-const { markOwnSentMsg } = await import('../../src/renderer/src/utils/chatSync.js')
-const { scrollToY, cancelScrollToY } = await import('../../src/renderer/src/utils/motion.js')
+const { useMessageScroll } = await import('../../src/composables/chat/useMessageScroll.js')
+const { markOwnSentMsg } = await import('../../src/utils/chatSync.js')
+const { scrollToY, cancelScrollToY } = await import('../../src/utils/motion.js')
 
 const results = []
 function chk(name, cond) { results.push([name, !!cond]) }

@@ -9,6 +9,6 @@ import '../../shared/bridge-client.js'
 import '../../shared/tool-base.css'
 
 import { createApp } from 'vue'
-import CalculatorTool from '../../../src/renderer/src/views/tools/calculator/CalculatorTool.vue'
+import CalculatorTool from './CalculatorTool.vue'
 
 createApp(CalculatorTool).mount('#app')

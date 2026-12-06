@@ -1,0 +1,554 @@
+// 浏览器版 window.api（网页版方案 A：轻客户端）。
+//
+// 移植自 Electron 旧网页版 src/renderer/src/platform/web-api.js，并删掉了 Capacitor / Android /
+// 工具安装 / 桌面自动更新 / 本地 IndexedDB 聊天库：网页版没有原生壳，这些能力要么不可实现、
+// 要么由方案 A 明确不做。保留的方法都按浏览器行为实现，工具相关方法给空实现让 UI 不炸。
+//
+// 与桌面的关键差异（都写进 docs/web-design.md 的「web 降级清单」）：
+// - 设置存 localStorage（桌面是主进程 setting.7c），网页版不保存密码。
+// - 没有本地消息库：store* 全部是内存空实现，刷新后由引擎重新全量拉取。
+// - 通知用 Web Notification；文件保存用 a[download]；剪贴板用 navigator.clipboard。
+// - 更新检查/安装、工具商店、独立工具窗口在 web 上明确 unsupported。
+
+import { assetUrl } from './asset-base.js'
+import { gitlabWebBase } from '../utils/env.js'
+
+// GitLab 项目 886：更新 release、CHANGELOG 都从这里读（与桌面/安卓同一数据源）。
+// 注意基址是 `<主机名>:9080`（不含站点端口），公开站点在 :8888，两者不能混淆。
+function gitlabApiBase() {
+  return `${gitlabWebBase()}/api/v4/projects/886`
+}
+function gitlabLatestPackage() {
+  return `${gitlabApiBase()}/packages/generic/7FA4-Chat/latest`
+}
+function fetchWithTimeout(url, options = {}, ms = 15000) {
+  const opts = { ...options }
+  try {
+    opts.signal = AbortSignal.timeout(ms)
+  } catch {
+    // 旧浏览器没有 AbortSignal.timeout 时退化为无超时
+  }
+  return fetch(url, opts)
+}
+
+const SETTING_KEY = '7fa4_setting'
+const USERS_DB_PASSPHRASE = '7fa4-chat::users-db::v1'
+
+// 事件订阅表：旧实现用一对 on/emit，这里保留同样语义，web-engine 之外的事件也走这里。
+const listeners = Object.create(null)
+
+function on(name) {
+  return (cb) => {
+    if (typeof cb !== 'function') return () => {}
+    if (!listeners[name]) listeners[name] = new Set()
+    listeners[name].add(cb)
+    return () => {
+      listeners[name]?.delete(cb)
+    }
+  }
+}
+
+function emit(name, arg) {
+  const set = listeners[name]
+  if (!set) return
+  for (const cb of set) {
+    try {
+      cb(arg)
+    } catch (e) {
+      console.error(`[web-api] 事件 ${name} 处理失败：`, e)
+    }
+  }
+}
+
+// ---------- 设置 ----------
+function readSetting() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(SETTING_KEY) || '{}')
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {}
+    // 网页版不使用（也不应该保存）口令：清掉桌面端残留的密文字段。
+    if ('loginPassword' in obj) {
+      delete obj.loginPassword
+      try {
+        localStorage.setItem(SETTING_KEY, JSON.stringify(obj))
+      } catch {}
+    }
+    return obj
+  } catch {
+    return {}
+  }
+}
+
+// ---------- WebCrypto AES-256-GCM 解密（与主进程 crypto 模块同格式：{v:1,iv,tag,data} base64） ----------
+async function deriveKey(passphrase) {
+  const raw = new TextEncoder().encode(passphrase)
+  const digest = await crypto.subtle.digest('SHA-256', raw)
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['decrypt'])
+}
+
+function unb64(str) {
+  const s = atob(str)
+  const out = new Uint8Array(s.length)
+  for (let i = 0; i < s.length; i += 1) out[i] = s.charCodeAt(i)
+  return out
+}
+
+async function aesDecrypt(passphrase, payload) {
+  const key = await deriveKey(passphrase)
+  const iv = unb64(payload.iv)
+  const data = unb64(payload.data)
+  const tag = unb64(payload.tag)
+  const merged = new Uint8Array(data.length + tag.length)
+  merged.set(data)
+  merged.set(tag, data.length)
+  const buf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, merged)
+  return new TextDecoder().decode(buf)
+}
+
+// ---------- 同源网络请求 ----------
+// 网页版所有接口都在同一 origin 下（/7fa4-chat/web/ 旁边就是 /chat、/api），
+// 直接 fetch 就会带上登录 Cookie；不要加 API 前缀判断，也不要走代理。
+function apiFetch(path, init = {}) {
+  return fetch(path, { credentials: 'include', ...init })
+}
+
+async function readJson(res) {
+  try {
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
+// ---------- 文件选择 / 保存 ----------
+function pickFile(accept, capture) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    if (accept) input.accept = accept
+    // 移动浏览器据此直接唤起后置相机；桌面浏览器会忽略该属性、退化为选图。
+    if (capture) input.capture = 'environment'
+    input.style.display = 'none'
+    document.body.appendChild(input)
+    let settled = false
+    const cleanup = () => input.remove()
+    input.addEventListener('change', () => {
+      settled = true
+      const file = input.files && input.files[0]
+      cleanup()
+      if (!file) return resolve({ success: false, canceled: true })
+      const reader = new FileReader()
+      reader.onload = () => {
+        const b64 = String(reader.result || '').split(',')[1] || ''
+        resolve({ success: true, name: file.name, size: file.size, data: b64, mime: file.type || 'application/octet-stream' })
+      }
+      reader.onerror = () => resolve({ success: false, error: '读取文件失败' })
+      reader.readAsDataURL(file)
+    })
+    // 取消选择不一定触发 change：window 重新获得焦点且没拿到文件就按取消处理。
+    window.addEventListener('focus', () => {
+      setTimeout(() => {
+        if (!settled && !(input.files && input.files.length)) {
+          settled = true
+          cleanup()
+          resolve({ success: false, canceled: true })
+        }
+      }, 500)
+    }, { once: true })
+    input.click()
+  })
+}
+
+function saveAndShare(base64Data, suggestedName, mime) {
+  try {
+    const a = document.createElement('a')
+    a.href = `data:${mime || 'application/octet-stream'};base64,${base64Data}`
+    a.download = suggestedName || 'download'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    return { success: true, path: suggestedName }
+  } catch (e) {
+    return { success: false, error: (e && e.message) || '保存失败' }
+  }
+}
+
+// ---------- 通知（Web Notification） ----------
+function normalizeNotifPayload(payloadOrTitle, bodyArg, chatTypeArg, targetIdArg) {
+  if (payloadOrTitle && typeof payloadOrTitle === 'object') {
+    const p = payloadOrTitle
+    return {
+      id: String(p.id || `${p.chatType === 'group' ? 'group' : 'user'}_${p.targetId ?? 'unknown'}`),
+      title: String(p.title || '7FA4 Chat'),
+      body: String(p.body || ''),
+      chatType: p.chatType === 'group' ? 'group' : 'user',
+      targetId: p.targetId,
+      count: Math.max(1, Math.floor(Number(p.count) || 1)),
+      test: p.test === true,
+    }
+  }
+  // 兼容旧的位置参数调用 (title, body, chatType, targetId)。
+  return {
+    id: `${chatTypeArg === 'group' ? 'group' : 'user'}_${targetIdArg ?? 'unknown'}`,
+    title: String(payloadOrTitle || '7FA4 Chat'),
+    body: String(bodyArg || ''),
+    chatType: chatTypeArg === 'group' ? 'group' : 'user',
+    targetId: targetIdArg,
+    count: 1,
+    test: false,
+  }
+}
+
+function hasWebNotification() {
+  return typeof window !== 'undefined' && 'Notification' in window
+}
+
+async function requestWebPermission() {
+  if (!hasWebNotification()) return 'unsupported'
+  const cur = window.Notification.permission
+  if (cur === 'granted' || cur === 'denied') return cur
+  try {
+    // 新浏览器返回 Promise；老实现只认回调、返回 undefined。
+    const ret = window.Notification.requestPermission()
+    if (ret && typeof ret.then === 'function') {
+      const p = await ret
+      return p || window.Notification.permission || 'default'
+    }
+    return window.Notification.permission || 'default'
+  } catch {
+    return window.Notification.permission || 'default'
+  }
+}
+
+async function notifyWeb(payload) {
+  if (!hasWebNotification()) return false
+  let perm = window.Notification.permission
+  // 只有「发送测试通知」才主动索权：正常收消息时不能在后台弹权限框。
+  if (payload.test) perm = await requestWebPermission()
+  if (perm !== 'granted') return false
+  try {
+    const n = new window.Notification(payload.title, {
+      body: payload.body,
+      tag: payload.id, // 同一会话替换旧卡片，不堆叠
+      renotify: payload.count > 1,
+      silent: true, // 提示音由渲染层 Web Audio 统一负责
+    })
+    n.onclick = () => {
+      try { window.focus() } catch {}
+      emit('notifClick', { chatType: payload.chatType, targetId: payload.targetId })
+      try { n.close() } catch {}
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+// ---------- 剪贴板 ----------
+async function copyText(text) {
+  const value = String(text == null ? '' : text)
+  try {
+    await navigator.clipboard.writeText(value)
+    return { success: true }
+  } catch {
+    // 非安全上下文（http 的局域网地址）没有 navigator.clipboard，退回 execCommand。
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = value
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      return ok ? { success: true } : { success: false, error: '复制失败' }
+    } catch (e) {
+      return { success: false, error: (e && e.message) || '复制失败' }
+    }
+  }
+}
+
+function noopAsync(value) {
+  return Promise.resolve(value)
+}
+
+function unsupported() {
+  return Promise.resolve({ success: false, unsupported: true })
+}
+
+function unsubNoop() {
+  return () => {}
+}
+
+/**
+ * 创建浏览器版 window.api 对象（纯对象，不依赖 window 之外的宿主能力）。
+ */
+export function createWebApi() {
+  return {
+    getVersion: async () => (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0'),
+    getPlatform: async () => 'web',
+    loadSetting: async () => readSetting(),
+    saveSetting: async (data) => {
+      // 显式写 undefined 视为「删掉这个键」，否则历史明文/废弃键永远清不掉。
+      const merged = { ...readSetting() }
+      for (const [k, v] of Object.entries(data || {})) {
+        if (v === undefined) delete merged[k]
+        else merged[k] = v
+      }
+      delete merged.loginPassword
+      try {
+        localStorage.setItem(SETTING_KEY, JSON.stringify(merged))
+      } catch (e) {
+        // 配额超限 / 隐私模式禁用存储：必须让调用方看见，别假装写成功了。
+        return { success: false, error: String((e && e.message) || e) }
+      }
+      return { success: true }
+    },
+
+    notify: async (payloadOrTitle, bodyArg, chatTypeArg, targetIdArg) => {
+      const payload = normalizeNotifPayload(payloadOrTitle, bodyArg, chatTypeArg, targetIdArg)
+      return notifyWeb(payload)
+    },
+    requestNotificationPermission: async () => requestWebPermission(),
+    onNotifClick: on('notifClick'),
+
+    // ---- 窗口：网页版没有独立窗口，全部降级 ----
+    windowMinimize: noopAsync,
+    windowMaximize: noopAsync,
+    windowClose: noopAsync,
+    windowIsMaximized: async () => false,
+    onWindowMaximized: unsubNoop,
+    getWindowState: async () => ({
+      visible: typeof document !== 'undefined' && document.visibilityState === 'visible',
+      focused: typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : true,
+      minimized: typeof document !== 'undefined' && document.hidden === true,
+    }),
+    onWindowState: unsubNoop,
+    getCachedWindowState: async () => ({
+      visible: typeof document !== 'undefined' && document.visibilityState === 'visible',
+      focused: true,
+      minimized: false,
+    }),
+
+    clipboardWriteText: copyText,
+    clipboardWriteImage: async (base64Data) => {
+      try {
+        const blob = await (await fetch(`data:image/png;base64,${base64Data}`)).blob()
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+        return { success: true }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '复制图片失败' }
+      }
+    },
+
+    selectFile: () => pickFile(null),
+    selectImage: () => pickFile('image/*'),
+    launchCamera: () => pickFile('image/*', true),
+    cancelCamera: async () => ({ success: true }),
+    downloadFile: (base64Data, suggestedName, mime) => saveAndShare(base64Data, suggestedName, mime),
+    // 网页端按 URL 下载受同源策略约束，返回 unsupported 让调用方回落到「取 base64 → downloadFile」。
+    downloadUrl: unsupported,
+    saveFileTo: unsupported,
+    startFileDrag: unsupported,
+    openExternal: async (url) => {
+      try {
+        window.open(String(url), '_blank')
+      } catch {}
+    },
+
+    // ---- 本地聊天库：方案 A 不做 IndexedDB，全部内存空实现（页面刷新后由引擎全量重拉） ----
+    storeInit: async () => ({ success: true }),
+    storeLoadConvos: async () => ({ success: true, users: {}, groups: {} }),
+    storeLoadLastMessages: async () => ({ success: true, data: [] }),
+    storeLoadMessages: async () => ({ success: true, data: [] }),
+    storeSaveAll: async () => ({ success: true }),
+    storeLoadPrefs: async () => ({ success: true, data: {} }),
+    storeExportAll: async () => ({ success: true, users: {}, groups: {}, messages: {}, prefs: {} }),
+    storeImportAll: async () => ({ success: true, messages: 0 }),
+
+    // ---- 生命周期：页面隐藏/离开时让渲染层尽力落盘（web 上没有真正的 close 拦截） ----
+    onAppFlushBeforeClose: on('flushBeforeClose'),
+    appFlushDone: () => {},
+
+    // ---- 更新：网页版由站点部署更新，不做下载/安装；只读 GitLab 最新 release 用于版本页展示 ----
+    checkForUpdate: async () => ({ status: 'not-packaged' }),
+    downloadUpdate: async () => ({ status: 'not-packaged' }),
+    installUpdate: async () => ({ status: 'not-packaged' }),
+    onUpdateStatus: unsubNoop,
+    fetchVersionInfo: async () => {
+      try {
+        const res = await fetchWithTimeout(`${gitlabApiBase()}/releases?per_page=1`, {
+          headers: { Accept: 'application/json' },
+        })
+        const data = await res.json().catch(() => null)
+        const rel = Array.isArray(data) ? data[0] : null
+        if (!res.ok || !rel) return { success: false, error: (data && data.message) || `HTTP ${res.status}` }
+        const links = rel.assets && Array.isArray(rel.assets.links) ? rel.assets.links : []
+        const apk = links.find((l) => /\.apk$/i.test(l.name || '') || /\.apk($|\?)/i.test(l.url || ''))
+        const latestVersion = String(rel.tag_name || '').replace(/^v/i, '')
+        const artifacts = apk ? [{ platform: 'android', url: apk.direct_asset_url || apk.url, size: 0 }] : []
+        return { success: true, latestVersion, artifacts, publishDate: rel.released_at || rel.created_at || '' }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '网络错误' }
+      }
+    },
+    fetchChangelog: async () => {
+      // 更新日志随包上传在 GitLab latest/CHANGELOG（Markdown）；带时间戳绕开包文件 ETag 缓存。
+      try {
+        const res = await fetchWithTimeout(`${gitlabLatestPackage()}/CHANGELOG?t=${Date.now()}`, {
+          headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        })
+        if (!res.ok) return { success: false, error: `HTTP ${res.status}` }
+        const markdown = await res.text()
+        if (!markdown || !markdown.trim()) return { success: false, error: '更新日志为空' }
+        return { success: true, markdown }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '获取更新日志失败' }
+      }
+    },
+    setBadgeCount: async () => ({ success: true }),
+    // 赞助名单：已并入站点后台，走公开站点接口（/7fa4-chat/api/sponsors）。
+    fetchSponsors: async () => {
+      try {
+        const res = await fetchWithTimeout(`${location.origin}/7fa4-chat/api/sponsors?t=${Date.now()}`, {
+          headers: { Accept: 'application/json', 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        })
+        const data = await res.json().catch(() => null)
+        const list = data && Array.isArray(data.list) ? data.list : null
+        if (res.ok && list) return { success: true, list }
+        return { success: false, list: [], error: (data && data.error) || `HTTP ${res.status}` }
+      } catch (e) {
+        return { success: false, list: [], error: (e && e.message) || '网络错误' }
+      }
+    },
+
+    // ---- 数据备份 / 缓存 ----
+    exportData: async (data) => saveAndShare(
+      btoa(unescape(encodeURIComponent(String(data)))),
+      `7fa4-chat-backup-${Date.now()}.json`,
+      'application/json',
+    ),
+    importData: async () => {
+      const r = await pickFile('application/json,.json')
+      if (!r.success) return { success: false, canceled: true }
+      try {
+        const text = decodeURIComponent(escape(atob(r.data)))
+        return { success: true, data: text }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '读取失败' }
+      }
+    },
+    getCacheSize: async () => {
+      try {
+        const est = await navigator.storage.estimate()
+        return { success: true, size: est.usage || 0 }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '无法读取缓存大小' }
+      }
+    },
+    clearCache: async () => {
+      // 网页版没有本地聊天库；清缓存实际由渲染层触发引擎全量重拉，这里只需成功。
+      return { success: true }
+    },
+    loadUsersDb: async () => {
+      try {
+        const payload = await readJson(await apiFetch(assetUrl('users.7c')))
+        if (!payload) throw new Error('用户数据库为空')
+        const text = await aesDecrypt(USERS_DB_PASSPHRASE, payload)
+        return { success: true, data: JSON.parse(text) }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '加载用户数据库失败' }
+      }
+    },
+    clearSessionCookies: async () => {
+      try {
+        document.cookie.split(';').forEach((c) => {
+          const name = c.split('=')[0].trim()
+          if (name) document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`
+        })
+        return { success: true }
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '清理 Cookie 失败' }
+      }
+    },
+    exportMarkdownPng: async (suggestedName, html) => {
+      try {
+        const { default: html2canvas } = await import('html2canvas')
+        const holder = document.createElement('div')
+        holder.style.cssText = 'position:fixed;left:-99999px;top:0;width:800px;background:#fff;color:#222;padding:24px;z-index:-1;'
+        holder.innerHTML = html
+        document.body.appendChild(holder)
+        const canvas = await html2canvas(holder, { backgroundColor: '#ffffff', scale: 2 })
+        holder.remove()
+        const base64 = canvas.toDataURL('image/png').split(',')[1] || ''
+        return await saveAndShare(base64, suggestedName || 'markdown.png', 'image/png')
+      } catch (e) {
+        return { success: false, error: (e && e.message) || '导出图片失败' }
+      }
+    },
+
+    // ---- 工具中心：方案 A 不做工具，给空实现让 UI 不炸 ----
+    fetchToolsManifest: async () => ({ success: true, tools: [] }),
+    listInstalledTools: async () => ({ success: true, tools: [] }),
+    installTool: unsupported,
+    updateTool: unsupported,
+    updateAllTools: unsupported,
+    importLocalTool: unsupported,
+    submitTool: unsupported,
+    myToolSubmissions: async () => ({ success: true, list: [] }),
+    updateRemoteTool: unsupported,
+    stopBackgroundTool: unsupported,
+    listBackgroundTools: async () => ({ success: true, tools: [] }),
+    removeTool: unsupported,
+    getToolEntryUrl: async () => '',
+    onToolProgress: unsubNoop,
+    offToolProgress: () => {},
+    openToolWindow: unsupported,
+    setToolWindowTitle: () => {},
+    setToolWindowDirty: () => {},
+    confirmToolWindowClose: () => {},
+    onToolAction: unsubNoop,
+    onToolCloseRequested: unsubNoop,
+    onToolsBackgroundChanged: unsubNoop,
+    toolStorageGet: async () => ({ success: true, value: null }),
+    toolStorageSet: async () => ({ success: true }),
+    toolStorageRemove: async () => ({ success: true }),
+    toolStorageClear: async () => ({ success: true }),
+    toolGetUsersSnapshot: async () => ({ success: true, users: {}, usersJson: {}, ranklistOrder: [] }),
+    toolGrantPermissions: async () => ({ success: true }),
+    toolLog: () => {},
+    onToolSendImage: unsubNoop,
+    onToolUsersRequest: unsubNoop,
+    replyToolUsers: async () => ({ success: true }),
+    getToolWindowInit: async () => ({ success: false }),
+    onToolWindowInit: unsubNoop,
+    onToolWindowEvent: unsubNoop,
+    onToolThemeChanged: unsubNoop,
+    sendToolImage: unsupported,
+    requestToolUsers: async () => ({ success: true }),
+
+    // ---- 站点公告窗口：网页版没有独立公告窗，公告由渲染层内嵌展示 ----
+    syncSiteNotice: () => {},
+    onSiteNoticeAction: unsubNoop,
+  }
+}
+
+/**
+ * 安装浏览器版 window.api，并打上网页版运行时标记（src/utils/env.js 依赖这些标记）。
+ * 必须在 Vue 应用 mount 之前调用。
+ */
+export function installWebApi() {
+  if (typeof window === 'undefined') return null
+  window.__7FA4_WEB__ = true
+  window.__7FA4_NATIVE__ = false
+  window.__7FA4_PLATFORM__ = 'web'
+  if (!window.api) window.api = createWebApi()
+
+  // 页面隐藏/离开时通知渲染层落盘（对应桌面端的 close 拦截 flush）；只注册一次。
+  if (!window.__7FA4_WEB_FLUSH_BOUND__) {
+    window.__7FA4_WEB_FLUSH_BOUND__ = true
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') emit('flushBeforeClose')
+    })
+    window.addEventListener('pagehide', () => emit('flushBeforeClose'))
+  }
+  return window.api
+}

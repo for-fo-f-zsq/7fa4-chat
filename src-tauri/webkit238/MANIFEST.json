@@ -1,0 +1,67 @@
+{
+  "name": "webkit238",
+  "purpose": "WebKitGTK 2.38.6 runtime bundled with Linux packages so NOILinux (system WebKitGTK 2.28.3, no sudo/network) can run the Tauri 1.8 webview",
+  "generated_by": "scripts/tauri/prepare-webkit238.sh",
+  "source": {
+    "distribution": "Ubuntu 20.04 (focal-updates)",
+    "webkit_version": "2.38.6-0ubuntu0.20.04.1",
+    "packages": [
+      "libwebkit2gtk-4.0-37=2.38.6-0ubuntu0.20.04.1",
+      "libjavascriptcoregtk-4.0-18=2.38.6-0ubuntu0.20.04.1"
+    ],
+    "unpacked_root": "usr/lib/x86_64-linux-gnu"
+  },
+  "layout": {
+    "bundle_target": "usr/lib/7fa4-chat/webkit238/",
+    "loader": "src-tauri/launcher/launcher.sh (LD_LIBRARY_PATH)",
+    "note": "files are copied by name=soname (no symlink duplicate), helpers keep their webkit2gtk-4.0/ subdirectory"
+  },
+  "required_files": [
+    {
+      "path": "libwebkit2gtk-4.0.so.37",
+      "from": "libwebkit2gtk-4.0.so.37.57.9",
+      "size_bytes": 66145080,
+      "sha256": "f4009a411d15543f567f9574602c634454fb295f437b942272e32aa189477f36",
+      "required": true
+    },
+    {
+      "path": "libjavascriptcoregtk-4.0.so.18",
+      "from": "libjavascriptcoregtk-4.0.so.18.21.9",
+      "size_bytes": 25706016,
+      "sha256": "edfc2e80bced02003eba18a22ffc92d6bb4bb23fe277f2e7a9a472f14aa02a6a",
+      "required": true
+    },
+    {
+      "path": "webkit2gtk-4.0/WebKitWebProcess",
+      "size_bytes": 14488,
+      "sha256": "075ea35c02888ad81d5fc65ea3a91aa5ae62282b890a127ded36d84a9c297a59",
+      "required": false
+    },
+    {
+      "path": "webkit2gtk-4.0/WebKitNetworkProcess",
+      "size_bytes": 14488,
+      "sha256": "506b331e5417ea0098c16805ca157f2e6f2d3ac27df0ebc44528429e027f363e",
+      "required": false
+    },
+    {
+      "path": "webkit2gtk-4.0/injected-bundle/libwebkit2gtkinjectedbundle.so",
+      "sha256": "7c900648672949d820dd14f6055b6b92e255a0a003454370d42f9d95cebfefdc",
+      "required": false
+    }
+  ],
+  "excluded": [
+    "girepository-1.0/WebKit2-4.0.typelib",
+    "webkit2gtk-4.0/MiniBrowser",
+    "usr/share/doc/**"
+  ],
+  "checks": {
+    "min_unpacked_bytes": 83886080,
+    "expected_unpacked_mb": 89,
+    "verify_script": "scripts/tauri/prepare-webkit238.sh --check"
+  },
+  "runtime_notes": [
+    "2.38.6 hardcodes helper/injected-bundle under /usr/lib/x86_64-linux-gnu/webkit2gtk-4.0 (WEBKIT_EXEC_PATH ignored); target machines must still have system webkit2gtk-4.0 (2.28.3 on NOILinux) and its helper stubs inherit LD_LIBRARY_PATH",
+    "WEBKIT_DISABLE_COMPOSITING_MODE=1 and WEBKIT_DISABLE_DMABUF_RENDERER=1 are injected by the launcher (no GPU / virtual display)",
+    "harmless stderr: 'Oops, secure memory pool already initialized'"
+  ]
+}

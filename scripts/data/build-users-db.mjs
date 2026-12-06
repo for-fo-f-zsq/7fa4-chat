@@ -1,4 +1,4 @@
-// 依据 Asterveil 姓名库导出重建 src/renderer/public/users.7c。
+// 依据 Asterveil 姓名库导出重建 public/users.7c。
 //
 // 新格式（graduateYear 模型）：
 //   { "<uid>": { "name": "张三", "graduateYear": 2027 } }    // 高中毕业年份
@@ -16,8 +16,8 @@ import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
-const plainPath = resolve(root, 'src/renderer/public/users.json');
-const outputPath = resolve(root, 'src/renderer/public/users.7c');
+const plainPath = resolve(root, 'public/users.json');
+const outputPath = resolve(root, 'public/users.7c');
 const KEY_PASSPHRASE = '7fa4-chat::users-db::v1'; // 与 src/main/index.js、scripts/encrypt-users.mjs 一致
 
 const PROGRESSION = ['x4', 'x5', 'x6', 'c1', 'c2', 'c3', 'g1', 'g2', 'g3', 'd1', 'd2', 'd3', 'd4', 'by'];

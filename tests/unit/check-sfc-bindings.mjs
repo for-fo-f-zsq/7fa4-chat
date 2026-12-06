@@ -2,7 +2,7 @@
 // 都会被编译成 _ctx.xxx。这是"模板写错名字"最靠谱的静态检查方式。
 //
 // 用法：
-//   node tests/unit/check-sfc-bindings.mjs                  # 检查 src/renderer/src 下全部 .vue
+//   node tests/unit/check-sfc-bindings.mjs                  # 检查 src 下全部 .vue
 //   node tests/unit/check-sfc-bindings.mjs <file.vue> [...] # 检查指定文件
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,7 +22,7 @@ function collectVueFiles(dir) {
 }
 
 const args = process.argv.slice(2)
-const files = args.length > 0 ? args : collectVueFiles(path.join(root, 'src', 'renderer', 'src'))
+const files = args.length > 0 ? args : collectVueFiles(path.join(root, 'src'))
 if (files.length === 0) {
   console.error('[check-sfc] 未找到任何 .vue 文件')
   process.exit(1)

@@ -3,13 +3,15 @@
  * scripts/release/publish-gitlab.mjs —— 把 dist/ 构建产物与 CHANGELOG 发布到 GitLab Generic Package（latest/）并创建 Release。
  *
  * 发布策略（先传后清 + 清单最后切换）：
- *   1. 前置校验：检查 VERSION、release-body.md、CHANGELOG、安装包列表与 latest.yml 版本号一致；
- *   2. 上传优先：先上传全部安装包，再上传 latest*.yml 与 CHANGELOG（作为元数据切换开关）；
+ *   1. 前置校验：检查 VERSION、release-body.md、CHANGELOG、安装包列表与 latest.json 的版本/sha256/size 一致；
+ *   2. 上传优先：先上传全部安装包，再上传 latest.json 与 CHANGELOG（作为元数据切换开关）；
  *      使用 curl + 长超时与低速断开保护，规避 Node undici 对 >100MB PUT 触发 UND_ERR_HEADERS_TIMEOUT；
  *   3. 分页校验：确认 latest 包内全部上传文件可见且大小一致；
  *   4. 清理旧文件与旧版本包：按 file id 倒序仅保留最新一条，删除过期文件与非 latest 包；
- *   5. 匿名下载抽检：无 token 校验 latest.yml / CHANGELOG / 安装包 Range 下载可用；
+ *   5. 匿名下载抽检：无 token 校验 latest.json / CHANGELOG / 安装包 Range 下载可用；
  *   6. 清理旧 Release 链接并幂等重建当前 tag Release（链接按 release-assets.mjs 排序）。
+ *
+ * 更新 feed 契约（src-tauri/src/updater.rs）：latest.json = { version, sha256, size, url, notesUrl? }。
  *
  * 用法：
  *   node scripts/release/publish-gitlab.mjs                  # dry-run（默认）：校验本地目录并打印计划，不写远端
@@ -22,12 +24,13 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isLinkableAsset, sortAssetNames } from './release-assets.mjs';
-import { parseWinManifest } from './merge-win-yml.mjs';
 
 const DEFAULT_API = 'https://jx.7fa4.cn:9080/api/v4/projects/886';
 const DEFAULT_REF = 'master';
 const DEFAULT_PACKAGE = '7FA4-Chat';
-const FILE_EXTS = ['.exe', '.zip', '.appimage', '.deb', '.dmg', '.yml', '.apk'];
+// 安装包与更新包扩展名（Tauri 产物）：NSIS .exe / dmg / AppImage / deb / apk / Linux 更新包 tar.gz
+const INSTALLER_EXTS = ['.exe', '.zip', '.appimage', '.deb', '.dmg', '.apk', '.tar.gz'];
+const LATEST_JSON = 'latest.json';
 const REQUEST_TIMEOUT_MS = 60_000;
 const REQUEST_ATTEMPTS = 4;
 const UPLOAD_MAX_TIME_SEC = 1800;
@@ -46,14 +49,29 @@ function brief(data) {
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
 
-function parseManifestVersion(text) {
-  const m = /^version:\s*['"]?([^'"\n]+)['"]?\s*$/m.exec(text || '');
-  return m ? m[1].trim() : '';
+function parseLatestJson(text) {
+  let value;
+  try {
+    value = JSON.parse(String(text || ''));
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value;
 }
 
 function isMetadataFile(name) {
   const lower = String(name).toLowerCase();
-  return lower === 'changelog' || lower === 'changelog.md' || lower.endsWith('.yml') || lower.endsWith('.yaml');
+  return lower === 'changelog'
+    || lower === 'changelog.md'
+    || lower === LATEST_JSON
+    || lower.endsWith('.yml')
+    || lower.endsWith('.yaml');
+}
+
+function isInstallerFile(name) {
+  const lower = String(name).toLowerCase();
+  return INSTALLER_EXTS.some((ext) => lower.endsWith(ext));
 }
 
 function orderUploads(items) {
@@ -61,11 +79,11 @@ function orderUploads(items) {
     .sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const metadata = items.filter((item) => isMetadataFile(item.name))
     .sort((a, b) => {
-      // latest.yml 与 CHANGELOG 放最末，作为网站与自动更新的切换开关
+      // latest.json 是客户端自动更新的切换开关，CHANGELOG 压轴（网站更新日志依赖它）
       const rank = (n) => {
         const l = n.toLowerCase();
         if (l === 'changelog' || l === 'changelog.md') return 3;
-        if (l === 'latest.yml') return 2;
+        if (l === LATEST_JSON) return 2;
         return 1;
       };
       const ra = rank(a.name);
@@ -114,8 +132,8 @@ function parseArgs(argv) {
   return opts;
 }
 
-function sha512FileSync(filePath) {
-  const hash = createHash('sha512');
+function sha256FileSync(filePath) {
+  const hash = createHash('sha256');
   const buf = Buffer.allocUnsafe(1024 * 1024);
   const fd = openSync(filePath, 'r');
   try {
@@ -126,53 +144,53 @@ function sha512FileSync(filePath) {
   } finally {
     closeSync(fd);
   }
-  return hash.digest('base64');
+  return hash.digest('hex');
 }
 
-function verifyManifestChecksums(distDir, metadata, installers) {
+/**
+ * 校验 latest.json（Tauri 更新 feed）与磁盘上的更新包完全一致：
+ *   - version 必须等于发布版本；
+ *   - sha256/size/url 字段合法且更新包存在；
+ *   - 更新包实际 sha256/size 与清单一致。
+ * 遗留的 Electron latest*.yml 若仍混在 dist 中，仅告警忽略（v1 客户端不再消费）。
+ */
+function verifyReleaseManifests(distDir, metadata, installers, version) {
   const installerByName = new Map(installers.map((it) => [it.name, it]));
-  const hashCache = new Map();
-  const getSha512 = (fileName, fullPath) => {
-    if (!hashCache.has(fileName)) {
-      hashCache.set(fileName, sha512FileSync(fullPath));
-    }
-    return hashCache.get(fileName);
-  };
+  const latestMeta = metadata.find((meta) => meta.name.toLowerCase() === LATEST_JSON);
+  if (!latestMeta) {
+    die(`缺少 ${LATEST_JSON}（自动更新 feed，请先运行 scripts/release/make-latest-json.mjs）`);
+  }
+  const parsed = parseLatestJson(readFileSync(latestMeta.path, 'utf8'));
+  if (!parsed) die(`${LATEST_JSON} 不是合法 JSON`);
+  if (parsed.version !== version) {
+    die(`${LATEST_JSON} 版本 (${parsed.version || '?'}) 与发布版本 (${version}) 不一致，拒绝上传`);
+  }
+  if (typeof parsed.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.sha256)) {
+    die(`${LATEST_JSON} 缺少合法的 sha256（应为 64 位小写 hex）`);
+  }
+  if (!Number.isInteger(parsed.size) || parsed.size <= 0) {
+    die(`${LATEST_JSON} 缺少合法的 size（正整数字节数）`);
+  }
+  if (typeof parsed.url !== 'string' || !parsed.url.trim()) {
+    die(`${LATEST_JSON} 缺少合法的 url`);
+  }
+
+  const targetName = basename(parsed.url);
+  const diskItem = installerByName.get(targetName) || { path: join(distDir, targetName) };
+  if (!existsSync(diskItem.path)) {
+    die(`${LATEST_JSON} 引用的更新包 ${targetName} 在 ${distDir} 中缺失`);
+  }
+  const actualSize = statSync(diskItem.path).size;
+  if (actualSize !== parsed.size) {
+    die(`${LATEST_JSON} 记录的 ${targetName} 大小 (${parsed.size}) 与磁盘文件 (${actualSize}) 不一致，拒绝发布`);
+  }
+  const actualSha = sha256FileSync(diskItem.path);
+  if (actualSha !== parsed.sha256) {
+    die(`${LATEST_JSON} 记录的 ${targetName} sha256 与磁盘文件不一致，拒绝发布`);
+  }
 
   for (const meta of metadata) {
-    if (!meta.name.toLowerCase().endsWith('.yml')) continue;
-    const raw = readFileSync(meta.path, 'utf8');
-    let parsed;
-    try {
-      parsed = parseWinManifest(raw, meta.name);
-    } catch {
-      continue;
-    }
-
-    const targets = [...(parsed.files || [])];
-    if (parsed.path && parsed.sha512) {
-      targets.push({ url: parsed.path, sha512: parsed.sha512 });
-    }
-
-    for (const entry of targets) {
-      const targetName = entry?.url;
-      if (!targetName) continue;
-      const diskItem = installerByName.get(targetName);
-      const fullPath = diskItem ? diskItem.path : join(distDir, targetName);
-      if (!existsSync(fullPath)) {
-        die(`${meta.name} 引用的安装包 ${targetName} 在 ${distDir} 中缺失`);
-      }
-      const actualSize = statSync(fullPath).size;
-      if (typeof entry.size === 'number' && entry.size !== actualSize) {
-        die(`${meta.name} 记录的 ${targetName} 大小 (${entry.size}) 与磁盘文件 (${actualSize}) 不一致，拒绝发布`);
-      }
-      if (entry.sha512) {
-        const actualSha512 = getSha512(targetName, fullPath);
-        if (actualSha512 !== entry.sha512) {
-          die(`${meta.name} 记录的 ${targetName} sha512 与磁盘文件不一致，拒绝发布`);
-        }
-      }
-    }
+    if (meta.name.toLowerCase().endsWith('.yml')) warn(`忽略遗留 Electron 清单 ${meta.name}（Tauri 客户端只消费 latest.json）`);
   }
 }
 
@@ -187,8 +205,15 @@ function collectReleaseUploads({ version, distDir, changelogFile, releaseBodyFil
   const artifactFiles = readdirSync(distDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
     .map((entry) => entry.name)
-    .filter((name) => name !== 'builder-debug.yml')
-    .filter((name) => FILE_EXTS.some((ext) => name.toLowerCase().endsWith(ext)));
+    .filter((name) => isInstallerFile(name) || name.toLowerCase() === LATEST_JSON);
+
+  // 遗留的 Electron latest*.yml 不再上传：Tauri 客户端只读 latest.json，
+  // 混入旧清单会误导网站/更新检查（且其中的 sha512 字段对新产物无意义）。
+  const legacyManifests = readdirSync(distDir)
+    .filter((name) => /^latest(-[a-z0-9]+)?\.ya?ml$/i.test(name));
+  for (const name of legacyManifests) {
+    warn(`忽略遗留 Electron 清单 ${name}（Tauri 客户端只消费 latest.json）`);
+  }
 
   const items = artifactFiles.map((name) => ({
     name,
@@ -207,15 +232,7 @@ function collectReleaseUploads({ version, distDir, changelogFile, releaseBodyFil
   const { installers, metadata, ordered } = orderUploads(items);
   if (installers.length === 0) die(`${distDir} 下没有可上传的安装包文件`);
 
-  for (const meta of metadata) {
-    if (!meta.name.toLowerCase().endsWith('.yml')) continue;
-    const ymlVersion = parseManifestVersion(readFileSync(meta.path, 'utf8'));
-    if (ymlVersion && ymlVersion !== version) {
-      die(`${meta.name} 版本 (${ymlVersion}) 与发布版本 (${version}) 不一致，拒绝上传`);
-    }
-  }
-
-  verifyManifestChecksums(distDir, metadata, installers);
+  verifyReleaseManifests(distDir, metadata, installers, version);
 
   return { releaseBody, installers, metadata, ordered };
 }
@@ -381,12 +398,15 @@ async function verifyAnonymousDownloads(latestUrl, version, installers, metadata
     die(`匿名校验 ${name} 失败：${lastErr}`);
   };
 
-  if (metadata.some((m) => m.name === 'latest.yml')) {
-    await check('latest.yml', { 'Cache-Control': 'no-cache' }, (res) => {
-      const remoteVer = parseManifestVersion(res.text);
-      return remoteVer === version ? '' : `版本不符（线上 ${remoteVer || '?'}，期望 ${version}）`;
+  if (metadata.some((m) => m.name.toLowerCase() === LATEST_JSON)) {
+    await check(LATEST_JSON, { 'Cache-Control': 'no-cache' }, (res) => {
+      const remote = parseLatestJson(res.text);
+      if (!remote) return '不是合法 JSON';
+      if (remote.version !== version) return `版本不符（线上 ${remote.version || '?'}，期望 ${version}）`;
+      if (typeof remote.url !== 'string' || !remote.url) return '缺少 url 字段';
+      return '';
     });
-    log(`  匿名校验 latest.yml OK（version=${version}）`);
+    log(`  匿名校验 latest.json OK（version=${version}）`);
   }
 
   if (metadata.some((m) => m.name === 'CHANGELOG')) {
@@ -548,7 +568,14 @@ async function main() {
   log(`GitLab 发布完成：${created.data?.web_url || TAG}（资源链接 ${created.data?.assets?.links?.length || 0} 个）`);
 }
 
-export { isMetadataFile, orderUploads, parseManifestVersion, collectReleaseUploads, verifyManifestChecksums };
+export {
+  collectReleaseUploads,
+  isInstallerFile,
+  isMetadataFile,
+  orderUploads,
+  parseLatestJson,
+  verifyReleaseManifests,
+};
 
 const isEntry = process.argv[1]
   && resolve(fileURLToPath(import.meta.url)).toLowerCase() === resolve(process.argv[1]).toLowerCase();

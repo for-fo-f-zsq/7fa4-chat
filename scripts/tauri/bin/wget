@@ -1,0 +1,20 @@
+#!/bin/sh
+# wget shim used only by the Tauri AppImage bundler.
+# If the requested tool is already in ~/.cache/tauri, pretend the download
+# succeeded (GitHub release assets hang on this build machine). Otherwise
+# run the real wget.
+url=""
+for a in "$@"; do
+  case "$a" in
+    *://*) url="$a" ;;
+  esac
+done
+if [ -z "$url" ]; then
+  exec /usr/bin/wget "$@"
+fi
+name=${url##*/}
+if [ -s "$HOME/.cache/tauri/$name" ]; then
+  echo "[wget-shim] cache hit: $name" >&2
+  exit 0
+fi
+exec /usr/bin/wget "$@"

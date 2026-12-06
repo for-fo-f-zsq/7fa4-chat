@@ -1,0 +1,6 @@
+# 89MB 解包运行库不入库，由 scripts/tauri/prepare-webkit238.sh 生成。
+# 仓库只保留说明与清单，供 CI / 打包脚本读取。
+*
+!.gitignore
+!README.md
+!MANIFEST.json

@@ -1,0 +1,407 @@
+/* ============================================================================
+   tokens.css — 7fa4-chat 语义令牌层（唯一全局变量入口）
+   加载顺序：themes/*.css → tokens.css → base.css → motion.css → utilities.css
+   约束：
+     1) 只定义语义令牌与「主题原始令牌兜底」，不复制主题色值（一律写成 var(原始变量, 兜底值)）；
+     2) 主题原始令牌名（--accent/--bg-app/…）不得在此改名，custom 主题靠行内覆盖它们；
+     3) 组件只消费本文件令牌；禁止在组件里写颜色/阴影/圆角/时长字面量。
+   ========================================================================== */
+
+/* ---------- 0. 属性类型声明（19 个，从 base.css 迁入；值 = default 主题，避免 FOUC） ---------- */
+@property --accent { syntax: '<color>'; inherits: true; initial-value: #3C8CE7; }
+@property --accent-hover { syntax: '<color>'; inherits: true; initial-value: #2E78D0; }
+@property --accent-active { syntax: '<color>'; inherits: true; initial-value: #2566B8; }
+@property --accent-light { syntax: '<color>'; inherits: true; initial-value: rgba(60,140,231,.1); }
+@property --accent-outline { syntax: '<color>'; inherits: true; initial-value: rgba(60,140,231,.3); }
+@property --gradient-accent { syntax: '<color>'; inherits: true; initial-value: rgba(60,140,231,.25); }
+@property --gradient-subtle { syntax: '<color>'; inherits: true; initial-value: rgba(60,140,231,.08); }
+@property --bg-app { syntax: '<color>'; inherits: true; initial-value: #FFFFFF; }
+@property --bg-sidebar { syntax: '<color>'; inherits: true; initial-value: #F5F6F8; }
+@property --bg-input { syntax: '<color>'; inherits: true; initial-value: #F3F4F6; }
+@property --border-light { syntax: '<color>'; inherits: true; initial-value: #E2E4E8; }
+@property --text-primary { syntax: '<color>'; inherits: true; initial-value: #1A1A2E; }
+@property --text-secondary { syntax: '<color>'; inherits: true; initial-value: #7C7E8A; }
+@property --message-self-bg { syntax: '<color>'; inherits: true; initial-value: #C0E0FF; }
+@property --message-other-bg { syntax: '<color>'; inherits: true; initial-value: #FFFFFF; }
+@property --scrollbar-thumb { syntax: '<color>'; inherits: true; initial-value: #C8CAD0; }
+@property --font-size-base { syntax: '<length>'; inherits: true; initial-value: 14px; }
+@property --font-size-small { syntax: '<length>'; inherits: true; initial-value: 12px; }
+@property --font-size-large { syntax: '<length>'; inherits: true; initial-value: 16px; }
+
+:root {
+  /* ========== 1. 字体与排版 ========== */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, 'Monaco', 'Cascadia Mono', monospace;
+
+  /* 字号标度随 --font-size-base 派生，保证「字号设置」一处生效（基准 14px） */
+  --text-2xs: calc(var(--font-size-base) * 5 / 7);
+  --text-xs: calc(var(--font-size-base) * 11 / 14);
+  --text-sm: calc(var(--font-size-base) * 6 / 7);
+  --text-md: calc(var(--font-size-base) * 13 / 14);
+  --text-base: var(--font-size-base);
+  --text-lg: calc(var(--font-size-base) * 8 / 7);
+  --text-xl: calc(var(--font-size-base) * 9 / 7);
+  --text-2xl: calc(var(--font-size-base) * 10 / 7);
+  --text-3xl: calc(var(--font-size-base) * 12 / 7);
+  --text-4xl: calc(var(--font-size-base) * 14 / 7);
+  /* legacy 别名（Phase 2 继续消费，勿删） */
+  --font-size-small: 12px;
+  --font-size-base: 14px;
+  --font-size-large: 16px;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --leading-tight: 1.25;
+  --leading-snug: 1.4;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.6;
+  --tracking-tight: -0.01em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.02em;
+  --tracking-wider: 0.06em;
+
+  /* ========== 2. 间距（4 基数） ========== */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ========== 3. 圆角 ========== */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-base: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 20px;
+  --radius-pill: 999px;
+  /* legacy 别名（Phase 2 清理消费方后删） */
+  --radius: 10px;
+  --radius-lg: 16px;
+
+  /* ========== 4. 控件 / 图标 / 边框 / 透明度 ========== */
+  --control-h-sm: 28px;
+  --control-h-md: 32px;
+  --control-h-lg: 36px;
+  --control-h-xl: 40px;
+  --control-h-touch: 44px;
+  --icon-xs: 12px;
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 18px;
+  --icon-xl: 20px;
+  --icon-2xl: 24px;
+  --icon-3xl: 28px;
+  --border-width: 1px;
+  --border-width-thick: 2px;
+  --border-width-3d: 3px;
+  --opacity-disabled: 0.45;
+  --opacity-muted: 0.72;
+  --opacity-ghost: 0.38;
+
+  /* ========== 5. 焦点与交互态 ========== */
+  /* 实线 2px 品牌色（对比度 ≥3:1）+ 双环 ring / 柔光 halo */
+  --focus-color: var(--brand);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-halo: 0 0 0 3px var(--brand-soft, rgba(60,140,231,.16));
+  --focus-halo-danger: 0 0 0 3px var(--status-danger-soft, rgba(231,76,60,.14));
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--focus-color);
+  --focus-ring-inset: inset 0 0 0 2px var(--focus-color);
+  --press-scale: 0.97;
+
+  /* ========== 6. 颜色语义（全部引用主题原始令牌） ==========
+     品牌色拆两种用途，禁止混用：
+       --brand / -hover / -active      品牌墨色：图标、文字、边框、焦点、进度/指示条（浅色主题压暗、深色主题提亮）
+       --brand-fill / -hover / -active 品牌浅填充：实心按钮、勾选块、徽标等「浅底＋深墨字」的成块底色 */
+  --brand: var(--text-link, var(--accent, #3C8CE7));
+  --brand-hover: var(--text-link, var(--accent-hover, #2E78D0));
+  --brand-active: var(--text-link, var(--accent-active, #2566B8));
+  --brand-fill: var(--accent, #3C8CE7);
+  --brand-fill-hover: var(--accent-hover, #2E78D0);
+  --brand-fill-active: var(--accent-active, #2566B8);
+  --brand-soft: var(--accent-light, rgba(60,140,231,.1));
+  --brand-line: var(--accent-outline, rgba(60,140,231,.3));
+  --on-brand: var(--text-on-accent, #FFFFFF);
+  /* 深色遮罩/媒体层上的文字与图标：遮罩恒为深色，故恒用白色，不随主题反转 */
+  --on-overlay: #FFFFFF;
+  --surface-overlay-pill: rgba(16, 18, 24, 0.74);
+  --overlay-border: rgba(255, 255, 255, 0.14);
+  --overlay-hover: rgba(255, 255, 255, 0.16);
+  --overlay-active: rgba(255, 255, 255, 0.24);
+  --brand-gradient: var(--gradient-accent, rgba(60,140,231,.25));
+  --brand-glow: var(--gradient-subtle, rgba(60,140,231,.08));
+  /* 更新日志分类标签（新功能/优化/修复/通知）的成块底色：
+     --brand-soft 只有 16% 透明度，长列表里几乎看不出是「标签」，这里用主题原色直接调粉彩底
+     （与面板底色混合，浅色主题得亮粉彩、深色主题自动得深底），保证既醒目又不压字 */
+  --tag-soft: color-mix(in srgb, var(--accent, #3C8CE7) 22%, var(--surface-raised, #FFFFFF));
+  --tag-soft-success: color-mix(in srgb, var(--success, #4caf50) 24%, var(--surface-raised, #FFFFFF));
+  --tag-soft-warning: color-mix(in srgb, var(--warning, #ff9800) 22%, var(--surface-raised, #FFFFFF));
+  --tag-soft-notice: color-mix(in srgb, var(--notice, #e91e63) 20%, var(--surface-raised, #FFFFFF));
+  /* 标签文字：主题原色与 --fg 混成墨色，才压得住上面的粉彩底（纯原色做文字对比度只有 1.8:1） */
+  --tag-ink-success: color-mix(in srgb, var(--success, #4caf50) 38%, var(--fg));
+  --tag-ink-warning: color-mix(in srgb, var(--warning, #ff9800) 38%, var(--fg));
+  --tag-ink-notice: color-mix(in srgb, var(--notice, #e91e63) 38%, var(--fg));
+
+  --fg: var(--text-primary, #1A1A2E);
+  --fg-muted: var(--text-secondary, #7C7E8A);
+  --fg-subtle: var(--text-hint, var(--text-secondary, #888888));
+  --fg-placeholder: var(--text-placeholder, #B0B2B8);
+  --fg-link: var(--text-link, #4A7AB5);
+  --fg-link-soft: var(--text-link-self, #2B8BD4);
+  --fg-sidebar: var(--text-sidebar, #5A5C66);
+  --fg-danger: var(--text-error, #FA5151);
+  --fg-mute-normal: var(--text-mute-normal, #3C8CE7);
+  --fg-mute-warning: var(--text-mute-warning, #FA5151);
+  --fg-role-owner: var(--text-role-owner, #E68A4E);
+  --fg-self-time: var(--text-self-bubble-time, rgba(0,0,0,.35));
+  --fg-blockquote: var(--text-blockquote, #666666);
+  --fg-unread: var(--text-unread-badge, #FA5151);
+
+  --surface-0: var(--bg-app, #FFFFFF);
+  --surface-1: var(--bg-sidebar, #F5F6F8);
+  --surface-2: var(--bg-input, #F3F4F6);
+  --surface-3: var(--border-row, #E8EAEE);
+  --surface-raised: var(--bg-group-detail, var(--bg-app, #FFFFFF));
+  --surface-glass: var(--surface-raised);
+  --surface-card: var(--bg-settings-info, var(--bg-app, #FFFFFF));
+  --surface-sunken: var(--bg-action-panel, var(--bg-input, #F3F4F6));
+  --surface-hover: var(--bg-conversation-hover, #F0F2F5);
+  --surface-active: var(--bg-conversation-active, #E5E8EC);
+  --surface-press: var(--bg-conversation-press, #D8DBE0);
+  --surface-field-focus: var(--bg-input-focus, #ECEEF1);
+  --surface-scrim: var(--bg-modal-overlay, rgba(0,0,0,.45));
+  --surface-table-head: var(--bg-table-header, #F8F9FA);
+  --surface-code: var(--bg-code-block, rgba(0,0,0,.04));
+  --surface-code-inline: var(--bg-code-inline, rgba(0,0,0,.06));
+  --surface-code-inline-self: var(--bg-code-inline-self, rgba(0,0,0,.1));
+  --surface-badge: var(--bg-token-badge, var(--bg-input, #F0F0F0));
+  --surface-toggle-knob: #FFFFFF;
+  --surface-about: var(--bg-about-content, var(--bg-app, #FFFFFF));
+  --surface-role-owner: var(--bg-role-owner, #FFF3E0);
+  --surface-role-admin: var(--bg-role-admin, #E3F2FD);
+  --surface-role-member: var(--bg-role-member, #F5F5F5);
+  --surface-role-owner-hover: var(--bg-role-owner-hover, #FFE0B2);
+  --surface-role-admin-hover: var(--bg-role-admin-hover, #BBDEFB);
+  --surface-role-member-hover: var(--bg-role-member-hover, #EBEBEB);
+
+  --line: var(--border-light, #E2E4E8);
+  --line-subtle: var(--border-row, #ECEEF1);
+  --line-soft: var(--line-subtle);
+  --line-hairline: var(--line-subtle);
+  --line-strong: var(--border-table, #E2E4E8);
+  --line-conversation: var(--border-conversation-bottom, rgba(0,0,0,.03));
+  --line-3d-light: var(--border-3d-light, rgba(255,255,255,.9));
+  --line-3d-dark: var(--border-3d-dark, rgba(0,0,0,.1));
+  --line-self-bubble: var(--border-self-bubble, rgba(0,0,0,.12));
+  --line-self-quote: var(--border-self-blockquote, rgba(0,0,0,.2));
+
+  --scrim-strong: var(--surface-overlay-pill);
+  --overlay-media: rgba(0,0,0,.92);
+  --grad-start: var(--bg-app, #FFFFFF);
+  --grad-end: var(--bg-gradient-end, #EEF2F7);
+  --gradient-app: linear-gradient(180deg, var(--grad-start), var(--grad-end));
+  --gradient-panel: linear-gradient(160deg, var(--grad-start), var(--grad-end));
+
+  /* ========== 7. 状态色（补主题缺口；主题可覆盖原始 --danger 等） ========== */
+  --status-danger: var(--danger, #e74c3c);
+  /* 状态色的「墨色」版本：--status-danger 兼作填充底色（danger 按钮/头像底色），
+     直接当文字色太浅；文字侧统一用 -ink（浅色主题压暗、深色主题提亮）。 */
+  --status-danger-ink: var(--danger, #e74c3c);
+  --status-danger-hover: var(--danger-hover, #c0392b);
+  --status-success: var(--success, #4caf50);
+  --status-success-ink: var(--success, #4caf50);
+  --status-warning: var(--warning, #ff9800);
+  --status-warning-ink: var(--warning, #ff9800);
+  --status-notice: var(--notice, #e91e63);
+  --status-notice-ink: var(--notice, #e91e63);
+  --status-danger-soft: rgba(231,76,60,.12);
+  --status-success-soft: rgba(76,175,80,.12);
+  --status-warning-soft: rgba(255,152,0,.14);
+  --status-notice-soft: rgba(233,30,99,.12);
+  --status-danger-bg: var(--status-danger-soft);
+  --status-success-bg: var(--status-success-soft);
+  --status-warning-bg: var(--status-warning-soft);
+  --status-notice-bg: var(--status-notice-soft);
+  --status-danger-border: var(--line);
+  --status-success-border: var(--line);
+  --status-warning-border: var(--line);
+  --status-notice-border: var(--line);
+  /* 状态色填充上的文字（task-33）：与 --on-brand 解耦；逐主题覆盖见文末 §12，契约见 theme-contrast-fix.md §7.1 */
+  --on-status: var(--on-danger);
+  --on-danger: #000000;
+  --on-danger-hover: #000000;
+  --on-success: #000000;
+  --on-warning: #000000;
+  --on-notice: #000000;
+
+  /* ========== 8. 阴影 / elevation（柔和多层） ========== */
+  --elev-0: none;
+  --elev-1: var(--shadow-card, 0 1px 2px rgba(15,23,42,.04), 0 4px 12px rgba(15,23,42,.04));
+  --elev-1-hover: var(--shadow-card-hover, 0 4px 12px rgba(15,23,42,.07), 0 10px 24px rgba(15,23,42,.06));
+  --elev-2: var(--shadow-dropdown, 0 4px 16px rgba(15,23,42,.08), 0 12px 32px rgba(15,23,42,.10));
+  --elev-3: var(--shadow-modal, 0 12px 32px rgba(15,23,42,.14), 0 24px 60px rgba(15,23,42,.10));
+  --elev-4: 0 20px 56px rgba(15,23,42,.20), 0 8px 20px rgba(15,23,42,.10);
+  --elev-pill: 0 1px 2px rgba(15,23,42,.06), 0 1px 3px rgba(15,23,42,.04);
+  --elev-overlay: 0 18px 48px rgba(0,0,0,.28), 0 6px 16px rgba(0,0,0,.12);
+  --elev-inset: var(--shadow-input, inset 0 1px 2px rgba(15,23,42,.04));
+  --elev-brand: 0 1px 2px rgba(60,140,231,.18), 0 3px 8px rgba(60,140,231,.12);
+  --elev-brand-hover: var(--shadow-btn-hover, 0 4px 12px rgba(60,140,231,.24), 0 1px 3px rgba(60,140,231,.14));
+  --elev-brand-press: inset 0 1px 3px rgba(0,0,0,.14);
+  --elev-bubble: var(--shadow-bubble, 0 1px 2px rgba(0,0,0,.04), 0 2px 8px rgba(0,0,0,.03));
+  --elev-bubble-self: var(--shadow-bubble-self, 0 1px 3px rgba(0,0,0,.07), 0 3px 10px rgba(0,0,0,.04));
+  --elev-navbar: 1px 0 0 var(--line-hairline);
+  --elev-sidebar-edge: 1px 0 0 var(--line-hairline);
+  --elev-titlebar: 0 1px 0 var(--line-hairline);
+  --elev-chat-header: 0 1px 2px rgba(0,0,0,.03);
+  --elev-input-top: 0 -2px 10px rgba(0,0,0,.04);
+  --elev-avatar: var(--avatar-shadow, 0 1px 4px rgba(0,0,0,.10), 0 2px 8px rgba(0,0,0,.05));
+  --elev-avatar-hover: 0 4px 12px rgba(0,0,0,.14), 0 1px 4px rgba(0,0,0,.08);
+  --elev-pop: 0 8px 28px rgba(0,0,0,.14), 0 2px 8px rgba(0,0,0,.07);
+  --elev-tooltip: 0 4px 14px rgba(0,0,0,.12), 0 1px 4px rgba(0,0,0,.06);
+  --elev-badge: 0 2px 6px rgba(250,81,81,.28);
+  --elev-scroll-btn: 0 4px 14px rgba(0,0,0,.12), 0 1px 4px rgba(0,0,0,.06);
+
+  /* ========== 9. z-index ========== */
+  --z-below: -1;
+  --z-base: 0;
+  --z-raised: 1;
+  --z-sticky: 10;
+  --z-header: 20;
+  --z-float: 30;
+  --z-dropdown: 40;
+  --z-overlay: 100;
+  --z-modal: 1000;
+  --z-popover: 1100;
+  --z-toast: 5000;
+  --z-tooltip: 6000;
+  --z-max: 9999;
+  /* 置于一切之上：只给「必须压过全屏层」的一次性遮罩用（目前仅首次打开的应用介绍）。
+     --z-max 已被首屏加载层、粒子画布、新手引导占用，同值时按「后挂载者在上」排序，
+     介绍层会被后面的加载层盖住，所以这里单独再高一级。 */
+  --z-top: 10000;
+
+  /* ========== 10. 动效（只引用 --motion-*；值由 motion.css 持有） ========== */
+  --duration-fast: var(--motion-dur-fast, 120ms);
+  --duration-normal: var(--motion-dur-base, 180ms);
+  --duration-slow: var(--motion-dur-slow, 260ms);
+  --duration-emphasis: var(--motion-dur-emph, 380ms);
+  --ease-out: var(--motion-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+  --ease-in: var(--motion-ease-exit, cubic-bezier(0.4, 0, 1, 1));
+  --ease-enter: var(--motion-ease-enter, cubic-bezier(0.16, 1, 0.3, 1));
+  --ease-out-expo: var(--motion-ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1));
+  --ease-spring: var(--motion-ease-spring, cubic-bezier(0.22, 1.28, 0.36, 1));
+
+  /* ========== 11. 原始令牌兜底（仅保留 ThemeEditor / tool-bridge / 聊天旧样式实际引用的变量） ========== */
+  --shadow-bubble: 0 1px 2px rgba(0,0,0,.04), 0 2px 8px rgba(0,0,0,.03);
+  --shadow-btn: 0 2px 6px rgba(60,140,231,.22);
+  --shadow-dropdown: 0 4px 16px rgba(0,0,0,.08), 0 12px 32px rgba(0,0,0,.10);
+  --shadow-input: inset 0 1px 2px rgba(0,0,0,.05);
+  --arrow-border: 5px solid transparent;
+  --bg-mention-all: rgba(255,193,7,.2);
+  --text-mention-all: #ff9800;
+  --divider-bg: rgba(0,0,0,.08);
+  /* 状态色由 6 套主题各自定义，此处不再兜底：同特异性下本文件在主题之后会反向覆盖主题值 */
+}
+
+/* color-mix 可用时用主题色实时派生（旧 WebView 自动退回上面的静态值） */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root {
+    /* 品牌墨色：低饱和主题自动向正文调深（浅底）/ 提亮（深底），保证全主题可读 */
+    --brand: color-mix(in srgb, var(--accent, #3C8CE7) 78%, var(--text-primary, #1A1A2E));
+    --brand-hover: color-mix(in srgb, var(--accent-hover, #2E78D0) 72%, var(--text-primary, #1A1A2E));
+    --brand-active: color-mix(in srgb, var(--accent-active, #2566B8) 65%, var(--text-primary, #1A1A2E));
+    --surface-3: color-mix(in srgb, var(--fg) 6%, var(--surface-2));
+    --surface-glass: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+    --line-hairline: color-mix(in srgb, var(--line) 80%, transparent);
+    --elev-brand: 0 1px 2px color-mix(in srgb, var(--brand-fill) 20%, transparent), 0 3px 8px color-mix(in srgb, var(--brand-fill) 14%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    --status-danger-soft: color-mix(in srgb, var(--status-danger) 12%, transparent);
+    --status-success-soft: color-mix(in srgb, var(--status-success) 12%, transparent);
+    --status-warning-soft: color-mix(in srgb, var(--status-warning) 14%, transparent);
+    --status-notice-soft: color-mix(in srgb, var(--status-notice) 12%, transparent);
+    --status-danger-border: color-mix(in srgb, var(--status-danger) 30%, var(--line));
+    --status-success-border: color-mix(in srgb, var(--status-success) 30%, var(--line));
+    --status-warning-border: color-mix(in srgb, var(--status-warning) 30%, var(--line));
+    --status-notice-border: color-mix(in srgb, var(--status-notice) 30%, var(--line));
+    /* task-27 对比度修复：占位文本、气泡时间、状态色文字按主题明暗自适应派生（百分比与实测见 .team/refactor/theme-contrast-fix.md） */
+    --fg-placeholder: color-mix(in srgb, var(--fg) 72%, var(--surface-0));
+    --fg-self-time: color-mix(in srgb, var(--text-self-bubble-time, rgba(0, 0, 0, 0.35)) 40%, var(--message-self-text, #000000));
+    --status-warning: color-mix(in srgb, var(--warning, #ff9800) 50%, var(--fg));
+    --status-success: color-mix(in srgb, var(--success, #4caf50) 50%, var(--fg));
+    --status-warning-ink: var(--status-warning);
+    --status-success-ink: var(--status-success);
+    --status-notice-ink: color-mix(in srgb, var(--notice, #e91e63) 50%, var(--fg));
+    /* 与上面两条同口径：危险色文字压到 --fg 里 50%，浅色主题才够 AA（原值 #DF9F97 只有 2.2:1） */
+    --status-danger-ink: color-mix(in srgb, var(--danger, #e74c3c) 50%, var(--fg));
+  }
+}
+
+/* 原语视觉常量：ui/ 组件的尺寸标度（Phase 2 替换时统一引用，禁止组件内再写裸 px） */
+:root {
+  --avatar-size-xs: 24px;
+  --avatar-size-sm: 28px;
+  --avatar-size-md: 32px;
+  --avatar-size-lg: 36px;
+  --avatar-size-xl: 44px;
+  --avatar-size-2xl: 56px;
+  --avatar-size-3xl: 64px;
+  --switch-w-sm: 36px;
+  --switch-h-sm: 20px;
+  --switch-knob-sm: 16px;
+  --switch-w-md: 44px;
+  --switch-h-md: 24px;
+  --switch-knob-md: 18px;
+  --seg-h-sm: 24px;
+  --seg-h-md: 28px;
+  --seg-pad: 3px;
+  --badge-h-sm: 18px;
+  --badge-h-md: 20px;
+  --badge-dot-sm: 6px;
+  --badge-dot-md: 8px;
+  --checkbox-size: 16px;
+  --checkbox-size-lg: 18px;
+  --skeleton-line-h: 14px;
+  --skeleton-circle-size: 72px;
+  --modal-w-sm: 420px;
+  --modal-w-md: 560px;
+  --modal-w-lg: 720px;
+  --modal-w-xl: 900px;
+  --tooltip-w: 240px;
+  /* ---- 玻璃/模糊预算（性能敏感：blur 的 GPU 采样成本随半径平方增长） ----
+     1) --glass-blur 是全站 backdrop-filter 的唯一半径来源（当前全仓仍有 19 条声明消费它，
+        另有 useToast.js 里一处内联）；本轮已把聊天「常驻 + 大面积」的 4 条改为不透明表面。
+        14px → 8px：视觉上仍是「磨砂玻璃」，但每帧采样量约为原来的 1/3。
+     2) 聊天主界面里「常驻 + 大面积」的表面（chat-header / narrow navbar）已改为
+        不透明语义表面色，不再走 backdrop-filter；见各组件文件顶部注释。
+     3) 常驻/滚动中的浮层（滚动容器的悬浮按钮、聊天横幅堆栈）仍保留玻璃感，
+        但受本令牌约束；瞬态浮层（菜单、tooltip、弹窗）一律用不透明 surface，
+        因为它们在背景之上要压住正文，半透明反而伤可读性。
+     新增 backdrop-filter 前请先问：这个元素在滚动时是否每帧都有背景变化。 */
+  --glass-blur: 8px;
+  --overlay-blur: 6px;
+  --dropdown-w: 320px;
+  --menu-w-min: 160px;
+  --menu-w-max: 320px;
+  --popover-w-max: 320px;
+}
+
+/* ========== §12 状态色填充上的文字：逐主题覆盖 ==========
+   取值规则：对「填充色 / hover 填充色 vs 白与黑」求 WCAG 对比度取高者，两态都要 ≥4.5。
+   default / sand / sage（浅底）状态色是中浅色填充 → 黑字，由 :root 默认值兜底；
+   midnight / graphite 为深色主题，状态色为深底饱和中色 → 白字可保证对比度。 */
+html.theme-midnight,
+html.theme-graphite {
+  --on-danger: #FFFFFF;
+  --on-danger-hover: #FFFFFF;
+  --on-success: #FFFFFF;
+  --on-warning: #FFFFFF;
+  --on-notice: #FFFFFF;
+}

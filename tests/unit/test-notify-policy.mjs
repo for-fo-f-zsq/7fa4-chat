@@ -1,6 +1,6 @@
 // 通知策略单测：纯 Node，不触碰 window / window.api。
 // 覆盖免打扰时段解析、DND 判定、通知闸门、隐私文案与 payload 契约（popup-ui / desktop-notify 依赖）。
-import { store } from '../../src/renderer/src/store.js'
+import { store } from '../../src/store.js'
 import {
   getConvoKey,
   parseHHMM,
@@ -12,7 +12,7 @@ import {
   getNotifContent,
   buildNotificationPayload,
   buildTestNotificationPayload,
-} from '../../src/renderer/src/utils/notify.js'
+} from '../../src/utils/notify.js'
 
 const results = []
 function chk(name, cond) {

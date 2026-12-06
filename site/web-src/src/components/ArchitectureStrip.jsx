@@ -47,7 +47,7 @@ export default function ArchitectureStrip({ reducedMotion }) {
             一套代码底座，全端一致体验
           </h2>
           <p className="text-[15px] text-[var(--ink-muted)] leading-relaxed">
-            桌面端使用 Electron + V8 字节码加速冷启动，Android 基于 Capacitor 7 复用渲染层与 IndexedDB，网页版零安装即刻登录。
+            桌面端基于 Tauri 1.8 + Rust 本地服务（Linux 分发包自带 WebKitGTK 2.38 运行库以兼容 NOILinux）；Android 端复用同一套渲染层与 Rust 核心，由原生 WebView 承载、无需 Capacitor；网页版零安装，直接沿用 OJ 登录态即刻使用。
           </p>
         </motion.header>
 

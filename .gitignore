@@ -2,8 +2,9 @@
 /clean/
 /out/
 /out-tmp/
+/dist/
 /node_modules/
-/src/renderer/public/users.json
+/public/users.json
 /del_out.json
 /patch_out.json
 /rel_body.json
@@ -18,16 +19,6 @@ website-dev/
 # 本地测试残留（如 dev/null 等），不入库
 /dev/
 
-# Android（Capacitor）构建与生成产物：均由 build-web.mjs + cap sync 重新生成
-/android/local.properties
-/android/.gradle/
-/android/build/
-/android/app/build/
-/android/capacitor-cordova-android-plugins/build/
-/android/app/src/main/assets/public/
-/android/.idea/
-/android/app/release.keystore
-/android/.keystore-pass
 
 # Linux AppImage 本地打包产物（Docker 构建输出，体积大）
 /artifacts/
@@ -56,3 +47,13 @@ tmp-*
 /site/public/web/
 
 
+
+# Tauri / Rust / Android 构建产物（tauri 开发仓未跟踪，入库时忽略）
+/src-tauri/target/
+/crates/*/target/
+/android/.gradle/
+/android/.kotlin/
+/android/app/build/
+/android/local.properties
+/dist-packages/
+/site/data/tools/
