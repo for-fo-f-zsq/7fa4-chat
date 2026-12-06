@@ -93,9 +93,21 @@ assert.deepEqual(segs, [
 
 // 7. 桌面壳接线（Tauri Rust 侧）：通知反代、站内通知窗、无额外 UI、无自动关闭
 const root = resolve(process.cwd())
-const proxySrc = readFileSync(resolve(root, 'src-tauri/src/proxy.rs'), 'utf8')
+// Rust 核心已下沉到 crates/7fa4-core（代理/RPC 等），桌面壳只保留窗口、更新等平台代码。
+// 兼容旧布局：优先读新路径，找不到再回退旧路径，避免再因目录迁移导致测试失效。
+const readRust = (...relPaths) => {
+  for (const rel of relPaths) {
+    try {
+      return readFileSync(resolve(root, rel), 'utf8')
+    } catch {
+      /* 继续尝试下一个路径 */
+    }
+  }
+  throw new Error(`缺少 Rust 源文件：${relPaths.join(' / ')}`)
+}
+const proxySrc = readRust('crates/7fa4-core/src/proxy.rs', 'src-tauri/src/proxy.rs')
 const windowsSrc = readFileSync(resolve(root, 'src-tauri/src/windows.rs'), 'utf8')
-const rpcSrc = readFileSync(resolve(root, 'src-tauri/src/rpc.rs'), 'utf8')
+const rpcSrc = readRust('crates/7fa4-core/src/rpc.rs', 'src-tauri/src/rpc.rs')
 const shimSrc = readFileSync(resolve(root, 'src-tauri/shim/api-shim.src.js'), 'utf8')
 const methodTableSrc = readFileSync(resolve(root, 'src/platform/tauri-api-methods.js'), 'utf8')
 const siteNoticeCompat = readFileSync(resolve(root, 'src-tauri/shim/site-notice-compat.js'), 'utf8')

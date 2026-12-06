@@ -143,7 +143,7 @@ pub fn site_notice_sync(state: &AppState, payload: &Value) -> RpcResult {
     }
 
     let window_url = secondary_window_url("site-notice.html")?;
-    let window = WindowBuilder::new(&app, "site-notice", window_url)
+    let mut notice_builder = WindowBuilder::new(&app, "site-notice", window_url)
         .title("站点通知")
         .inner_size(SITE_NOTICE_WIDTH, current_height)
         .resizable(false)
@@ -151,11 +151,18 @@ pub fn site_notice_sync(state: &AppState, payload: &Value) -> RpcResult {
         .minimizable(false)
         .closable(false)
         .decorations(false)
-        .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
-        .initialization_script(SITE_NOTICE_COMPAT)
+        .initialization_script(SITE_NOTICE_COMPAT);
+    // Windows/Linux 用透明窗口做圆角浮层；macOS 的透明窗口依赖 tauri 的
+    // macos-private-api 特性（私有 API），不开启时 WindowBuilder 没有 transparent 方法，
+    // 因此 macOS 退化为不透明无边框窗口（通知窗内容本身是浅色卡片，视觉差异很小）。
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        notice_builder = notice_builder.transparent(true);
+    }
+    let window = notice_builder
         .build()
         .map_err(|err| rpc_internal(format!("创建站内通知窗失败: {err}")))?;
     let (x, y) = site_notice_position(&window, current_height);

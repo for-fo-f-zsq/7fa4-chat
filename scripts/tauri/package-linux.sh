@@ -60,6 +60,9 @@ fi
 TAURI_BIN=${TAURI_BIN:-$ROOT/node_modules/.bin/tauri}
 JOBS=${JOBS:-1}
 export CARGO_BUILD_JOBS=$JOBS
+# CI 的 ubuntu:20.04 容器没有 FUSE，tauri 调用 linuxdeploy/AppRun 这类 AppImage 工具会失败
+# （"error failed to bundle project: error running appimage.sh"）。让 AppImage 工具自解包运行。
+export APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}"
 DIST_DIR=${DIST_DIR:-$ROOT/dist}
 LOG_DIR=${LOG_DIR:-$ROOT/tmp/tauri-package/logs}
 BUNDLE_DIR=src-tauri/target/release/bundle

@@ -1,7 +1,7 @@
 // QQ 表情库（QFace _index.v2.json）一致性与资源完整性单元测试
 //   node tests/unit/test-qqface.mjs
-// 资源规范（2026-11-30 起）：96x96（不放大）、12fps（原 24fps 隔帧保留、时长翻倍）、WebP q82，
-// 用于把 312 个表情从 55.6MB 压到 ~25MB；构建产物见 out/<target>/qqface。
+// 资源规范（2026-12-06 起）：128x128、24fps、动画 AVIF（质量 60），
+// 312 个表情从 55.6MB 压缩到约 26.8MB；构建产物见 out/<target>/qqface。
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -40,6 +40,28 @@ function webpCanvasSize(buf) {
   return { w, h }
 }
 
+// AVIF（ISO BMFF）：ftyp 后 major brand 为 avif（静态）或 avis（动画）。
+function isAvifBuffer(buf) {
+  if (buf.length < 32 || buf.toString('latin1', 4, 8) !== 'ftyp') return false
+  const brands = buf.toString('latin1', 8, 32)
+  return brands.includes('avif') || brands.includes('avis')
+}
+
+// AVIF 画布尺寸：meta 里的 ispe box（[size] 'ispe' [version+flags] width height）。
+function avifCanvasSize(buf) {
+  let idx = 0
+  let size = null
+  while ((idx = buf.indexOf('ispe', idx)) !== -1) {
+    if (idx + 16 <= buf.length) {
+      const w = buf.readUInt32BE(idx + 8)
+      const h = buf.readUInt32BE(idx + 12)
+      if (w > 0 && h > 0 && w < 4096 && h < 4096) size = { w, h }
+    }
+    idx += 4
+  }
+  return size
+}
+
 for (const f of QQFACES) {
   if (!Number.isInteger(f.id) || !f.code?.startsWith('/') || !f.name || !f.pinyin || !f.file) {
     emptyFields++
@@ -72,9 +94,13 @@ for (const f of QQFACES) {
     totalBytes += buf.length
     const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
     const isWebp = buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP'
-    if (!isPng && !isWebp) badFormat.push(f.file)
+    const isAvif = isAvifBuffer(buf)
+    if (!isPng && !isWebp && !isAvif) badFormat.push(f.file)
     if (isWebp) {
       const size = webpCanvasSize(buf)
+      if (size && Math.max(size.w, size.h) > 128) oversizeCanvas.push(`${f.file}:${size.w}x${size.h}`)
+    } else if (isAvif) {
+      const size = avifCanvasSize(buf)
       if (size && Math.max(size.w, size.h) > 128) oversizeCanvas.push(`${f.file}:${size.w}x${size.h}`)
     }
     const sha = crypto.createHash('sha256').update(buf).digest('hex')
@@ -83,9 +109,11 @@ for (const f of QQFACES) {
     } else {
       seenHashes.set(sha, f.file)
     }
-    const hasFrames = isPng
-      ? buf.includes(Buffer.from('acTL'))
-      : buf.includes(Buffer.from('ANIM')) && buf.includes(Buffer.from('ANMF'))
+    const hasFrames = isAvif
+      ? buf.toString('latin1', 8, 12) === 'avis' || (buf.includes(Buffer.from('moov')) && buf.includes(Buffer.from('av01')))
+      : isPng
+        ? buf.includes(Buffer.from('acTL'))
+        : buf.includes(Buffer.from('ANIM')) && buf.includes(Buffer.from('ANMF'))
     if (hasFrames) animatedCount++
   }
 }
@@ -96,16 +124,16 @@ chk('code 唯一', seenCodes.size === QQFACES.length, `${seenCodes.size}/${QQFAC
 chk('file 唯一', seenFiles.size === QQFACES.length, `${seenFiles.size}/${QQFACES.length}`)
 chk('快捷码与 shortCode 全部无碰撞往返', roundTripFail.length === 0, roundTripFail.slice(0, 5).join(', '))
 chk('表情资源文件全部存在', missingFiles.length === 0, missingFiles.slice(0, 5).join(', '))
-chk('文件头合法（PNG 或 RIFF/WEBP）', badFormat.length === 0, badFormat.slice(0, 5).join(', '))
+chk('文件头合法（PNG / RIFF/WEBP / AVIF）', badFormat.length === 0, badFormat.slice(0, 5).join(', '))
 chk('内容无重复图片', dupHashes.length === 0, dupHashes.slice(0, 5).join(', '))
-chk('动态表情（APNG acTL / WebP ANIM+ANMF）≥ 265', animatedCount >= 265, `${animatedCount}/${QQFACES.length}`)
-chk('画布不超过 128px（低损压缩基线 96px）', oversizeCanvas.length === 0, oversizeCanvas.slice(0, 5).join(', '))
-chk('表情资源总量 ≤ 30MB（压缩后约 25MB）', totalBytes <= 30 * 1024 * 1024, `${(totalBytes / 1048576).toFixed(2)}MB`)
+chk('动态表情（APNG acTL / WebP ANIM+ANMF / AVIF avis）≥ 265', animatedCount >= 265, `${animatedCount}/${QQFACES.length}`)
+chk('画布不超过 128px（AVIF q60 128px 基线）', oversizeCanvas.length === 0, oversizeCanvas.slice(0, 5).join(', '))
+chk('表情资源总量 ≤ 30MB（压缩后约 26.8MB）', totalBytes <= 30 * 1024 * 1024, `${(totalBytes / 1048576).toFixed(2)}MB`)
 
 const diskFiles = fs.readdirSync(PUBLIC_QQFACE)
 const extraFiles = diskFiles.filter((name) => !seenFiles.has(name))
 chk('无旧版残留文件（s*.gif 等）', extraFiles.length === 0, extraFiles.slice(0, 5).join(', '))
-chk('qqfaceUrl 路径正确', qqfaceUrl('14.webp') === '/qqface/14.webp?v=3')
+chk('qqfaceUrl 路径正确', qqfaceUrl('14.avif') === '/qqface/14.avif?v=3')
 
 const failed = results.filter(([, ok]) => !ok)
 for (const [name, ok, detail] of results) {
