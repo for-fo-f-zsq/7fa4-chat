@@ -1,20 +1,54 @@
 #!/bin/sh
-# wget shim used only by the Tauri AppImage bundler.
-# If the requested tool is already in ~/.cache/tauri, pretend the download
-# succeeded (GitHub release assets hang on this build machine). Otherwise
-# run the real wget.
+# wget shim used only by the Tauri AppImage bundler (templates/appimage).
+#
+# 背景：AppImage 打包模板会用 `wget -q -4 -N <url>` 下载 AppRun / linuxdeploy /
+# linuxdeploy-plugin-gtk 到 ~/.cache/tauri。构建机上 GitHub Release 下载偶尔挂起，
+# 所以：①缓存命中时直接短路成功；②缓存缺失时用真实 wget；③容器里没有 wget
+# （CI 的 ubuntu:20.04 就没装）时退回 curl，避免 appimage.sh 直接失败。
+set -u
+
 url=""
+stdout_mode=0
+prev=""
 for a in "$@"; do
   case "$a" in
     *://*) url="$a" ;;
   esac
+  if [ "$prev" = "-O" ] && [ "$a" = "-" ]; then
+    stdout_mode=1
+  fi
+  prev="$a"
 done
 if [ -z "$url" ]; then
-  exec /usr/bin/wget "$@"
+  exit 0
 fi
 name=${url##*/}
+
+# ① 缓存命中：tauri 模板用 -N，本地已存在时假装下载成功即可
 if [ -s "$HOME/.cache/tauri/$name" ]; then
   echo "[wget-shim] cache hit: $name" >&2
   exit 0
 fi
-exec /usr/bin/wget "$@"
+
+# ② 有真实 wget 就用它（保持原语义：断点/时间戳等）
+real_wget=""
+for p in /usr/bin/wget /bin/wget /usr/local/bin/wget; do
+  if [ -x "$p" ]; then
+    real_wget="$p"
+    break
+  fi
+done
+if [ -n "$real_wget" ]; then
+  exec "$real_wget" "$@"
+fi
+
+# ③ 没有 wget：用 curl 兜底（CI 容器只装了 curl）
+if ! command -v curl >/dev/null 2>&1; then
+  echo "[wget-shim] 既没有 wget 也没有 curl，无法下载 $url" >&2
+  exit 127
+fi
+if [ "$stdout_mode" = "1" ]; then
+  exec curl -fsSL "$url"
+fi
+echo "[wget-shim] 无 wget，使用 curl 下载 $name" >&2
+exec curl -fsSL --retry 3 -o "$name" "$url"

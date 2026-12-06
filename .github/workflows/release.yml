@@ -295,8 +295,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # wget：tauri 的 AppImage 打包模板用它下载 AppRun / linuxdeploy / linuxdeploy-plugin-gtk，
+          # ubuntu:20.04 容器默认不带 wget，缺了会直接报 "error running appimage.sh"。
           apt-get install -y --no-install-recommends \
-            build-essential pkg-config file \
+            build-essential pkg-config file wget \
             python3 squashfs-tools \
             libwebkit2gtk-4.0-dev \
             libjavascriptcoregtk-4.0-dev \
