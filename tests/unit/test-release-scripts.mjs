@@ -141,7 +141,7 @@ chk(
   'release.yml: Linux 验收断言包内 webkit238/启动器（CI 证据）',
   [
     '包内 webkit238/libwebkit2gtk-4.0.so.37',
-    'AppRun 是自定义入口（注入 webkit238/CHAT7FA4_DIST）',
+    'AppRun 是自定义入口（注入 webkit238）',
     'deb 内含 webkit238/libwebkit2gtk-4.0.so.37',
     'deb 的 /usr/bin/7fa4-chat 是启动器脚本',
   ].every((s) => String(linuxVerifyStep?.run || '').includes(s))
