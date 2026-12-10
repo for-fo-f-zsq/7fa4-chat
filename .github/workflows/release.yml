@@ -322,7 +322,7 @@ jobs:
             libcairo2-dev
           pkg-config --modversion webkit2gtk-4.0
           command -v mksquashfs
-          dpkg-deb --version | head -1
+          dpkg-deb --version >/dev/null && echo "dpkg-deb ok"
 
       # ---- Rust 工具链（容器内无 Rust；profile minimal 足够）----
       - name: Setup Rust (rustup, minimal)
