@@ -194,7 +194,8 @@ jobs:
             bundles: nsis
             artifact: dist-win-arm64
             arch_label: arm64
-          - os: macos-latest
+          # macOS x64：走 Intel 专用池（macos-15-intel），避开 arm64 runner 容量排队
+          - os: macos-15-intel
             platform: mac
             rust_target: x86_64-apple-darwin
             bundles: dmg
