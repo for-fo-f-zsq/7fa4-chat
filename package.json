@@ -33,7 +33,8 @@
     "test": "npm run check:sfc && npm run check:css && npm run test:md && npm run test:scroll && npm run test:notify && npm run test:release && npm run test:tools",
     "sync:luogu": "node scripts/data/sync-luogu.mjs",
     "clean": "node scripts/clean.mjs",
-    "icons": "node scripts/frontend/sync-icons.mjs"
+    "icons": "node scripts/frontend/sync-icons.mjs",
+    "tauri:build:linux-arm64": "tauri build --bundles deb,appimage"
   },
   "author": {
     "name": "for_fo_f",

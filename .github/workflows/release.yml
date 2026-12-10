@@ -12,8 +12,10 @@ name: Build & Release (Tauri)
 #     site/README.md「工具商店」。本文件不应出现 build-tools / publish-tools / build:tools 等步骤。
 #
 # 构建产物：
-#   Linux   : 7FA4-Chat-<v>-x86_64.AppImage / 7FA4-Chat-<v>-amd64.deb / 7fa4-chat-linux-x64.tar.gz + latest.json
-#   Windows : 7FA4-Chat-<v>-x64.exe（NSIS 安装器）+ 7FA4-Chat-<v>-x64.zip（便携版）
+#   Linux   : 7FA4-Chat-<v>-x86_64.AppImage / -amd64.deb（x64，自带 webkit238）
+#             + 7FA4-Chat-<v>-arm64.AppImage / -arm64.deb（arm64，Ubuntu 22.04+ 原生构建）
+#   Windows : 7FA4-Chat-<v>-x64.exe / -x64.zip（NSIS 安装器 + 便携版）
+#             + 7FA4-Chat-<v>-arm64.exe / -arm64.zip（arm64 交叉编译）
 #   Android : 7FA4-Chat-<v>-android.apk（arm64，debug 签名）
 #   macOS   : 7FA4-Chat-<v>-x64.dmg / 7FA4-Chat-<v>-arm64.dmg（仅配置，未签名/未公证）
 #   更新 feed（GitLab generic latest/）：latest.json + 7fa4-chat-linux-x64.tar.gz + CHANGELOG
@@ -185,6 +187,13 @@ jobs:
             bundles: nsis
             artifact: dist-win-x64
             arch_label: x64
+          # Windows ARM64：Tauri 官方路线是 x64 runner 交叉编译 + NSIS（MSI 不支持 ARM64）。
+          - os: windows-latest
+            platform: win
+            rust_target: aarch64-pc-windows-msvc
+            bundles: nsis
+            artifact: dist-win-arm64
+            arch_label: arm64
           - os: macos-latest
             platform: mac
             rust_target: x86_64-apple-darwin
@@ -247,11 +256,12 @@ jobs:
         shell: pwsh
         run: |
           $version = (node -p "require('./package.json').version")
+          $arch = "${{ matrix.arch_label }}"
           $exe = "src-tauri/target/${{ matrix.rust_target }}/release/7FA4 Chat.exe"
           if (-not (Test-Path $exe)) { throw "missing portable source: $exe" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path $exe -DestinationPath "dist/7FA4 Chat_${version}_x64_portable.zip" -Force
-          Get-Item "dist/7FA4 Chat_${version}_x64_portable.zip" | Select-Object FullName, Length
+          Compress-Archive -Path $exe -DestinationPath "dist/7FA4 Chat_${version}_${arch}_portable.zip" -Force
+          Get-Item "dist/7FA4 Chat_${version}_${arch}_portable.zip" | Select-Object FullName, Length
 
       - name: Stage artifacts (Windows / macOS)
         shell: bash
@@ -399,6 +409,81 @@ jobs:
             dist/*.tar.gz
             dist/summary.json
 
+  # ============ 构建：Linux arm64（deb + AppImage，原生 arm64 runner）============
+  # x64 走 ubuntu:20.04 容器 + 自带 webkit238（兼容 NOILinux）；arm64 无 focal 预编译 webkit 包，
+  # 改用 ubuntu-22.04-arm 原生构建（系统 WebKitGTK 4.0），因此 arm64 包要求 Ubuntu 22.04+。
+  build-linux-arm64:
+    needs: preflight
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install Linux dependencies (WebKitGTK 4.0, arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config file wget python3 squashfs-tools \
+            libwebkit2gtk-4.0-dev libjavascriptcoregtk-4.0-dev libgtk-3-dev \
+            libsoup2.4-dev librsvg2-dev libglib2.0-dev libcairo2-dev
+          pkg-config --modversion webkit2gtk-4.0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: linux-arm64
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer (vite)
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+
+      - name: Build Tauri bundle (deb + AppImage)
+        shell: bash
+        env:
+          # AppImage 工具在无 FUSE 环境（含容器/runner）自解包运行
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          set -euo pipefail
+          npm run tauri:build:linux-arm64 -- --ci
+          ls -la src-tauri/target/release/bundle/deb || true
+          ls -la src-tauri/target/release/bundle/appimage || true
+
+      - name: Stage artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp -v src-tauri/target/release/bundle/deb/*.deb dist/
+          cp -v src-tauri/target/release/bundle/appimage/*.AppImage dist/
+          ls -la dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-arm64
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+
   # ============ 构建：Android APK（arm64）============
   # 与 4.0.3 发布矩阵对齐：GitHub 托管 runner 自带 Android SDK，补装 platform-35 / build-tools 35 / NDK 27.2，
   # Rust 侧用 cargo-ndk 交叉编译 libchat7fa4_core.so；keystore 不入库，release 变体沿用 debug 签名。
@@ -472,7 +557,7 @@ jobs:
   # ============ 并行发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
   # GitHub Release 与 GitLab 上传并发执行，互不阻塞。工具包不在此发布（见 site 工具商店）。
   release-github:
-    needs: [preflight, test, build, build-linux, build-android]
+    needs: [preflight, test, build, build-linux, build-linux-arm64, build-android]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
@@ -538,7 +623,7 @@ jobs:
             dist/CHANGELOG
 
   release-gitlab:
-    needs: [preflight, test, build, build-linux, build-android]
+    needs: [preflight, test, build, build-linux, build-linux-arm64, build-android]
     if: startsWith(github.ref, 'refs/tags/')
     concurrency:
       group: release-gitlab-${{ github.ref }}

@@ -88,9 +88,9 @@ chk('release.yml: 不再使用 electron-builder / electron-vite / ELECTRON_SKIP_
 // 3. Tauri 构建矩阵：Windows/macOS 用矩阵；Linux 用独立 ubuntu-22.04 runner + ubuntu:20.04 容器
 const buildInclude = releaseDoc.jobs?.build?.strategy?.matrix?.include || [];
 const platforms = buildInclude.map((item) => item.platform).sort();
-chk('release.yml: Windows/macOS 构建矩阵为 win + mac(x64/arm64)（Linux 独立 job）',
-  buildInclude.length === 3
-    && platforms.join(',') === 'mac,mac,win',
+chk('release.yml: Windows/macOS 构建矩阵为 win(x64/arm64) + mac(x64/arm64)（Linux 独立 job）',
+  buildInclude.length === 4
+    && platforms.join(',') === 'mac,mac,win,win',
   buildInclude.map((i) => `${i.platform}:${i.rust_target}`).join(' '),
 );
 const buildLinux = releaseDoc.jobs?.['build-linux'];
@@ -245,6 +245,8 @@ chk('normalizeArtifactName 归一 Tauri 默认产物名',
     && normalizeArtifactName('7FA4-Chat_4.0.4_x64-setup.exe', '4.0.4') === '7FA4-Chat-4.0.4-x64.exe'
     && normalizeArtifactName('7FA4-Chat_4.0.4_aarch64.dmg', '4.0.4') === '7FA4-Chat-4.0.4-arm64.dmg'
     && normalizeArtifactName('7FA4-Chat_4.0.4_x64_portable.zip', '4.0.4') === '7FA4-Chat-4.0.4-x64.zip'
+    && normalizeArtifactName('7FA4-Chat_4.0.4_arm64_portable.zip', '4.0.4') === '7FA4-Chat-4.0.4-arm64.zip'
+    && normalizeArtifactName('7fa4-chat_4.0.4_arm64.AppImage', '4.0.4') === '7FA4-Chat-4.0.4-arm64.AppImage'
     && normalizeArtifactName('app-release.apk', '4.0.4') === '7FA4-Chat-4.0.4-android.apk'
     && normalizeArtifactName('7FA4-Chat-4.0.4-android.apk', '4.0.4') === '7FA4-Chat-4.0.4-android.apk',
 );

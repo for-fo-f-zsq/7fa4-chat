@@ -52,10 +52,10 @@ function normalizeArtifactName(name, version = '') {
     if (lower.includes('_arm64.deb')) return `${prefix}-arm64.deb`;
     return base;
   }
-  // Linux AppImage：_amd64.AppImage / _aarch64.AppImage
+  // Linux AppImage：_amd64.AppImage / _aarch64.AppImage / _arm64.AppImage
   if (lower.endsWith('.appimage')) {
     if (lower.includes('_amd64.appimage')) return `${prefix}-x86_64.AppImage`;
-    if (lower.includes('_aarch64.appimage')) return `${prefix}-aarch64.AppImage`;
+    if (lower.includes('_aarch64.appimage') || lower.includes('_arm64.appimage')) return `${prefix}-arm64.AppImage`;
     return base;
   }
   // Windows NSIS：_x64-setup.exe / _arm64-setup.exe
