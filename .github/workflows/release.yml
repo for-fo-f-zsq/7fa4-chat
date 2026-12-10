@@ -13,7 +13,8 @@ name: Build & Release (Tauri)
 #
 # 构建产物：
 #   Linux   : 7FA4-Chat-<v>-x86_64.AppImage / 7FA4-Chat-<v>-amd64.deb / 7fa4-chat-linux-x64.tar.gz + latest.json
-#   Windows : 7FA4-Chat-<v>-x64.exe（NSIS 安装器）
+#   Windows : 7FA4-Chat-<v>-x64.exe（NSIS 安装器）+ 7FA4-Chat-<v>-x64.zip（便携版）
+#   Android : 7FA4-Chat-<v>-android.apk（arm64，debug 签名）
 #   macOS   : 7FA4-Chat-<v>-x64.dmg / 7FA4-Chat-<v>-arm64.dmg（仅配置，未签名/未公证）
 #   更新 feed（GitLab generic latest/）：latest.json + 7fa4-chat-linux-x64.tar.gz + CHANGELOG
 on:
@@ -241,6 +242,17 @@ jobs:
         env:
           CI: 'true'
 
+      - name: Package portable zip (Windows only)
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $version = (node -p "require('./package.json').version")
+          $exe = "src-tauri/target/${{ matrix.rust_target }}/release/7FA4 Chat.exe"
+          if (-not (Test-Path $exe)) { throw "missing portable source: $exe" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path $exe -DestinationPath "dist/7FA4 Chat_${version}_x64_portable.zip" -Force
+          Get-Item "dist/7FA4 Chat_${version}_x64_portable.zip" | Select-Object FullName, Length
+
       - name: Stage artifacts (Windows / macOS)
         shell: bash
         run: |
@@ -261,6 +273,7 @@ jobs:
           path: |
             dist/*.exe
             dist/*.dmg
+            dist/*.zip
 
   # ============ 构建：Linux（deb + AppImage + 目录更新包）============
   # GitHub 托管 runner 的 ubuntu-20.04 镜像已退役；这里用 ubuntu-22.04 runner + ubuntu:20.04 容器，
@@ -386,10 +399,80 @@ jobs:
             dist/*.tar.gz
             dist/summary.json
 
+  # ============ 构建：Android APK（arm64）============
+  # 与 4.0.3 发布矩阵对齐：GitHub 托管 runner 自带 Android SDK，补装 platform-35 / build-tools 35 / NDK 27.2，
+  # Rust 侧用 cargo-ndk 交叉编译 libchat7fa4_core.so；keystore 不入库，release 变体沿用 debug 签名。
+  build-android:
+    needs: preflight
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "SDK=$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Install Rust target + cargo-ndk
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export CARGO="$CARGO_HOME/bin/cargo"
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          node android/scripts/build.mjs --release
+
+      - name: Stage APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/7FA4-Chat-${VERSION}-android.apk"
+          ls -la dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          if-no-files-found: error
+          retention-days: 7
+          path: dist/*.apk
+
   # ============ 并行发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
   # GitHub Release 与 GitLab 上传并发执行，互不阻塞。工具包不在此发布（见 site 工具商店）。
   release-github:
-    needs: [preflight, test, build, build-linux]
+    needs: [preflight, test, build, build-linux, build-android]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
@@ -446,6 +529,8 @@ jobs:
           files: |
             dist/*.exe
             dist/*.dmg
+            dist/*.zip
+            dist/*.apk
             dist/*.AppImage
             dist/*.deb
             dist/*.tar.gz
@@ -453,7 +538,7 @@ jobs:
             dist/CHANGELOG
 
   release-gitlab:
-    needs: [preflight, test, build, build-linux]
+    needs: [preflight, test, build, build-linux, build-android]
     if: startsWith(github.ref, 'refs/tags/')
     concurrency:
       group: release-gitlab-${{ github.ref }}

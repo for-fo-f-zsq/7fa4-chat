@@ -38,6 +38,14 @@ function normalizeArtifactName(name, version = '') {
   const lower = base.toLowerCase();
   const prefix = `7FA4-Chat-${version}`;
 
+  // Android APK：app-release.apk（CI 侧通常会直接产出 7FA4-Chat-<v>-android.apk）
+  if (lower.endsWith('.apk')) return `${prefix}-android.apk`;
+  // Windows 便携版：7FA4 Chat_<v>_x64_portable.zip / _arm64_portable.zip
+  if (lower.endsWith('.zip')) {
+    if (lower.includes('_x64_portable.zip')) return `${prefix}-x64.zip`;
+    if (lower.includes('_arm64_portable.zip')) return `${prefix}-arm64.zip`;
+    return base;
+  }
   // Linux .deb：_amd64.deb / _arm64.deb
   if (lower.endsWith('.deb')) {
     if (lower.includes('_amd64.deb')) return `${prefix}-amd64.deb`;

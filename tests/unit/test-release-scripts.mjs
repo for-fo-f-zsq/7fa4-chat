@@ -48,7 +48,7 @@ for (const wfName of workflowFiles) {
     text: `${s.run || ''} ${s.uses || ''} ${JSON.stringify(s.env || {})}`,
   })));
   const toolSteps = steps
-    .filter(({ text }) => /(scripts\/tools|build-tools|publish-tools|build:tools|install:tools:local|publish:tools)/.test(text))
+    .filter(({ text }) => /(scripts\/tools|build-tools\.mjs|publish-tools\.mjs|build:tools|install:tools:local|publish:tools)/.test(text))
     .map(({ job, text }) => `${job}: ${text.slice(0, 80)}`);
   chk(`${wfName}: 不含任何工具构建/发布步骤（tools 已移出 CI）`, toolSteps.length === 0, toolSteps.join(' | '));
 
@@ -75,7 +75,7 @@ chk('release.yml: 发布 job 依赖构建产物（github/gitlab 均需 build + b
   ['build', 'build-linux'].every((n) => releaseDoc.jobs?.['release-github']?.needs?.includes(n))
     && ['build', 'build-linux'].every((n) => releaseDoc.jobs?.['release-gitlab']?.needs?.includes(n)),
 );
-chk('release.yml: Android 构建已暂停（不再有 build-android job）', !releaseDoc.jobs?.['build-android']);
+chk('release.yml: 包含 Android APK 构建（build-android job）', Boolean(releaseDoc.jobs?.['build-android']));
 
 // 2. 去 Electron 化断言：不得再出现 electron 打包链
 chk('release.yml: 不再使用 electron-builder / electron-vite / ELECTRON_SKIP_BINARY_DOWNLOAD',
@@ -244,6 +244,8 @@ chk('normalizeArtifactName 归一 Tauri 默认产物名',
     && normalizeArtifactName('7FA4-Chat_4.0.4_amd64.AppImage', '4.0.4') === '7FA4-Chat-4.0.4-x86_64.AppImage'
     && normalizeArtifactName('7FA4-Chat_4.0.4_x64-setup.exe', '4.0.4') === '7FA4-Chat-4.0.4-x64.exe'
     && normalizeArtifactName('7FA4-Chat_4.0.4_aarch64.dmg', '4.0.4') === '7FA4-Chat-4.0.4-arm64.dmg'
+    && normalizeArtifactName('7FA4-Chat_4.0.4_x64_portable.zip', '4.0.4') === '7FA4-Chat-4.0.4-x64.zip'
+    && normalizeArtifactName('app-release.apk', '4.0.4') === '7FA4-Chat-4.0.4-android.apk'
     && normalizeArtifactName('7FA4-Chat-4.0.4-android.apk', '4.0.4') === '7FA4-Chat-4.0.4-android.apk',
 );
 

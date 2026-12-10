@@ -26,7 +26,7 @@
 //   产物落在 crates/7fa4-android-jni/target/（standalone package，不在仓库根 workspace）。
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, cpSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, cpSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -83,7 +83,7 @@ const versionCode = versionName.split(".").reduce((acc, seg) => acc * 100 + (par
 log(`版本 ${versionName} (versionCode=${versionCode})`);
 
 // ---------- 1. 校验工具链 ----------
-requireFile(join(DEFAULTS.jdkHome, "bin", "java.exe"), "JDK17");
+requireFile(join(DEFAULTS.jdkHome, "bin", process.platform === "win32" ? "java.exe" : "java"), "JDK17");
 requireFile(join(DEFAULTS.sdkDir, "platforms", "android-35", "android.jar"), "Android SDK platform 35");
 const ndkDir = join(DEFAULTS.sdkDir, "ndk", DEFAULTS.ndkVersion);
 const wantNatives = !flag("skip-natives");
@@ -180,6 +180,8 @@ if (wantNatives) {
 // ---------- 4. Gradle ----------
 const gradleCmd = process.platform === "win32" ? join(androidDir, "gradlew.bat") : join(androidDir, "gradlew");
 requireFile(gradleCmd, "Gradle wrapper（android/gradlew[.bat]，版本 8.11.1）");
+// git 里 gradlew 的 mode 是 100644；Linux/CI 上直接 exec 会 EACCES，这里补可执行位。
+if (process.platform !== "win32") chmodSync(gradleCmd, 0o755);
 const task = flag("release") ? "assembleRelease" : "assembleDebug";
 const gargs = [task, "-PversionName=" + versionName, "-PversionCode=" + String(versionCode), "--console=plain"];
 const manifestUrl = opt("manifest") || process.env.UPDATE_MANIFEST_URL;
