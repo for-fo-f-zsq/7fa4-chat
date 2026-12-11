@@ -11,6 +11,7 @@
  *      - GET /api/sponsors    代理仓库里的 assets/sponsors.json
  *      - GET /api/donate-qr   代理仓库里的 assets/donate-qr.jpg
  *      - GET /dl/<filename>   流式转发 GitLab generic package（支持 Range）
+ *      - /api/tools/*         工具商店（目录 / 详情 / 下载 / 作者提交 / 管理员审核）
  *      - GET /healthz         健康检查
  *
  * 依赖：仅 Node 内置模块（Node >= 18，线上为 v20.5.1）。
@@ -21,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const feedback = require('./feedback');
+const toolsStore = require('./tools-store');
 
 const PORT = Number(process.env.PORT || 5300);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -684,11 +686,12 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 反馈系统自带 POST / 表单提交，须在方法白名单之前分流；其余路由仍然只读。
+  // 反馈系统与工具商店自带 POST / DELETE / CORS，须在方法白名单之前分流；其余路由仍然只读。
   try {
     if (await feedback.handle(req, res, pathname)) return;
+    if (await toolsStore.handle(req, res, pathname)) return;
   } catch (e) {
-    console.error('[feedback]', req.method, req.url, e && e.stack ? e.stack : e);
+    console.error('[api]', req.method, req.url, e && e.stack ? e.stack : e);
     if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
     else res.destroy();
     return;
