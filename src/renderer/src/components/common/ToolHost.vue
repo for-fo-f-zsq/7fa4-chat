@@ -50,7 +50,7 @@
  * 只负责 DOM / iframe 生命周期与 UI 状态：
  *   - iframe load 后通过 MessageChannel 把 port2 交给工具，并发送 { type:'tool:init', appVersion, platform }
  *   - RPC / 事件逻辑全部在 tools/tool-bridge-host.js，便于复用与单测
- *   - 主题变化、timerFloat 事件转发、顶部窄条（返回按钮 + 工具名）、加载 / 错误 / 重试
+ *   - 主题变化、顶部窄条（返回按钮 + 工具名）、加载 / 错误 / 重试
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ToolBar from './ToolBar.vue'
@@ -62,7 +62,8 @@ import {
   createAppHostHandlers,
   createToolBridgeHost,
   detectPlatform,
-  forwardTimerFloatEvents,
+  HOST_PROTOCOL_VERSION,
+  isToolProtocolCompatible,
   watchAppTheme,
 } from '../../tools/tool-bridge-host.js'
 import { UiButton, UiEmptyState, UiSkeleton, UiSpinner } from '@/ui'
@@ -95,7 +96,6 @@ const toolName = computed(() => (props.tool && props.tool.name ? props.tool.name
 
 let bridge = null
 let stopThemeWatch = null
-let cleanupTimerFloat = null
 let loadTimer = null
 let versionPromise = null
 
@@ -156,7 +156,27 @@ function currentEnv() {
     appVersion: appVersion.value,
     platform: platform.value,
     theme: collectThemeState(),
+    version: (props.tool && props.tool.version) || '',
+    permissions: toolPermissions(),
+    previousVersion: (props.tool && props.tool.installedInfo && props.tool.installedInfo.previousVersion) || null,
+    protocolVersion: HOST_PROTOCOL_VERSION,
+    minProtocolVersion: (props.tool && props.tool.minProtocolVersion) || HOST_PROTOCOL_VERSION,
   }
+}
+
+/** 工具声明的权限（本地包 / 已安装记录都可能有，取并集） */
+function toolPermissions() {
+  const tool = props.tool || {}
+  const installed = tool.installedInfo || {}
+  const list = []
+  for (const source of [tool.permissions, installed.permissions]) {
+    if (Array.isArray(source)) {
+      for (const item of source) {
+        if (typeof item === 'string' && item && !list.includes(item)) list.push(item)
+      }
+    }
+  }
+  return list
 }
 
 function pushTheme() {
@@ -176,6 +196,12 @@ function connectBridge() {
   const frame = iframeRef.value
   const win = frame && frame.contentWindow
   if (!win || typeof MessageChannel === 'undefined') return
+  // 协议协商：工具声明的最低协议版本高于宿主时拒绝加载（避免「打开后空白」式故障）
+  if (!isToolProtocolCompatible(props.tool && props.tool.minProtocolVersion)) {
+    status.value = 'error'
+    errorMessage.value = `该工具要求更高的宿主协议版本（≥${(props.tool && props.tool.minProtocolVersion) || ''}），请升级 7FA4 Chat 后再试`
+    return
+  }
   try {
     const channel = new MessageChannel()
     // 每次建立桥接时重新组装方法表：window.api 由平台层在启动时注入，晚于本文档求值也能拿到
@@ -210,12 +236,22 @@ function connectBridge() {
       },
       onError: (err) => console.warn('[tool-host] bridge 错误:', err),
     })
+    const tool = props.tool || {}
     win.postMessage(
       buildInitMessage({
         appVersion: appVersion.value,
         platform: platform.value,
         // init 就带上当前主题，工具侧可避免首屏闪白
         theme: collectThemeState(),
+        // 协议协商字段：让工具知道自己的上下文与宿主实际能力（docs/tools/工具开发协议.md §5.1）
+        toolId: tool.id || '',
+        version: tool.version || '',
+        permissions: toolPermissions(),
+        previousVersion: (tool.installedInfo && tool.installedInfo.previousVersion) || null,
+        singleInstance: true,
+        capabilities: Object.keys(handlers),
+        protocolVersion: HOST_PROTOCOL_VERSION,
+        minProtocolVersion: tool.minProtocolVersion || HOST_PROTOCOL_VERSION,
       }),
       '*',
       [channel.port2],
@@ -271,9 +307,6 @@ onMounted(async () => {
   }
   startLoadTimeout()
   stopThemeWatch = watchAppTheme(() => pushTheme())
-  cleanupTimerFloat = forwardTimerFloatEvents(window.api, (name, data) => {
-    if (bridge) bridge.emit(name, data)
-  })
 })
 
 onBeforeUnmount(() => {
@@ -281,10 +314,6 @@ onBeforeUnmount(() => {
   if (stopThemeWatch) {
     stopThemeWatch()
     stopThemeWatch = null
-  }
-  if (cleanupTimerFloat) {
-    cleanupTimerFloat()
-    cleanupTimerFloat = null
   }
   disconnectBridge()
 })

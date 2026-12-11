@@ -1,0 +1,25 @@
+{
+  "id": "graph_editor",
+  "name": "Graph Editor",
+  "summary": "交互式图论编辑器：图算法高亮与 PNG 导出",
+  "description": "交互式图编辑器：点击建点、拖拽连边、力导向布局、连通分量/桥/MST/二分图高亮，支持文件导入导出与 PNG 图片导出。",
+  "version": "1.2.2",
+  "author": 991,
+  "authorName": "7FA4 官方",
+  "category": "math",
+  "entry": "index.html",
+  "icon": "fas fa-diagram-project",
+  "minAppVersion": "4.0.0",
+  "protocolVersion": 1,
+  "singleInstance": true,
+  "background": false,
+  "window": { "width": 1000, "height": 700, "minWidth": 520, "minHeight": 420 },
+  "permissions": ["files.read", "files.write", "clipboard.write"],
+  "network": { "enabled": false, "domains": [] },
+  "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
+  "actions": [
+    { "id": "open", "name": "打开图论编辑器", "inputTypes": [] },
+    { "id": "openGraph", "name": "载入图数据", "inputTypes": ["text", "json"] }
+  ],
+  "changelog": "迁移至独立静态工具包，支持离线运行与图算法可视化。"
+}

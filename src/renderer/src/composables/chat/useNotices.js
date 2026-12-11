@@ -1,8 +1,7 @@
 import { computed, reactive, watch } from 'vue'
 import { store } from '../../store.js'
-import { isWebBrowser } from '../../utils/env.js'
 import { gettime1, gettime2 } from '../../utils/format.js'
-import { safeFetch } from '../../utils/chatSync.js'
+import { engineFetchNotices, engineSetNotice, isEngineMode } from '../../engine/bridge.js'
 import {
   buildNoticeUpdateUrl,
   parseNoticeTextSegments,
@@ -22,7 +21,6 @@ let fetchInflight = null
 let testNoticeSeq = 0
 
 export function getNoticeOriginBase() {
-  if (isWebBrowser() && typeof location !== 'undefined') return location.origin
   const raw = String(store.setting?.apiUrl || DEFAULT_API_URL)
     .replace(/^http:\/\//, 'https://')
     .replace(/\/+$/, '')
@@ -119,8 +117,8 @@ export async function fetchNotices({ silent = true } = {}) {
   if (!silent) noticeState.error = ''
   fetchInflight = (async () => {
     try {
-      const res = await safeFetch('/notices', { credentials: 'include' }, 10000)
-      const data = await res.json()
+      // 通知列表与状态更新都走 主进程（`oj-notices-fetch` / `oj-notice-set`）。
+      const data = await engineFetchNotices({ silent })
       const parsed = parseNoticesPayload(data)
       if (parsed.ok) {
         const localTests = (store.notices || []).filter((n) => n._isTest && !n.noticed && !n.checked)
@@ -157,14 +155,14 @@ async function setNoticeField(id, field) {
   const key = `${field}:${nid}`
   if (noticeState.pendingActionIds[key]) return { success: false, busy: true }
 
-  const url = buildNoticeUpdateUrl(nid, field, '1')
   noticeState.pendingActionIds[key] = true
   noticeState.error = ''
   try {
-    const res = await requestNoticeMutation(url)
-    if (!res.success) {
-      noticeState.error = res.message || '更新通知状态失败'
-      return res
+    const r = await engineSetNotice({ id: nid, field, value: true })
+    if (!r || r.success === false) {
+      const message = r?.message || r?.err?.message || '更新通知状态失败'
+      noticeState.error = message
+      return { success: false, message }
     }
     if (target) target[field] = true
     return { success: true }

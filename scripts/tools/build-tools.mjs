@@ -1,12 +1,12 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
- * scripts/build-tools.mjs —— 逐个构建 tools/<id> 并生成 dist-tools/tools.json。
+ * scripts/tools/build-tools.mjs —— 逐个构建 tools/<id> 并生成 dist-tools/tools.json。
  *
  * 用法：
- *   node scripts/build-tools.mjs                 # 构建全部工具
- *   node scripts/build-tools.mjs --only calculator            # 只构建一个
- *   node scripts/build-tools.mjs --only calculator,timer      # 只构建多个
- *   node scripts/build-tools.mjs --clean         # 先清空 dist-tools/ 再构建
+ *   node scripts/tools/build-tools.mjs                 # 构建全部工具
+ *   node scripts/tools/build-tools.mjs --only calculator            # 只构建一个
+ *   node scripts/tools/build-tools.mjs --only calculator,timer      # 只构建多个
+ *   node scripts/tools/build-tools.mjs --clean         # 先清空 dist-tools/ 再构建
  *
  * 流程：
  *   1. 读 tools/<id>/tool.json（id/name/desc/version/minAppVersion/entry）；
@@ -108,7 +108,7 @@ function readViteVersion() {
  * ------------------------------------------------------------------ */
 
 function printUsage() {
-  log(`用法：node scripts/build-tools.mjs [--only <id[,id...]>] [--clean]
+  log(`用法：node scripts/tools/build-tools.mjs [--only <id[,id...]>] [--clean]
   --only <ids>  只构建指定工具（逗号分隔；不传则构建 tools/ 下全部）
   --clean       构建前清空 dist-tools/
   -h, --help    显示本帮助`)

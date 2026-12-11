@@ -63,7 +63,6 @@ import {
   getAvatarInitial,
   getGradeColor,
   getGradeLabel,
-  isWebBrowser,
   localGradeColorKey,
   usersJson,
 } from '@/utils.js'
@@ -96,10 +95,6 @@ onMounted(async () => {
     modalOpen.value = true
   })
   try {
-    if (isWebBrowser()) {
-      apiUrl.value = location.origin
-      return
-    }
     const setting = await window.api.loadSetting()
     apiUrl.value = (setting.apiUrl || 'https://jx.7fa4.cn').replace(/^http:\/\//, 'https://') + ':8888'
   } catch (err) {

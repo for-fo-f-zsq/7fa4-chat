@@ -53,8 +53,6 @@ const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 // 而全局白名单只放行 http(s)/about/data/blob/devtools/tool，这里按「路径必须以自家页面的产物或源码路径结尾」精确放行，
 // 别的 file:// 一律继续拒绝。
 const OWN_LOCAL_PAGES = [
-    'out/renderer/timer-float.html',
-    'src/renderer/timer-float.html',
     'out/renderer/site-notice.html',
     'src/renderer/site-notice.html',
     'out/renderer/tool-window.html',
@@ -98,7 +96,6 @@ function isAllowedSender(event, targets = 'main') {
     const matched = list.some((t) => {
         if (t === 'main') return matchesAppWindow(mainWindow, event);
         if (t === 'tool') return !!(toolWindowManager && toolWindowManager.isToolWebContents(event.sender));
-        if (t === 'timer-float') return matchesAppWindow(timerFloatWin, event);
         if (t === 'site-notice') return matchesAppWindow(siteNoticeWin, event);
         return false;
     });
@@ -120,6 +117,176 @@ function handleAllowedIpc(channel, targets, handler) {
 function handleMainIpc(channel, handler) {
     return handleAllowedIpc(channel, 'main', handler);
 }
+
+// ========== 主进程 JS 引擎桥（渲染端 ↔ 引擎的 IPC 传输） ==========
+// 引擎实现位于 src/main/engine/index.js（ENGINE 任务），契约：
+//   createEngine({ app?, session, userDataDir?, logger?, store?, getSettings?, fetchImpl?, timers?, now? }) →
+//     { start({pollInterval}), stop(), rpc(method,args), on('event', cb), dispose(), flush() }
+// 渲染端登录时 rpc('oj-start') 内部即 start，主进程实例化后无需再调 start。
+// 渲染端 engine/bridge.js 只认 preload 暴露的 window.api.engine：
+//   invoke('rpc', {method,args}) → ipcMain.handle('engine:rpc') → engine.rpc(method,args)
+//   事件 → 广播 'engine:event:<name>'（9 个白名单事件，见 .tmp/electron-p1-contract.md §2）。
+// P1 施工期引擎模块可能尚未就绪：这里用运行时延迟 require（多候选路径），缺失时只让
+// IPC 返回结构化错误 {ok:false,error:{code:'engine_unavailable'}}，不阻塞构建/启动。
+const ENGINE_EVENT_NAMES = [
+    'oj-status',
+    'oj-info',
+    'oj-chats',
+    'oj-initial-done',
+    'oj-token',
+    'oj-notices',
+    'oj-notice-updated',
+    'oj-relogin',
+    'oj-error'
+];
+
+let engineInstance = null;
+let engineInitPromise = null;
+let engineLoadError = null;
+
+const engineLogger = {
+    info: (...args) => console.log('[engine]', ...args),
+    warn: (...args) => console.warn('[engine]', ...args),
+    error: (...args) => console.error('[engine]', ...args),
+    debug: () => {}
+};
+
+// 运行时 require：不能写成静态 require('./engine')，否则引擎模块尚未落地时 electron-vite 构建会直接失败。
+function loadEngineModule() {
+    const candidates = [
+        path.join(__dirname, 'engine'),                  // 打包/构建产物：out/main/engine
+        path.join(app.getAppPath(), 'src/main/engine'),  // dev / 未打包：源码树（electron-vite dev 跑 out/main/index.js）
+        path.join(__dirname, '../../src/main/engine')    // dev 兜底：out/main → 仓库根
+    ];
+    for (const candidate of candidates) {
+        try {
+            const mod = require(candidate);
+            if (mod && typeof mod.createEngine === 'function') return mod;
+        } catch (e) {
+            engineLoadError = e;
+        }
+    }
+    return null;
+}
+
+function broadcastEngineEvent(name, data) {
+    if (!ENGINE_EVENT_NAMES.includes(name)) {
+        console.warn('[engine] 忽略未登记事件:', name);
+        return;
+    }
+    for (const win of BrowserWindow.getAllWindows()) {
+        if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) continue;
+        try {
+            win.webContents.send('engine:event:' + name, data);
+        } catch { /* 窗口正在销毁 */ }
+    }
+}
+
+function createEngineInstance() {
+    const mod = loadEngineModule();
+    if (!mod) return null;
+    const options = {
+        app,
+        session: session.defaultSession,
+        userDataDir: app.getPath('userData'),
+        logger: engineLogger,
+        // 引擎把 baseline/seq 持久化到主进程 UserStore（与 SQLite 同一份 data.db）
+        store: userStore,
+        // 自动重登 / 自定义 API 源站读主进程设置（setting.7c，密码已解密）
+        getSettings: () => cachedSetting || {}
+    };
+    const engine = mod.createEngine(options);
+    if (!engine || typeof engine.rpc !== 'function') {
+        throw new Error('createEngine() 返回值缺少 rpc()，无法接入 IPC');
+    }
+    if (typeof engine.on === 'function') {
+        engine.on('event', (evt) => {
+            const name = evt && evt.name;
+            const data = evt && evt.data;
+            broadcastEngineEvent(name, data);
+        });
+    }
+    return engine;
+}
+
+/** 幂等实例化引擎（失败缓存为 null，IPC 每次返回结构化错误而不是抛异常）。 */
+function ensureEngineReady() {
+    if (engineInstance) return Promise.resolve(engineInstance);
+    if (!engineInitPromise) {
+        engineInitPromise = Promise.resolve()
+            .then(() => createEngineInstance())
+            .then((engine) => {
+                engineInstance = engine;
+                if (engine) console.log('[engine] 主进程引擎已实例化，IPC 通道 engine:rpc 就绪');
+                return engine;
+            })
+            .catch((e) => {
+                engineLoadError = e;
+                console.error('[engine] 主进程引擎初始化失败（IPC 将返回结构化错误）:', e && e.message);
+                return null;
+            });
+    }
+    return engineInitPromise;
+}
+
+function disposeEngine() {
+    const engine = engineInstance;
+    engineInstance = null;
+    engineInitPromise = null;
+    if (!engine) return;
+    try {
+        // 先把 baseline/seq flush 进 SQLite，再停轮询、释放资源
+        if (typeof engine.flush === 'function') engine.flush();
+    } catch (e) {
+        console.error('[engine] flush() 失败:', e && e.message);
+    }
+    try {
+        if (typeof engine.stop === 'function') engine.stop();
+    } catch (e) {
+        console.error('[engine] stop() 失败:', e && e.message);
+    }
+    try {
+        if (typeof engine.dispose === 'function') engine.dispose();
+    } catch (e) {
+        console.error('[engine] dispose() 失败:', e && e.message);
+    }
+}
+
+// 渲染端唯一 RPC 入口（preload 侧把 {channel,payload} 原样转来）。
+// 返回统一信封：成功 {ok:true,data}，失败 {ok:false,error:{code,message}}；preload 再展开成 resolve/reject。
+ipcMain.handle('engine:rpc', async (event, envelope) => {
+    if (!isAllowedSender(event, 'main')) {
+        return { ok: false, error: { code: 'unauthorized', message: '未授权的调用来源' } };
+    }
+    const channel = envelope && envelope.channel;
+    if (channel !== 'rpc') {
+        return { ok: false, error: { code: 'unsupported', message: 'engine:rpc 不支持的通道：' + String(channel) } };
+    }
+    const payload = (envelope && envelope.payload) || {};
+    const method = typeof payload.method === 'string' ? payload.method : '';
+    if (!method) {
+        return { ok: false, error: { code: 'invalid_args', message: '缺少 RPC method' } };
+    }
+    const args = payload.args && typeof payload.args === 'object' ? payload.args : {};
+    try {
+        const engine = await ensureEngineReady();
+        if (!engine) {
+            const reason = (engineLoadError && engineLoadError.message) || '引擎模块未加载';
+            return { ok: false, error: { code: 'engine_unavailable', message: '主进程引擎未就绪：' + reason } };
+        }
+        const data = await engine.rpc(method, args);
+        return { ok: true, data };
+    } catch (e) {
+        return {
+            ok: false,
+            error: {
+                code: (e && e.code) || 'rpc_failed',
+                message: (e && e.message) || String(e || '引擎请求失败')
+            }
+        };
+    }
+});
+
 function portRecordFile() { return path.join(app.getPath('userData'), 'local-port'); }
 function readRememberedPort() {
     try {
@@ -165,7 +332,6 @@ function getWindowIconPath() {
 }
 
 function closeAuxiliaryWindows() {
-  try { closeTimerFloat(); } catch {}
   try { closeSiteNoticeWindow(); } catch {}
   try { if (toolWindowManager) toolWindowManager.closeAll(); } catch {}
 }
@@ -731,6 +897,10 @@ if (!gotTheLock) {
             // 与设置面板默认值保持一致（面板默认勾选开启）
             autoUpdateEnabled = setting.autoUpdate !== false;
 
+            // 主进程 JS 引擎：app ready 后尽早实例化（IPC handler 已在模块顶层注册）。
+            // 引擎自身不阻塞启动：模块未就绪时只影响 engine:rpc 的返回值，窗口/工具/proxy 不受影响。
+            ensureEngineReady();
+
             toolWindowManager = new ToolWindowManager({
                 preloadPath: path.join(__dirname, '../preload/index.js'),
                 htmlPath: app.isPackaged
@@ -825,6 +995,8 @@ app.on('before-quit', (event) => {
 app.on('will-quit', () => {
     // 清掉 dev 端口握手文件，避免下次 dev 转发读到已失效的端口
     writeDevPortFile(0);
+    // 应用退出：停引擎轮询并释放（引擎内部 flush baseline / 关定时器）
+    disposeEngine();
     cleanupDragTempDir({ all: true });
     closeAuxiliaryWindows();
     if (userStore) {
@@ -992,175 +1164,6 @@ handleMainIpc('notify', (e, payload) => {
     } catch (err) {
         return { success: false, error: String((err && err.message) || err) };
     }
-});
-
-// 独立小型无边框置顶窗（file://renderer/timer-float.html）：状态由主窗口经主进程全量推来，单一数据源在主窗口
-// 窗口是透明的、高度按当前显示几个格自适应（渲染层实测内容高度后回传，见 timer-float-resize）
-const TIMER_FLOAT_WIDTH = 268;
-const TIMER_FLOAT_MIN_H = 64;
-const TIMER_FLOAT_MAX_H = 480;
-const TIMER_FLOAT_SIZE = { width: TIMER_FLOAT_WIDTH, height: 132 };
-let timerFloatHeight = TIMER_FLOAT_SIZE.height; // 当前高度（预设位置与自适应都以它为准）
-let timerFloatWin = null;
-let timerFloatState = null; // 缓存最近一次状态：窗口「刚加载完」时补发一次
-let timerFloatConfig = { x: null, y: null, pos: 'br', onTop: true };
-let timerFloatMoveTimer = null;
-
-function timerFloatPagePath() {
-    return app.isPackaged
-        ? path.join(__dirname, '../renderer/timer-float.html')
-        : path.join(app.getAppPath(), 'src/renderer/timer-float.html');
-}
-
-// 四角预设位置（用户只选「左上/右上/左下/右下」，不需要手动算坐标）
-function timerFloatPresetPos(pos) {
-    const { workArea } = screen.getPrimaryDisplay();
-    const w = TIMER_FLOAT_SIZE.width;
-    const h = timerFloatHeight;
-    const M = 16;
-    switch (pos) {
-        case 'tl': return { x: workArea.x + M, y: workArea.y + M };
-        case 'tr': return { x: workArea.x + workArea.width - w - M, y: workArea.y + M };
-        case 'bl': return { x: workArea.x + M, y: workArea.y + workArea.height - h - M };
-        default: return { x: workArea.x + workArea.width - w - M, y: workArea.y + workArea.height - h - M };
-    }
-}
-
-function closeTimerFloat() {
-    if (timerFloatWin && !timerFloatWin.isDestroyed()) timerFloatWin.close();
-}
-
-function openTimerFloat(cfg) {
-    if (cfg && typeof cfg === 'object') timerFloatConfig = { ...timerFloatConfig, ...cfg };
-    // 已存在（重复点「悬浮」）→ 只把窗口拉到前面
-    if (timerFloatWin && !timerFloatWin.isDestroyed()) {
-        timerFloatWin.showInactive();
-        return { success: true };
-    }
-    // 优先用上次拖拽记住的坐标；没有则按「位置」预设
-    let pos = null;
-    const hasSaved = Number.isFinite(timerFloatConfig.x) && Number.isFinite(timerFloatConfig.y);
-    if (hasSaved) pos = { x: Math.round(timerFloatConfig.x), y: Math.round(timerFloatConfig.y) };
-    else pos = timerFloatPresetPos(timerFloatConfig.pos);
-
-    timerFloatWin = new BrowserWindow({
-        width: TIMER_FLOAT_SIZE.width,
-        height: timerFloatHeight,
-        x: pos.x,
-        y: pos.y,
-        frame: false,
-        transparent: true,
-        resizable: false,
-        maximizable: false,
-        minimizable: false,
-        fullscreenable: false,
-        skipTaskbar: true,
-        hasShadow: false,
-        alwaysOnTop: timerFloatConfig.onTop !== false,
-        show: false, // 先隐藏加载，等状态推过去再显示，避免闪一下空壳
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/timer-float.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true
-        }
-    });
-    // 'floating' 层级：能压住普通窗口，但不至于像 screen-saver 那样挡系统级弹窗
-    timerFloatWin.setAlwaysOnTop(timerFloatConfig.onTop !== false, 'floating');
-    function sendTimerFloatHostEvent(channel, payload) {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            try { mainWindow.webContents.send(channel, payload); } catch {}
-        }
-        if (toolWindowManager) {
-            toolWindowManager.broadcast(channel, payload);
-        }
-    }
-
-    timerFloatWin.on('closed', () => {
-        timerFloatWin = null;
-        if (timerFloatMoveTimer) { clearTimeout(timerFloatMoveTimer); timerFloatMoveTimer = null; }
-        sendTimerFloatHostEvent('timer-float-closed');
-    });
-    // 拖拽后记住位置（防抖：拖动过程会连续触发 moved）
-    timerFloatWin.on('moved', () => {
-        if (!timerFloatWin || timerFloatWin.isDestroyed()) return;
-        if (timerFloatMoveTimer) clearTimeout(timerFloatMoveTimer);
-        timerFloatMoveTimer = setTimeout(() => {
-            timerFloatMoveTimer = null;
-            if (!timerFloatWin || timerFloatWin.isDestroyed()) return;
-            const [x, y] = timerFloatWin.getPosition();
-            timerFloatConfig = { ...timerFloatConfig, x, y };
-            sendTimerFloatHostEvent('timer-float-moved', { x, y });
-        }, 400);
-    });
-    timerFloatWin.loadFile(timerFloatPagePath());
-    timerFloatWin.webContents.on('did-finish-load', () => {
-        if (!timerFloatWin || timerFloatWin.isDestroyed()) return;
-        timerFloatWin.webContents.send('timer-float-config', timerFloatConfig);
-        if (timerFloatState) timerFloatWin.webContents.send('timer-float-state', timerFloatState);
-        // 无焦点显示：置顶但绝不抢占当前窗口焦点
-        timerFloatWin.showInactive();
-    });
-    return { success: true };
-}
-
-handleAllowedIpc('timer-float-open', ['main', 'tool'], (event, cfg) => openTimerFloat(cfg));
-handleAllowedIpc('timer-float-close', ['main', 'tool'], () => { closeTimerFloat(); return { success: true }; });
-// 渲染层（可能刚重载过）问一句：悬浮窗现在还开着吗？→ 用来对齐「开关」状态
-handleAllowedIpc('timer-float-is-open', ['main', 'tool'], () => !!(timerFloatWin && !timerFloatWin.isDestroyed()));
-
-// 宿主窗口推送状态（全量覆盖，不做增量）
-ipcMain.on('timer-float-update', (event, state) => {
-    if (!isAllowedSender(event, ['main', 'tool'])) return;
-    timerFloatState = state || null;
-    if (timerFloatWin && !timerFloatWin.isDestroyed()) {
-        timerFloatWin.webContents.send('timer-float-state', timerFloatState);
-    }
-});
-
-// 渲染层实测内容高度回传 → 窗口高度随「当前显示几个格」自适应（宽度恒定）
-ipcMain.on('timer-float-resize', (event, raw) => {
-    if (!isAllowedSender(event, 'timer-float')) return;
-    const h = Math.round(Number(raw));
-    if (!Number.isFinite(h) || h <= 0) return;
-    const next = Math.min(TIMER_FLOAT_MAX_H, Math.max(TIMER_FLOAT_MIN_H, h));
-    if (next === timerFloatHeight) return;
-    timerFloatHeight = next;
-    if (!timerFloatWin || timerFloatWin.isDestroyed()) return;
-    const b = timerFloatWin.getBounds();
-    if (b.height === next) return;
-    // 窗口在屏幕下半部分时保持「底边不动」，否则保持顶边，避免改高度时整窗上下跳
-    const { workArea } = screen.getDisplayMatching(b);
-    const anchorBottom = (b.y + b.height) > (workArea.y + workArea.height / 2);
-    const y = anchorBottom ? (b.y + b.height - next) : b.y;
-    timerFloatWin.setBounds({ x: b.x, y, width: TIMER_FLOAT_WIDTH, height: next });
-});
-
-// 宿主窗口推送外观配置（位置/置顶）
-ipcMain.on('timer-float-config', (event, cfg) => {
-    if (!isAllowedSender(event, ['main', 'tool'])) return;
-    if (!cfg || typeof cfg !== 'object') return;
-    const prevTop = timerFloatConfig.onTop !== false;
-    timerFloatConfig = { ...timerFloatConfig, ...cfg };
-    const nextTop = timerFloatConfig.onTop !== false;
-    if (timerFloatWin && !timerFloatWin.isDestroyed()) {
-        if (prevTop !== nextTop) timerFloatWin.setAlwaysOnTop(nextTop, 'floating');
-        timerFloatWin.webContents.send('timer-float-config', timerFloatConfig);
-        // 位置改了（且没被手动拖过）→ 立刻挪窗
-        if (cfg.pos && !Number.isFinite(cfg.x)) {
-            const p = timerFloatPresetPos(cfg.pos);
-            timerFloatWin.setPosition(p.x, p.y);
-        }
-    }
-});
-
-// 悬浮窗上的按钮 → 交回宿主执行（主窗 + 独立工具窗）
-ipcMain.on('timer-float-cmd', (event, payload) => {
-    if (!isAllowedSender(event, 'timer-float')) return;
-    const type = payload && payload.type;
-    if (type === 'close') { closeTimerFloat(); return; }
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('timer-float-command', payload);
-    if (toolWindowManager) toolWindowManager.broadcast('timer-float-command', payload);
 });
 
 // ========== 屏幕右下角强制站点通知窗（file://renderer/site-notice.html） ==========
@@ -2639,7 +2642,7 @@ const USERS_DB_PASSPHRASE = '7fa4-chat::users-db::v1';
 
 function getUsersDbPath() {
     if (app.isPackaged) return path.join(__dirname, '../renderer/users.7c');
-    return path.join(app.getAppPath(), 'src/renderer/public/users.7c');
+    return path.join(app.getAppPath(), 'public/users.7c');
 }
 
 // users.7c 是静态资源（262KB，随客户端分发）：解密一次缓存住，避免每次调用都读文件 + 解密 + 解析。

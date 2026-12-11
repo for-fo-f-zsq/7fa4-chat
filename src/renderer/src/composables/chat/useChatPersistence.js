@@ -1,6 +1,5 @@
 import { ref } from 'vue'
 import { store } from '../../store.js'
-import { isWebBrowser } from '../../utils/env.js'
 import {
   clearAllDirtyMsgKeys,
   clearDirtyMsgSnapshot,
@@ -214,7 +213,6 @@ function applyPinnedConvosToStore() {
  * 冷启动恢复 loadData、退登/切后台兜底 flushData。
  */
 export function useChatPersistence() {
-  const isWeb = isWebBrowser()
   const idsHydrated = new Set()
   const loadedDataUid = ref(null)
   let activeSavePromise = null
@@ -280,12 +278,6 @@ export function useChatPersistence() {
     })
     const prefsSig = JSON.stringify(prefs)
     const prefsChanged = prefsSig !== savedPrefsSig
-    if (isWeb) {
-      const r = await window.api.storeSaveAll(uid, { prefs })
-      if (r && r.success === false) throw new Error(r.error || 'storeSaveAll failed')
-      savedPrefsSig = prefsSig
-      return
-    }
 
     // 1) 会话元数据：指纹没变的不发（原来每次都把所有会话深拷一遍再全量发）
     const convos = []
@@ -405,7 +397,6 @@ export function useChatPersistence() {
   }
 
   async function ensureConvoMessages(kind, cid) {
-    if (isWeb) return
     const uid = store.self.uid
     if (!uid || cid == null) return
     const target = kind === 'group' ? store.groups[cid] : store.users[cid]
@@ -461,7 +452,6 @@ export function useChatPersistence() {
    * @returns {{ loaded: number, exhausted: boolean }}
    */
   async function loadOlderFromStore(kind, cid, pageSize = OLDER_PAGE_SIZE) {
-    if (isWeb) return { loaded: 0, exhausted: true }
     const uid = store.self.uid
     if (!uid || cid == null) return { loaded: 0, exhausted: true }
     const target = kind === 'group' ? store.groups[cid] : store.users[cid]
@@ -516,7 +506,7 @@ export function useChatPersistence() {
   }
 
   async function loadData() {
-    if (!store.self.uid && !isWeb) {
+    if (!store.self.uid) {
       const fallback = readFallbackUid()
       if (fallback && fallback.uid) Object.assign(store.self, fallback)
     }
@@ -524,22 +514,6 @@ export function useChatPersistence() {
     if (!uid || loadedDataUid.value === uid) return
     loadedDataUid.value = uid
     try { localStorage.setItem(LAST_UID_KEY, String(uid)) } catch {}
-    if (isWeb) {
-      try {
-        const pr = await window.api.storeLoadPrefs(uid)
-        if (pr && pr.success && pr.data) {
-          const d = pr.data
-          if (d.drafts) store.drafts = d.drafts
-          if (d.mutedConvos) store.mutedConvos = d.mutedConvos
-          if (d.hiddenConvos) store.hiddenConvos = d.hiddenConvos
-          if (d.pinnedConvos) store.pinnedConvos = d.pinnedConvos
-          if (d.stickers) store.stickers = d.stickers
-          if (Array.isArray(d.ownVotes)) store.ownVotes = pruneOwnVotes(d.ownVotes)
-          applyPinnedConvosToStore()
-        }
-      } catch {}
-      return
-    }
     try { await window.api.storeInit(uid) } catch {}
     try {
       const [cr, pr, lr] = await Promise.all([

@@ -108,7 +108,7 @@ function avatarOf(title) {
 }
 
 /**
- * 原生系统通知 payload 契约（桌面端 Electron Notification / 网页端 Web Notification / 安卓端共用）。
+ * 原生系统通知 payload 契约（桌面端 桌面端 通知 / 网页端 Web Notification / 安卓端共用）。
  * id 对同一会话稳定：通知中心/浏览器标签据此替换而不是堆叠。
  */
 export function buildNotificationPayload({

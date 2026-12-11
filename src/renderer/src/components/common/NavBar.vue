@@ -74,6 +74,7 @@
         </span>
       </template>
     </UiIconButton>
+    <!-- 网页版没有工具能力（工具依赖桌面/安卓壳），「下载客户端」放在导航最后。 -->
     <UiIconButton
       v-if="isWeb"
       class="nav-icon nav-download"
@@ -81,7 +82,7 @@
       size="lg"
       variant="ghost"
       aria-label="下载客户端"
-      title="下载客户端（Windows / Linux / macOS / Android）"
+      title="下载客户端"
       @click="openDownload"
     >
       <template #icon>
@@ -91,7 +92,6 @@
         </span>
       </template>
     </UiIconButton>
-
     <div class="nav-user-wrap">
       <NavUserMenu
         v-model:open="userMenu"
@@ -134,7 +134,7 @@ import { ref, computed } from 'vue'
 import { UiAvatar, UiBadge, UiIconButton } from '@/ui'
 import NavUserMenu from './NavUserMenu.vue'
 import { store } from '../../store.js'
-import { isUserHiddenBySetting, isWebBrowser, officialSiteUrl, officialDownloadUrl, feedbackPageUrl, avatarTint } from '../../utils.js'
+import { isUserHiddenBySetting, isWebBrowser, officialSiteUrl, officialDownloadUrl, avatarTint } from '../../utils.js'
 
 const props = defineProps({
   pageType: String,
@@ -148,6 +148,7 @@ const props = defineProps({
 const emit = defineEmits(['switch', 'user-action'])
 
 const userMenu = ref(false)
+const isWeb = isWebBrowser()
 const fxOff = computed(() => (store.setting?.effectLevel || 'efficiency') === 'performance')
 
 const chatUnread = computed(() =>
@@ -191,23 +192,8 @@ function openAnnouncement() {
   window.dispatchEvent(new CustomEvent('open-announcement'))
 }
 
-const isWeb = isWebBrowser()
-async function openFeedback() {
+function openFeedback() {
   userMenu.value = false
-  if (isWeb) {
-    let ver = ''
-    try {
-      ver = String((await window.api.getVersion()) || '')
-    } catch {
-      /* ignore */
-    }
-    try {
-      window.api.openExternal(feedbackPageUrl('web', ver))
-    } catch {
-      /* ignore */
-    }
-    return
-  }
   window.dispatchEvent(new CustomEvent('open-feedback'))
 }
 

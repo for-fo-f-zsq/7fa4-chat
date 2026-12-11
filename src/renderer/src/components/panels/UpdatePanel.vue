@@ -28,14 +28,11 @@
         </div>
         <div class="update-actions">
           <UiButton v-if="updateStatus === 'available'" variant="secondary" size="sm" icon="fas fa-download" @click="downloadUpdate">
-            {{ isMobileWeb ? (apkUrl ? '下载新版 APK' + apkSizeText : '前往 GitLab 下载页') : '下载更新' }}
+            下载更新
           </UiButton>
           <UiButton v-if="updateStatus === 'downloaded'" variant="primary" size="sm" icon="fas fa-sync-alt" @click="installUpdate">
             安装并重启
           </UiButton>
-        </div>
-        <div v-if="isAndroid && updateStatus === 'available' && apkUrl" class="update-apk-hint">
-          将调用系统浏览器下载安装包，下载完成后点击安装即可升级
         </div>
       </UiCard>
 
@@ -52,8 +49,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { UiButton, UiCard, UiIconButton, UiProgress } from '@/ui'
-import { store } from '@/store.js'
-import { checkAppUpdate, compareVersion, officialDownloadUrl } from '@/utils.js'
+import { compareVersion } from '@/utils.js'
+import { isWebBrowser } from '@/utils/env.js'
 import ChangelogViewer from '@/components/common/ChangelogViewer.vue'
 import PanelShell from '@/components/common/PanelShell.vue'
 
@@ -111,48 +108,46 @@ const updateStatusClass = computed(() => ({
 }))
 
 function handleUpdateStatus(data) {
-  updateStatus.value = data.status
-  if (data.info) updateInfo.value = data.info
+  if (!data || typeof data !== 'object' || !data.status) return
+  const status = data.status
+  updateStatus.value = status
+  // 桌面/安卓两种壳的载荷形状不同：桌面是 {status,info}，安卓自更新壳是扁平 {status,version,url,notes}。
+  const info = data.info || (data.version ? { version: data.version, url: data.url, notes: data.notes } : null)
+  if (info) updateInfo.value = info
   if (data.progress) downloadProgress.value = data.progress.percent
-  if (data.error) updateError.value = data.error
-}
-
-const isMobileWeb = !!window.__7FA4_WEB__
-const isAndroid = window.__7FA4_PLATFORM__ === 'android' || window.__7FA4_NATIVE__ === true
-const apkUrl = computed(() => (isAndroid ? store.update.apkUrl || '' : ''))
-const apkSizeText = computed(() => {
-  const b = store.update.apkSize || 0
-  return b ? `（${(b / 1024 / 1024).toFixed(1)}MB）` : ''
-})
-
-function gotoDownloadPage() {
-  window.api.openExternal?.(officialDownloadUrl())
-}
-
-function openApkOrPage() {
-  if (apkUrl.value) window.api.openExternal?.(apkUrl.value)
-  else gotoDownloadPage()
+  if (status === 'error') updateError.value = data.error || '未知错误'
+  if (status === 'not-available') latestVersion.value = (info && info.version) || ''
 }
 
 async function checkForUpdate() {
   updateStatus.value = 'checking'
   updateError.value = ''
   try {
-    if (isMobileWeb && window.api.fetchVersionInfo) {
-      const u = await checkAppUpdate()
-      latestVersion.value = u.latest || ''
-      if (u.error && !u.latest) {
+    // 网页版没有自更新壳：按旧网页版做法读 GitLab 最新 release 做版本比对
+    //（基址是 <主机名>:9080，与公开站点 :8888 区分开；不要再拼成 :8888:9080）。
+    if (isWebBrowser() && typeof window.api?.fetchVersionInfo === 'function') {
+      const r = await window.api.fetchVersionInfo()
+      if (!r || !r.success) {
         updateStatus.value = 'error'
-        updateError.value = u.error
-      } else if (u.hasUpdate) {
+        updateError.value = (r && r.error) || '获取最新版本失败'
+        return
+      }
+      latestVersion.value = r.latestVersion || ''
+      const current = version.value || ((await window.api.getVersion().catch(() => '')) || '')
+      if (!version.value && current) version.value = current
+      const hasUpdate = !!r.latestVersion && compareVersion(r.latestVersion, current) > 0
+      if (hasUpdate) {
         updateStatus.value = 'available'
-        updateInfo.value = { version: u.latest }
+        updateInfo.value = { version: r.latestVersion }
       } else {
         updateStatus.value = 'not-available'
       }
       return
     }
-    await window.api.checkForUpdate()
+    const res = await window.api.checkForUpdate()
+    // 不再只等 update-status 事件：RPC 的返回值本身就带最终状态，
+    // 事件通道在安卓自更新壳上可能延迟/丢失，直接消费可避免「一直正在检查」。
+    if (res && typeof res === 'object' && res.status && res.status !== 'checking') handleUpdateStatus(res)
   } catch (e) {
     updateStatus.value = 'error'
     updateError.value = e.message
@@ -160,10 +155,6 @@ async function checkForUpdate() {
 }
 
 async function downloadUpdate() {
-  if (isMobileWeb) {
-    openApkOrPage()
-    return
-  }
   try {
     await window.api.downloadUpdate()
   } catch (e) {
@@ -173,10 +164,6 @@ async function downloadUpdate() {
 }
 
 function installUpdate() {
-  if (isMobileWeb) {
-    openApkOrPage()
-    return
-  }
   window.api.installUpdate()
 }
 

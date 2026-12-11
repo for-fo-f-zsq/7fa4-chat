@@ -1,23 +1,20 @@
 import { computed, ref } from 'vue'
-import { gitlabRawUrl, officialSiteUrl } from '../../utils.js'
+import { officialSiteUrl } from '../../utils.js'
 
 /**
- * 赞赏码加载（官网优先，失败回退 GitLab 仓库）、放大开关与赞助者名单拉取。
+ * 赞赏码加载、放大开关与赞助者名单拉取。
+ *
+ * 数据全部来自 7FA4 站点后台（`/7fa4-chat/api/sponsors`、`/7fa4-chat/api/donate-qr`），
+ * 不再回退 GitLab(9080) 仓库文件——赞助名单与赞赏码已完全由站点后台维护，
+ * GitLab 上旧的 assets/sponsors.json、assets/donate-qr.jpg 可以删除。
  */
 export function useDonateQr() {
-  const useFallbackQr = ref(false)
-  const donateSrc = computed(() =>
-    useFallbackQr.value ? gitlabRawUrl('assets/donate-qr.jpg') : `${officialSiteUrl()}donate-qr.jpg`,
-  )
+  const donateSrc = computed(() => `${officialSiteUrl()}api/donate-qr`)
   const donateZoom = ref(false)
   const qrError = ref(false)
   const sponsors = ref([])
 
   function onQrImgError() {
-    if (!useFallbackQr.value) {
-      useFallbackQr.value = true
-      return
-    }
     qrError.value = true
   }
 

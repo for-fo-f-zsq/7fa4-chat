@@ -7,6 +7,7 @@ const STATUS_TEXT = {
   downloading: '下载中',
   installed: '已安装',
   outdated: '有新版',
+  delisted: '已下架',
 }
 
 const FALLBACK_ICONS = {
@@ -18,11 +19,45 @@ const FALLBACK_ICONS = {
   math: 'fas fa-square-root-variable',
 }
 
+const PERMISSION_LABELS = {
+  files: '文件读写（用户主动选择文件/保存位置）',
+  clipboard: '剪贴板读写',
+  notifications: '发送系统通知',
+  links: '打开外部链接',
+  'users.read': '读取只读用户名单快照',
+  'chat.share': '分享图片到聊天',
+  'tools.call': '调用其他工具',
+}
+
 const MANIFEST_CACHE_KEY = 'tools-manifest-cache-v1'
 const INSTALLED_CACHE_KEY = 'tools-installed-cache-v1'
+const TOOLS_ORDER_KEY = '7fa4_tools_order'
+const LAST_CHECK_KEY = 'tools-last-check-v1'
 const MANIFEST_AUTO_REFRESH_MS = 10 * 60 * 1000
 const MANIFEST_MIN_REFRESH_GAP_MS = 30 * 1000
 const MANIFEST_RETRY_MS = 60 * 1000
+// 刷新按钮/自动刷新至少显示的时长：避免命中缓存时「刚点就结束」，让耗时观感稳定。
+const MIN_LOADING_MS = 400
+
+function readToolsOrder() {
+  try {
+    const raw = localStorage.getItem(TOOLS_ORDER_KEY)
+    if (!raw) return []
+    const arr = JSON.parse(raw)
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x) : []
+  } catch {
+    return []
+  }
+}
+
+function writeToolsOrder(ids) {
+  try {
+    if (!Array.isArray(ids)) return
+    localStorage.setItem(TOOLS_ORDER_KEY, JSON.stringify(ids))
+  } catch {
+    /* ignore */
+  }
+}
 
 function readManifestCache() {
   try {
@@ -42,6 +77,22 @@ function writeManifestCache(tools, at, builtAt) {
       MANIFEST_CACHE_KEY,
       JSON.stringify({ updatedAt: at || '', manifestBuiltAt: builtAt || '', tools }),
     )
+  } catch {
+    /* ignore */
+  }
+}
+
+function readLastCheckAt() {
+  try {
+    return localStorage.getItem(LAST_CHECK_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeLastCheckAt(iso) {
+  try {
+    localStorage.setItem(LAST_CHECK_KEY, iso)
   } catch {
     /* ignore */
   }
@@ -82,6 +133,33 @@ function formatDateTime(raw) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+export function formatPermissionLabel(perm) {
+  return PERMISSION_LABELS[perm] || String(perm)
+}
+
+export function formatPermissionSummary(tool) {
+  const lines = []
+  const perms = Array.isArray(tool?.permissions) ? tool.permissions : []
+  if (perms.length) {
+    lines.push('所需权限：' + perms.map(formatPermissionLabel).join('、'))
+  } else {
+    lines.push('所需权限：无特殊权限（仅主题与本地隔离存储）')
+  }
+  const domains = Array.isArray(tool?.network?.domains) ? tool.network.domains : []
+  if (domains.length) {
+    lines.push('允许联网域名：' + domains.join(', '))
+  } else {
+    lines.push('网络策略：完全离线（禁止联网）')
+  }
+  const cspFlags = []
+  if (tool?.csp?.inlineScript) cspFlags.push('内联脚本')
+  if (tool?.csp?.wasm) cspFlags.push('WebAssembly')
+  if (Array.isArray(tool?.csp?.iframe) && tool.csp.iframe.length) cspFlags.push('嵌入 iframe')
+  if (tool?.csp?.dataFont) cspFlags.push('data: 字体')
+  if (cspFlags.length) lines.push('安全声明：' + cspFlags.join('、'))
+  return lines.join('\n')
+}
+
 export function toolIcon(card) {
   return card?.icon || FALLBACK_ICONS[card?.id] || 'fas fa-puzzle-piece'
 }
@@ -112,55 +190,74 @@ export function progressFile(card) {
 }
 
 /**
- * 远端工具清单拉取、本地安装状态、下载进度与批量更新管理。
+ * 远端工具商店清单、本地安装状态（含本地导入）、下载进度、权限确认与开发者提交管理。
  * @param {(payload: object) => void} onOpenTool
  */
 export function useToolsManager(onOpenTool) {
-  const loading = ref(true)
+  const loading = ref(false)
   const loadError = ref('')
   const actionError = ref('')
   const remoteTools = ref([])
   const installedMap = ref(readInstalledCache())
+  const backgroundIds = ref(new Set())
   const progressMap = ref({})
   const busyMap = ref({})
   const updatedAt = ref('')
   const manifestBuiltAt = ref('')
   const appVersion = ref('')
+  const isCatalogCached = ref(false)
+  const lastCheckedAt = ref(readLastCheckAt())
+
+  // 商店筛选与排序
+  const searchQuery = ref('')
+  const selectedCategory = ref('all')
+  const sortBy = ref('recommended')
+  const detailTool = ref(null)
+  const toolsOrder = ref(readToolsOrder())
+
+  // 开发者提交记录
+  const submissions = ref([])
+  const submissionsLoading = ref(false)
 
   const cachedManifest = readManifestCache()
   if (cachedManifest) {
     remoteTools.value = cachedManifest.tools
     updatedAt.value = cachedManifest.updatedAt || ''
     manifestBuiltAt.value = cachedManifest.manifestBuiltAt || ''
+    isCatalogCached.value = true
   }
 
   let manifestTimer = null
   let manifestRetryTimer = null
-  let lastManifestAt = 0
-  let nonSilentLoadSeq = 0
-  let manifestSeq = 0
-  let installedSeq = 0
+  let lastRefreshAt = 0
+  // 单飞：同一时刻最多一个完整刷新在跑，重复触发复用同一个 Promise。
+  let inflightRefresh = null
   let unsubscribeProgress = null
+  let unsubscribeBg = null
 
   function pageVisible() {
     return typeof document === 'undefined' || document.visibilityState === 'visible'
   }
 
-  function refreshManifestInBackground() {
-    if (!pageVisible()) return
-    if (Date.now() - lastManifestAt < MANIFEST_MIN_REFRESH_GAP_MS) return
-    load({ silent: true })
+  /**
+   * 自动刷新：与手动刷新走完全相同的「完整刷新」路径（用户要求新版本工具的全部刷新都等同于点一次完整刷新），
+   * 只是额外受最小间隔约束，避免窗口聚焦/可见性变化时连续触发。
+   */
+  function autoRefresh() {
+    if (!pageVisible() || inflightRefresh) return
+    if (Date.now() - lastRefreshAt < MANIFEST_MIN_REFRESH_GAP_MS) return
+    load({ auto: true })
   }
 
   function onVisibilityChange() {
-    if (pageVisible()) refreshManifestInBackground()
+    if (pageVisible()) autoRefresh()
   }
 
   function scheduleAutoRetry() {
     if (manifestRetryTimer || !pageVisible()) return
     manifestRetryTimer = setTimeout(() => {
       manifestRetryTimer = null
-      load({ silent: true })
+      load({ auto: true })
     }, MANIFEST_RETRY_MS)
   }
 
@@ -171,6 +268,14 @@ export function useToolsManager(onOpenTool) {
 
   const errorText = computed(() => loadError.value || actionError.value)
   const canRetry = computed(() => !!loadError.value)
+
+  const remoteById = computed(() => {
+    const map = {}
+    for (const tool of remoteTools.value) {
+      if (tool && tool.id) map[tool.id] = tool
+    }
+    return map
+  })
 
   const remoteCards = computed(() =>
     remoteTools.value.map((tool) => {
@@ -185,6 +290,7 @@ export function useToolsManager(onOpenTool) {
       if (progress) state = 'downloading'
       else if (!installedInfo) state = 'not-installed'
       else if (outdated) state = 'outdated'
+      const authorUid = Number(tool.author ?? installedInfo?.author ?? 0)
       return {
         ...tool,
         raw: tool,
@@ -194,12 +300,140 @@ export function useToolsManager(onOpenTool) {
         outdated,
         blocked: isBelowMinApp(tool),
         state,
+        isOfficial: authorUid === 991 || tool.isOfficial === true,
+        source: installedInfo?.source || 'store',
+        isRunningBackground: backgroundIds.value.has(tool.id),
       }
     }),
   )
 
+  /** 所有已安装工具（合并商店 + 本地导入），按用户自定义顺序排序，新装工具排在末尾 */
+  const installedCards = computed(() => {
+    const out = []
+    for (const [id, info] of Object.entries(installedMap.value || {})) {
+      if (!info) continue
+      const storeTool = remoteById.value[id] || null
+      const busy = busyMap.value[id] || ''
+      const progress = progressMap.value[id] || null
+      const outdated =
+        !!storeTool?.version &&
+        compareVersion(String(info.version || '0'), String(storeTool.version)) < 0
+      // 商店下架后本地仍安装：catalog 里没有该 id，但文件与授权都还在（可打开/卸载，不参与更新）
+      const delisted = (info.source || 'store') === 'store' && !storeTool
+      const authorUid = Number(info.author ?? storeTool?.author ?? 0)
+      out.push({
+        id,
+        name: info.name || storeTool?.name || id,
+        desc: info.description || info.summary || storeTool?.summary || storeTool?.description || storeTool?.desc || '',
+        icon: info.icon || storeTool?.icon || '',
+        category: info.category || storeTool?.category || 'other',
+        version: info.version || '0.0.0',
+        storeVersion: storeTool?.version || '',
+        author: authorUid,
+        authorName: info.authorName || storeTool?.authorName || (authorUid === 991 ? '官方' : authorUid ? `UID ${authorUid}` : '本地'),
+        isOfficial: authorUid === 991 || storeTool?.isOfficial === true,
+        source: info.source || 'store',
+        permissions: Array.isArray(info.permissions) ? info.permissions : (storeTool?.permissions || []),
+        network: info.network || storeTool?.network || null,
+        csp: info.csp || storeTool?.csp || null,
+        entry: info.entry || storeTool?.entry || 'index.html',
+        size: info.size || storeTool?.size || 0,
+        downloads: storeTool?.downloads || 0,
+        installedInfo: info,
+        raw: storeTool || { ...info, id },
+        storeTool,
+        outdated,
+        delisted,
+        progress,
+        busy,
+        state: progress ? 'downloading' : outdated ? 'outdated' : delisted ? 'delisted' : 'installed',
+        isRunningBackground: backgroundIds.value.has(id),
+      })
+    }
+    const orderIdx = new Map(toolsOrder.value.map((id, idx) => [id, idx]))
+    out.sort((a, b) => {
+      const ia = orderIdx.has(a.id) ? orderIdx.get(a.id) : Infinity
+      const ib = orderIdx.has(b.id) ? orderIdx.get(b.id) : Infinity
+      if (ia !== ib) return ia - ib
+      return 0
+    })
+    return out
+  })
+
+  function reorderInstalledTools(fromId, toId, pos = 'before') {
+    if (!fromId || !toId || fromId === toId) return
+    const ids = installedCards.value.map((c) => c.id)
+    const fromIdx = ids.indexOf(fromId)
+    if (fromIdx < 0 || !ids.includes(toId)) return
+    const [moved] = ids.splice(fromIdx, 1)
+    let insertIdx = ids.indexOf(toId)
+    if (insertIdx < 0) return
+    if (pos === 'after') insertIdx += 1
+    ids.splice(insertIdx, 0, moved)
+    toolsOrder.value = ids
+    writeToolsOrder(ids)
+  }
+
+  const categories = computed(() => {
+    const set = new Set()
+    for (const c of remoteCards.value) {
+      if (c.category) set.add(c.category)
+    }
+    return ['all', ...Array.from(set)]
+  })
+
+  const filteredCards = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase()
+    const cat = selectedCategory.value
+    const filtered = remoteCards.value.filter((c) => {
+      if (cat && cat !== 'all' && c.category !== cat) return false
+      if (!q) return true
+      const hay = [c.id, c.name, c.summary, c.description, c.desc, c.authorName].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(q)
+    })
+    if (sortBy.value === 'downloads') {
+      filtered.sort((a, b) => (Number(b.downloads) || 0) - (Number(a.downloads) || 0))
+    } else if (sortBy.value === 'recent') {
+      filtered.sort((a, b) => {
+        const ta = Date.parse(a.updatedAt || a.publishedAt || a.createdAt || 0) || 0
+        const tb = Date.parse(b.updatedAt || b.publishedAt || b.createdAt || 0) || 0
+        if (tb !== ta) return tb - ta
+        return (Number(b.downloads) || 0) - (Number(a.downloads) || 0)
+      })
+    } else {
+      // recommended: 官方与已安装优先，其次按下载量
+      filtered.sort((a, b) => {
+        const scoreA = (a.isOfficial ? 2 : 0) + (a.installedInfo ? 1 : 0)
+        const scoreB = (b.isOfficial ? 2 : 0) + (b.installedInfo ? 1 : 0)
+        if (scoreB !== scoreA) return scoreB - scoreA
+        return (Number(b.downloads) || 0) - (Number(a.downloads) || 0)
+      })
+    }
+    return filtered
+  })
+
+  const updatableCount = computed(() => installedCards.value.filter((c) => c.outdated).length)
   const updatedAtText = computed(() => formatDateTime(updatedAt.value))
   const manifestBuiltAtText = computed(() => formatDateTime(manifestBuiltAt.value))
+
+  /** 最近一次「成功从商店拿到清单」的时间（无更新时也要给用户看）。 */
+  const lastCheckedAtText = computed(() => {
+    if (!lastCheckedAt.value) return ''
+    const time = Date.parse(lastCheckedAt.value)
+    if (Number.isNaN(time)) return ''
+    const diff = Date.now() - time
+    if (diff < 0) return formatDateTime(lastCheckedAt.value)
+    if (diff < 60 * 1000) return '刚刚'
+    if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前`
+    if (diff < 24 * 60 * 60 * 1000) return `${Math.floor(diff / 3600000)} 小时前`
+    return formatDateTime(lastCheckedAt.value)
+  })
+
+  function markChecked() {
+    const iso = new Date().toISOString()
+    lastCheckedAt.value = iso
+    writeLastCheckAt(iso)
+  }
 
   function handleProgress(evt) {
     if (!evt || !evt.id) return
@@ -214,33 +448,42 @@ export function useToolsManager(onOpenTool) {
     }
   }
 
-  function applyManifestFallback(reason, errors) {
-    const cache = readManifestCache()
-    if (cache) {
-      remoteTools.value = cache.tools
-      updatedAt.value = cache.updatedAt || ''
-      manifestBuiltAt.value = cache.manifestBuiltAt || ''
+  async function refreshBackgroundTools() {
+    const api = window.api || {}
+    if (typeof api.listBackgroundTools !== 'function') return
+    try {
+      const res = await api.listBackgroundTools()
+      const ids = Array.isArray(res?.ids) ? res.ids : Array.isArray(res) ? res : []
+      backgroundIds.value = new Set(ids)
+    } catch {
+      /* ignore */
     }
-    const hasCachedList = cache ? cache.tools.length > 0 : remoteTools.value.length > 0
-    errors.push(
-      hasCachedList
-        ? `获取工具列表失败：${reason}（已显示上次缓存的清单，已安装工具仍可打开）`
-        : `获取工具列表失败：${reason}`,
-    )
   }
 
-  async function load(options = {}) {
-    const silent = options?.silent === true
-    const currentNonSilentSeq = silent ? nonSilentLoadSeq : ++nonSilentLoadSeq
-    if (!silent) {
-      loading.value = true
+  /**
+   * 唯一的刷新入口：完整刷新。
+   * - 手动刷新、自动刷新（定时器/可见性/聚焦/失败重试）都走这里，行为完全一致；
+   * - 单飞：刷新进行中再次触发不会并发拉取，也不会出现「后发起的刷新结果覆盖先前的」；
+   * - 返回同一个 Promise，调用方可以 await 到本次完整刷新的结束。
+   */
+  function load(options = {}) {
+    const auto = options?.auto === true
+    if (inflightRefresh) return inflightRefresh
+    inflightRefresh = runRefresh(auto).finally(() => {
+      inflightRefresh = null
+    })
+    return inflightRefresh
+  }
+
+  async function runRefresh(auto) {
+    const startedAt = Date.now()
+    loading.value = true
+    if (!auto) {
       loadError.value = ''
       actionError.value = ''
     }
     const api = window.api || {}
     const errors = []
-    const currentManifestSeq = ++manifestSeq
-    const currentInstalledSeq = ++installedSeq
 
     const unsupported = () => Promise.reject(new Error('当前客户端不支持远端工具，请更新应用'))
 
@@ -255,25 +498,26 @@ export function useToolsManager(onOpenTool) {
       }
     })()
 
-    // 远端清单与本地已安装状态独立结算：本地检查毫秒级返回，不能被慢网络阻塞成“全员未安装”。
     const manifestTask = (async () => {
       try {
         const res =
           typeof api.fetchToolsManifest === 'function'
             ? await api.fetchToolsManifest()
             : await unsupported()
-        if (currentManifestSeq !== manifestSeq) return
         if (res && res.success) {
           remoteTools.value = Array.isArray(res.tools) ? res.tools : []
           manifestBuiltAt.value = res.updatedAt || ''
           updatedAt.value = new Date().toISOString()
-          writeManifestCache(remoteTools.value, updatedAt.value, manifestBuiltAt.value)
+          isCatalogCached.value = !!res.cached
+          if (!res.cached) {
+            writeManifestCache(remoteTools.value, updatedAt.value, manifestBuiltAt.value)
+            markChecked()
+          }
         } else {
-          applyManifestFallback((res && res.error) || '未知错误', errors)
+          errors.push(`获取工具商店目录失败：${(res && res.error) || '未知错误'}`)
         }
       } catch (err) {
-        if (currentManifestSeq !== manifestSeq) return
-        applyManifestFallback(formatError(err), errors)
+        errors.push(`获取工具商店目录失败：${formatError(err)}`)
       }
     })()
 
@@ -283,7 +527,6 @@ export function useToolsManager(onOpenTool) {
           typeof api.listInstalledTools === 'function'
             ? await api.listInstalledTools()
             : await unsupported()
-        if (currentInstalledSeq !== installedSeq) return
         if (res && res.success) {
           const next = res.installed || {}
           installedMap.value = next
@@ -292,28 +535,24 @@ export function useToolsManager(onOpenTool) {
           errors.push(`获取已安装工具失败：${(res && res.error) || '未知错误'}`)
         }
       } catch (err) {
-        if (currentInstalledSeq !== installedSeq) return
         errors.push(`获取已安装工具失败：${formatError(err)}`)
       }
     })()
 
-    await Promise.allSettled([versionTask, manifestTask, installedTask])
+    await Promise.allSettled([versionTask, manifestTask, installedTask, refreshBackgroundTools()])
 
-    lastManifestAt = Date.now()
-    if (silent) {
-      if (errors.length) {
-        console.warn('[tools-view] 自动刷新工具清单失败:', errors.join('；'))
-        scheduleAutoRetry()
-      } else {
-        loadError.value = ''
-      }
-      return
-    }
-    if (currentNonSilentSeq === nonSilentLoadSeq) {
+    // 至少转一小会儿：命中服务端/网络缓存时避免「刚点就结束」，让刷新耗时的观感稳定。
+    const remain = MIN_LOADING_MS - (Date.now() - startedAt)
+    if (remain > 0) await new Promise((resolve) => setTimeout(resolve, remain))
+
+    lastRefreshAt = Date.now()
+    loading.value = false
+    if (errors.length) {
       loadError.value = errors.join('；')
-      loading.value = false
+      scheduleAutoRetry()
+    } else {
+      loadError.value = ''
     }
-    if (errors.length) scheduleAutoRetry()
   }
 
   async function refreshInstalled() {
@@ -331,30 +570,55 @@ export function useToolsManager(onOpenTool) {
     }
   }
 
+  async function confirmToolPermissions(tool, isUpdate = false, prevPermissions = []) {
+    const nextPerms = Array.isArray(tool?.permissions) ? tool.permissions : []
+    const prevSet = new Set(Array.isArray(prevPermissions) ? prevPermissions : [])
+    const added = nextPerms.filter((p) => !prevSet.has(p))
+    if (isUpdate && added.length === 0) return true
+    const title = isUpdate ? `更新「${tool.name || tool.id}」新增权限确认` : `安装「${tool.name || tool.id}」`
+    const summary = formatPermissionSummary(tool)
+    const msg = isUpdate
+      ? `新版本新增以下权限：\n${added.map(formatPermissionLabel).join('、')}\n\n${summary}\n\n确认授予并继续更新吗？`
+      : `${summary}\n\n确认安装该工具吗？`
+    return await showConfirm({
+      title,
+      message: msg,
+      confirmText: isUpdate ? '同意并更新' : '安装',
+    })
+  }
+
   async function installTool(card) {
     const api = window.api || {}
     if (typeof api.installTool !== 'function') {
       actionError.value = '当前客户端不支持安装远端工具，请更新应用'
       return
     }
-    const meta = JSON.parse(JSON.stringify(card.raw || card))
+    const rawTool = card.storeTool || card.raw || card
+    const meta = JSON.parse(JSON.stringify(rawTool))
     const name = meta.name || meta.id
     if (busyMap.value[meta.id]) return
+    const isUpdate = card.state === 'outdated' || card.outdated
+    const confirmed = await confirmToolPermissions(meta, isUpdate, card.installedInfo?.permissions)
+    if (!confirmed) return
+
     busyMap.value[meta.id] = 'install'
     actionError.value = ''
     try {
-      const res = await api.installTool(meta)
+      const res =
+        isUpdate && typeof api.updateTool === 'function'
+          ? await api.updateTool(meta.id)
+          : await api.installTool(meta)
       if (!res || !res.success) throw new Error((res && res.error) || '安装失败')
       await refreshInstalled()
     } catch (err) {
-      actionError.value = `${card.outdated ? '更新' : '安装'}「${name}」失败：${formatError(err)}`
+      actionError.value = `${isUpdate ? '更新' : '安装'}「${name}」失败：${formatError(err)}`
     } finally {
       delete busyMap.value[meta.id]
       delete progressMap.value[meta.id]
     }
   }
 
-  async function removeTool(card) {
+  async function removeTool(card, options = {}) {
     const api = window.api || {}
     if (typeof api.removeTool !== 'function') {
       actionError.value = '当前客户端不支持卸载远端工具，请更新应用'
@@ -362,24 +626,39 @@ export function useToolsManager(onOpenTool) {
     }
     if (busyMap.value[card.id]) return
     const name = card.name || card.id
-    const ok = await showConfirm({
-      title: '卸载工具',
-      message: `确定卸载「${name}」吗？卸载后可随时重新下载。`,
-      confirmText: '卸载',
-      danger: true,
-    })
-    if (!ok) return
+    let deleteData = !!options.deleteData
+    if (!options.skipConfirm) {
+      const ok = await showConfirm({
+        title: '卸载工具',
+        message: `确定卸载「${name}」吗？卸载后默认保留工具本地数据，可随时重新安装。`,
+        confirmText: '卸载',
+        danger: true,
+      })
+      if (!ok) return
+    }
     if (busyMap.value[card.id]) return
     busyMap.value[card.id] = 'remove'
     actionError.value = ''
     try {
-      const res = await api.removeTool(card.id)
+      const res = await api.removeTool(card.id, deleteData)
       if (!res || !res.success) throw new Error((res && res.error) || '卸载失败')
       await refreshInstalled()
+      await refreshBackgroundTools()
     } catch (err) {
       actionError.value = `卸载「${name}」失败：${formatError(err)}`
     } finally {
       delete busyMap.value[card.id]
+    }
+  }
+
+  async function stopBackground(card) {
+    const api = window.api || {}
+    if (typeof api.stopBackgroundTool !== 'function') return
+    try {
+      await api.stopBackgroundTool(card.id)
+      await refreshBackgroundTools()
+    } catch (err) {
+      actionError.value = `停止「${card.name || card.id}」失败：${formatError(err)}`
     }
   }
 
@@ -408,7 +687,7 @@ export function useToolsManager(onOpenTool) {
         }
         return
       }
-      onOpenTool({
+      onOpenTool?.({
         remote: true,
         ...payload,
       })
@@ -416,6 +695,59 @@ export function useToolsManager(onOpenTool) {
       actionError.value = `打开「${card.name || card.id}」失败：${formatError(err)}`
     } finally {
       delete busyMap.value[card.id]
+    }
+  }
+
+  async function importLocalTool() {
+    const api = window.api || {}
+    if (typeof api.importLocalTool !== 'function') {
+      actionError.value = '当前客户端不支持导入本地工具包'
+      return null
+    }
+    actionError.value = ''
+    try {
+      const res = await api.importLocalTool()
+      if (!res) return null
+      if (res.canceled) return res
+      if (!res.success) throw new Error(res.error || '导入失败')
+      await refreshInstalled()
+      return res
+    } catch (err) {
+      actionError.value = `导入本地工具包失败：${formatError(err)}`
+      return { success: false, error: formatError(err) }
+    }
+  }
+
+  async function refreshSubmissions() {
+    const api = window.api || {}
+    if (typeof api.myToolSubmissions !== 'function') return
+    submissionsLoading.value = true
+    try {
+      const res = await api.myToolSubmissions()
+      if (res && res.success) {
+        submissions.value = Array.isArray(res.items) ? res.items : Array.isArray(res.submissions) ? res.submissions : []
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      submissionsLoading.value = false
+    }
+  }
+
+  async function submitTool(id, isUpdate = false) {
+    const api = window.api || {}
+    const fn = isUpdate && typeof api.updateRemoteTool === 'function' ? api.updateRemoteTool : api.submitTool
+    if (typeof fn !== 'function') return { success: false, error: '当前客户端不支持提交工具' }
+    actionError.value = ''
+    try {
+      const res = isUpdate && fn === api.updateRemoteTool ? await fn(id) : await fn(id, isUpdate)
+      if (!res || !res.success) throw new Error((res && res.error) || '提交失败')
+      await refreshSubmissions()
+      return res
+    } catch (err) {
+      const msg = formatError(err)
+      actionError.value = `${isUpdate ? '提交更新' : '审核发布'}失败：${msg}`
+      return { success: false, error: msg }
     }
   }
 
@@ -427,6 +759,7 @@ export function useToolsManager(onOpenTool) {
       (card) => !card.blocked && (card.state === 'not-installed' || card.state === 'outdated'),
     ),
   )
+  const batchUpdateTargets = computed(() => installedCards.value.filter((c) => c.outdated))
   const batchDownloadCount = computed(
     () => batchTargets.value.filter((card) => card.state === 'not-installed').length,
   )
@@ -445,14 +778,14 @@ export function useToolsManager(onOpenTool) {
     return parts.length ? `一次性处理 ${parts.join('、')}` : ''
   })
 
-  async function batchInstall() {
+  async function batchInstall(onlyUpdates = false) {
     const api = window.api || {}
     if (typeof api.installTool !== 'function') {
       actionError.value = '当前客户端不支持安装远端工具，请更新应用'
       return
     }
     if (batchRunning.value) return
-    const targets = batchTargets.value.slice()
+    const targets = (onlyUpdates ? batchUpdateTargets.value : batchTargets.value).slice()
     if (!targets.length) return
     batchRunning.value = true
     batchDone.value = 0
@@ -464,17 +797,13 @@ export function useToolsManager(onOpenTool) {
     const failed = []
     for (const card of targets) {
       try {
-        const meta = JSON.parse(JSON.stringify(card.raw || card))
-        const res = await api.installTool(meta)
+        const meta = JSON.parse(JSON.stringify(card.storeTool || card.raw || card))
+        const isUpdate = card.state === 'outdated' || card.outdated
+        const res =
+          isUpdate && typeof api.updateTool === 'function'
+            ? await api.updateTool(meta.id)
+            : await api.installTool(meta)
         if (!res || !res.success) throw new Error((res && res.error) || '安装失败')
-        installedMap.value = {
-          ...installedMap.value,
-          [card.id]: {
-            version: card.version || '',
-            installedAt: new Date().toISOString(),
-            size: Number(card.size) || 0,
-          },
-        }
         await refreshInstalled()
       } catch (err) {
         failed.push(`${card.name || card.id}：${formatError(err)}`)
@@ -486,6 +815,118 @@ export function useToolsManager(onOpenTool) {
     }
     batchRunning.value = false
     if (failed.length) actionError.value = `批量处理完成，${failed.length} 个失败 —— ${failed.join('；')}`
+  }
+
+  /** 单个工具更新：新增权限必须确认后，把完整授权集显式传给宿主（避免静默扩权）。 */
+  async function updateTool(card) {
+    const api = window.api || {}
+    if (typeof api.updateTool !== 'function') {
+      actionError.value = '当前客户端不支持更新远端工具，请更新应用'
+      return
+    }
+    if (!card || busyMap.value[card.id]) return
+    const meta = card.storeTool || card.raw || { ...card, id: card.id }
+    const confirmed = await confirmToolPermissions(meta, true, card.installedInfo?.permissions)
+    if (!confirmed) return
+    busyMap.value[card.id] = 'install'
+    actionError.value = ''
+    try {
+      const granted = Array.from(
+        new Set([
+          ...(card.installedInfo?.grantedPermissions || card.installedInfo?.permissions || []),
+          ...(Array.isArray(meta.permissions) ? meta.permissions : []),
+        ]),
+      )
+      const res = await api.updateTool(card.id, granted)
+      if (!res || !res.success) throw new Error((res && res.error) || '更新失败')
+      await refreshInstalled()
+      markChecked()
+    } catch (err) {
+      actionError.value = `更新「${card.name || card.id}」失败：${formatError(err)}`
+    } finally {
+      delete busyMap.value[card.id]
+    }
+  }
+
+  /** 全部更新：先走宿主批量接口；新增权限的工具单独确认后再逐个更新。 */
+  async function updateAll() {
+    const api = window.api || {}
+    if (typeof api.updateAllTools !== 'function') {
+      actionError.value = '当前客户端不支持批量更新，请更新应用'
+      return
+    }
+    if (batchRunning.value) return
+    const targets = installedCards.value.filter((c) => c.outdated)
+    if (!targets.length) return
+    actionError.value = ''
+    batchRunning.value = true
+    let payload = null
+    try {
+      payload = await api.updateAllTools()
+    } catch (err) {
+      actionError.value = `全部更新失败：${formatError(err)}`
+      batchRunning.value = false
+      return
+    }
+    if (!payload || payload.success === false) {
+      actionError.value = `全部更新失败：${(payload && payload.error) || '未知错误'}`
+      batchRunning.value = false
+      return
+    }
+    const results = Array.isArray(payload.results) ? payload.results : []
+    const needConfirm = results.filter((r) => r && r.success === false && r.needsPermissionConfirm)
+    const failed = results
+      .filter((r) => r && r.success === false && !r.needsPermissionConfirm)
+      .map((r) => `${r.id}：${r.error || '更新失败'}`)
+
+    if (needConfirm.length) {
+      const lines = needConfirm.map((r) => {
+        const card = installedCards.value.find((c) => c.id === r.id)
+        const names = (Array.isArray(r.newPermissions) ? r.newPermissions : [])
+          .map(formatPermissionLabel)
+          .join('、')
+        return `「${card?.name || r.id}」新增：${names || '未知权限'}`
+      })
+      const confirmed = await showConfirm({
+        title: '更新全部工具',
+        message: `以下工具的新版本申请了新增权限：\n${lines.join('\n')}\n\n同意授予并更新这些工具吗？拒绝则只更新其余工具。`,
+        confirmText: '同意并更新',
+      })
+      for (const r of needConfirm) {
+        if (!confirmed) {
+          failed.push(`${r.id}：新增权限未确认，已跳过`)
+          continue
+        }
+        const card = installedCards.value.find((c) => c.id === r.id)
+        try {
+          const granted = Array.from(
+            new Set([
+              ...(card?.installedInfo?.grantedPermissions || card?.installedInfo?.permissions || []),
+              ...(Array.isArray(r.newPermissions) ? r.newPermissions : []),
+            ]),
+          )
+          const res = await api.updateTool(r.id, granted)
+          if (!res || !res.success) throw new Error((res && res.error) || '更新失败')
+        } catch (err) {
+          failed.push(`${card?.name || r.id}：${formatError(err)}`)
+        }
+      }
+    }
+
+    try {
+      await refreshInstalled()
+    } finally {
+      batchRunning.value = false
+      markChecked()
+    }
+    if (failed.length) {
+      actionError.value = `全部更新完成，${failed.length} 个未更新 —— ${failed.join('；')}`
+    }
+  }
+
+  /** 「检查更新」= 重新拉清单（静默失败不弹窗，但错误进 errorText）。 */
+  async function checkUpdates() {
+    await load()
   }
 
   function dismissError() {
@@ -502,12 +943,19 @@ export function useToolsManager(onOpenTool) {
         console.warn('[tools-view] 订阅下载进度失败:', err)
       }
     }
+    if (typeof api.onToolsBackgroundChanged === 'function') {
+      try {
+        const unsub = api.onToolsBackgroundChanged(() => refreshBackgroundTools())
+        if (typeof unsub === 'function') unsubscribeBg = unsub
+      } catch {}
+    }
     load()
+    // 定时自动刷新与手动刷新走同一条完整刷新路径；可见性/聚焦变化同样触发完整刷新（有最小间隔）。
     manifestTimer = setInterval(() => {
-      if (pageVisible()) load({ silent: true })
+      if (pageVisible()) load({ auto: true })
     }, MANIFEST_AUTO_REFRESH_MS)
     document.addEventListener('visibilitychange', onVisibilityChange)
-    window.addEventListener('focus', refreshManifestInBackground)
+    window.addEventListener('focus', autoRefresh)
   })
 
   onBeforeUnmount(() => {
@@ -520,22 +968,18 @@ export function useToolsManager(onOpenTool) {
       manifestRetryTimer = null
     }
     document.removeEventListener('visibilitychange', onVisibilityChange)
-    window.removeEventListener('focus', refreshManifestInBackground)
+    window.removeEventListener('focus', autoRefresh)
     if (typeof unsubscribeProgress === 'function') {
-      try {
-        unsubscribeProgress()
-      } catch {
-        /* ignore */
-      }
+      try { unsubscribeProgress() } catch {}
     }
     unsubscribeProgress = null
+    if (typeof unsubscribeBg === 'function') {
+      try { unsubscribeBg() } catch {}
+    }
+    unsubscribeBg = null
     const api = window.api || {}
     if (typeof api.offToolProgress === 'function') {
-      try {
-        api.offToolProgress(handleProgress)
-      } catch {
-        /* ignore */
-      }
+      try { api.offToolProgress(handleProgress) } catch {}
     }
   })
 
@@ -544,6 +988,18 @@ export function useToolsManager(onOpenTool) {
     errorText,
     canRetry,
     remoteCards,
+    installedCards,
+    filteredCards,
+    categories,
+    searchQuery,
+    selectedCategory,
+    sortBy,
+    detailTool,
+    isCatalogCached,
+    updatableCount,
+    lastCheckedAtText,
+    submissions,
+    submissionsLoading,
     updatedAtText,
     manifestBuiltAtText,
     batchRunning,
@@ -551,10 +1007,21 @@ export function useToolsManager(onOpenTool) {
     batchLabel,
     batchTitle,
     load,
+    refresh: load,
+    refreshInstalled,
+    refreshBackgroundTools,
+    refreshSubmissions,
     installTool,
+    updateTool,
+    updateAll,
+    checkUpdates,
     removeTool,
+    stopBackground,
     openRemote,
+    importLocalTool,
+    submitTool,
     batchInstall,
+    reorderInstalledTools,
     dismissError,
   }
 }

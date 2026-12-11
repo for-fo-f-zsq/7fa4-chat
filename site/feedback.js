@@ -5,51 +5,41 @@
  *
  * 路由（Caddy 已剥掉 /7fa4-chat 前缀）：
  *   POST /api/feedback                       提交反馈（JSON，截图以 base64 内嵌，可选）
- *   POST /api/feedback/admin/login           密码登录，成功下发 HttpOnly 签名 cookie
- *   POST /api/feedback/admin/logout          退出
- *   GET  /api/feedback/admin/list            查看全部反馈（需 cookie）
+ *   GET  /api/feedback/admin/list            查看全部反馈（需 OJ 后台身份）
  *   POST /api/feedback/admin/status          标记已处理 / 恢复待处理
- *   POST /api/feedback/admin/delete          删除指定反馈及附件（需 cookie）
- *   DELETE /api/feedback/admin/item/:id      删除指定反馈及附件（REST 风格，需 cookie）
- *   GET  /api/feedback/admin/memo            读取管理员个人备忘录（需 cookie）
- *   POST /api/feedback/admin/memo            保存管理员个人备忘录（需 cookie）
- *   GET  /api/feedback/admin/attachment/:id/:file   查看截图（需 cookie）
+ *   POST /api/feedback/admin/delete          删除指定反馈及附件
+ *   DELETE /api/feedback/admin/item/:id      删除指定反馈及附件（REST 风格）
+ *   GET  /api/feedback/admin/memo            读取当前管理员个人备忘录（按 uid 隔离）
+ *   POST /api/feedback/admin/memo            保存当前管理员个人备忘录（按 uid 隔离）
+ *   GET  /api/feedback/admin/attachment/:id/:file   查看截图
  *   GET  /feedback                           提交页
- *   GET  /admin                              管理页
+ *   GET  /admin                              管理控制台（/feedback/admin 同）
+ *
+ * 鉴权：不再使用管理员口令。每个请求经 site/admin-auth.js 转发 OJ /chat/info
+ *       验证 7FA4 OJ 登录态，再用 uid 查管理员名单得到 dev/admin 级别。
  *
  * 存储：data/feedback/items.json + data/feedback/attachments/<id>/*
- *       data/feedback/admin-memo.json（独立于反馈条目）
- *       密钥 data/feedback/.secret（首次自动生成，用于签发管理 cookie）
+ *       个人备忘录、管理员名单、审计日志、公告均由 admin-auth.js 落到 data/admin/。
  */
 
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const adminAuth = require('./admin-auth');
 
 const DATA_DIR = process.env.FEEDBACK_DIR || path.join(__dirname, 'data', 'feedback');
 const ITEMS_FILE = path.join(DATA_DIR, 'items.json');
-const MEMO_FILE = path.join(DATA_DIR, 'admin-memo.json');
 const ATTACH_DIR = path.join(DATA_DIR, 'attachments');
-const SECRET_FILE = path.join(DATA_DIR, '.secret');
-const ADMIN_PASSWORD = process.env.FEEDBACK_ADMIN_PASSWORD || '';
-if (!ADMIN_PASSWORD) {
-  console.warn('[feedback] 未设置环境变量 FEEDBACK_ADMIN_PASSWORD，管理端登录已禁用');
-}
 const PUBLIC_DIR = path.join(__dirname, 'public', 'feedback');
 
 const MAX_BODY = 12 * 1024 * 1024; // 整包上限 12MB（3 张截图 x 最多约 3.5MB base64）
 const MAX_CONTENT = 4000;
 const MAX_CONTACT = 120;
-const MAX_MEMO = 50000;
+const MAX_MEMO = adminAuth.MAX_MEMO;
 const MAX_SHOTS = 3;
 const MAX_SHOT_BYTES = 3 * 1024 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]+$/;
-const COOKIE = 'fb_admin';
-// cookie 必须落在站点根：对外路径带 /7fa4-chat 前缀（Caddy handle_path 只在服务端剥掉它），
-// 写成 Path=/api/feedback 时浏览器永远匹配不上，管理页会一直 401。
-const COOKIE_PATH = '/';
-const SESSION_MS = 12 * 60 * 60 * 1000;
 
 const PLATFORMS = new Set(['windows', 'linux', 'web', 'macos', 'android', 'unknown']);
 const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
@@ -59,10 +49,6 @@ const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '
 let itemsCache = null;
 let itemsCacheMtime = 0;
 let writeChain = Promise.resolve();
-
-let memoCache = null;
-let memoCacheMtime = 0;
-let memoWriteChain = Promise.resolve();
 
 async function ensureDirs() {
   await fsp.mkdir(ATTACH_DIR, { recursive: true });
@@ -111,64 +97,6 @@ function updateItems(mutator) {
   });
   writeChain = task.catch((e) => console.error('[feedback] 写入失败', e));
   return task;
-}
-
-async function readMemoRaw() {
-  let mtime = 0;
-  try {
-    mtime = (await fsp.stat(MEMO_FILE)).mtimeMs;
-  } catch (e) {
-    memoCache = { content: '', updatedAt: null };
-    memoCacheMtime = 0;
-    return memoCache;
-  }
-  if (memoCache && mtime === memoCacheMtime) return memoCache;
-  try {
-    const text = await fsp.readFile(MEMO_FILE, 'utf8');
-    const parsed = JSON.parse(text);
-    memoCache = {
-      content: typeof parsed?.content === 'string' ? parsed.content : '',
-      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null
-    };
-  } catch (e) {
-    memoCache = { content: '', updatedAt: null };
-  }
-  memoCacheMtime = mtime;
-  return memoCache;
-}
-
-async function readMemo() {
-  await memoWriteChain;
-  return readMemoRaw();
-}
-
-function writeMemo(content) {
-  const task = memoWriteChain.then(async () => {
-    const next = {
-      content,
-      updatedAt: new Date().toISOString()
-    };
-    await fsp.mkdir(DATA_DIR, { recursive: true });
-    const tmp = `${MEMO_FILE}.${process.pid}.${Date.now()}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(next, null, 2));
-    await fsp.rename(tmp, MEMO_FILE);
-    memoCache = next;
-    try { memoCacheMtime = (await fsp.stat(MEMO_FILE)).mtimeMs; } catch (e) { memoCacheMtime = 0; }
-    return next;
-  });
-  memoWriteChain = task.catch((e) => console.error('[feedback] 备忘录写入失败', e));
-  return task;
-}
-
-async function getSecret() {
-  try {
-    return await fsp.readFile(SECRET_FILE, 'utf8');
-  } catch (e) {
-    const secret = crypto.randomBytes(32).toString('hex');
-    await ensureDirs();
-    await fsp.writeFile(SECRET_FILE, secret, { mode: 0o600 });
-    return secret;
-  }
 }
 
 /* ------------------------------------------------------------------ 工具 */
@@ -257,7 +185,7 @@ function clientIp(req) {
 }
 
 /* -------------------------------------------------------------- 限流 */
-// 简单内存限流：防刷与暴力试密
+// 简单内存限流：防刷
 const rate = new Map();
 function allowRate(map, ip, maxCount, windowMs) {
   const now = Date.now();
@@ -275,47 +203,25 @@ function allowSubmit(ip) {
   return allowRate(rate, ip, 5, 10 * 60 * 1000);
 }
 
-const loginRate = new Map();
-function allowLoginAttempt(ip) {
-  return allowRate(loginRate, ip, 10, 15 * 60 * 1000);
-}
 setInterval(() => {
   const now = Date.now();
   for (const [ip, v] of rate) if (now > v.resetAt) rate.delete(ip);
-  for (const [ip, v] of loginRate) if (now > v.resetAt) loginRate.delete(ip);
 }, 5 * 60 * 1000).unref?.();
 
-/* ---------------------------------------------------------- 管理端登录 */
+/* -------------------------------------------------------------- 身份鉴权 */
 
-function sign(payload, secret) {
-  return crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-}
-
-async function issueCookie() {
-  const secret = await getSecret();
-  const exp = String(Date.now() + SESSION_MS);
-  return `${exp}.${sign('admin:' + exp, secret)}`;
-}
-
-async function isAuthorized(req) {
-  const token = parseCookies(req)[COOKIE];
-  if (!token) return false;
-  const dot = token.lastIndexOf('.');
-  if (dot <= 0) return false;
-  const exp = token.slice(0, dot);
-  const mac = token.slice(dot + 1);
-  if (!/^\d+$/.test(exp) || Number(exp) < Date.now()) return false;
-  const secret = await getSecret();
-  const expected = sign('admin:' + exp, secret);
-  const a = Buffer.from(mac);
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-function safeEqual(a, b) {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
+/**
+ * 请求级后台鉴权（OJ 登录态 + 管理员名单）。
+ * 鉴权失败时直接写出标准错误 JSON 并返回 null。
+ * @returns {Promise<{uid:number,name:string,level:string}|null>}
+ */
+async function requireAdmin(req, res, level) {
+  const auth = await adminAuth.requireAdmin(req, level ? { level } : {});
+  if (!auth.ok) {
+    adminAuth.sendError(res, auth.status, auth.code, auth.message);
+    return null;
+  }
+  return auth.user;
 }
 
 /* -------------------------------------------------------------- 提交 */
@@ -389,7 +295,7 @@ async function submitFeedback(req, res) {
   sendJson(res, 200, { ok: true, id });
 }
 
-async function deleteFeedbackItem(res, rawId) {
+async function deleteFeedbackItem(res, rawId, actor) {
   const id = typeof rawId === 'string' ? rawId.trim() : '';
   if (!ID_RE.test(id)) {
     sendJson(res, 400, { ok: false, error: 'invalid_id' });
@@ -411,7 +317,16 @@ async function deleteFeedbackItem(res, rawId) {
   if (targetDir.startsWith(attachRoot + path.sep)) {
     await fsp.rm(targetDir, { recursive: true, force: true });
   }
-  console.log(`[feedback] 删除反馈 ${id}`);
+  if (actor) {
+    adminAuth.appendAudit({
+      uid: actor.uid,
+      level: actor.level,
+      action: 'feedback.delete',
+      target: id,
+      detail: { total: remaining.length }
+    });
+  }
+  console.log(`[feedback] 删除反馈 ${id} by uid=${actor ? actor.uid : '?'}`);
   sendJson(res, 200, {
     ok: true,
     id,
@@ -425,43 +340,15 @@ async function deleteFeedbackItem(res, rawId) {
 async function adminApi(req, res, pathname) {
   const sub = pathname.slice('/api/feedback/admin'.length) || '/';
 
-  if (sub === '/login' && req.method === 'POST') {
-    if (!ADMIN_PASSWORD) {
-      sendJson(res, 503, { ok: false, error: '服务端未配置管理密码，登录已禁用' });
-      return;
-    }
-    if (!allowLoginAttempt(clientIp(req))) {
-      sendJson(res, 429, { ok: false, error: '登录尝试过于频繁，请稍后再试' });
-      return;
-    }
-    let body;
-    try {
-      body = await readJson(req, 64 * 1024);
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: '请求格式错误' });
-      return;
-    }
-    if (!safeEqual(body.password || '', ADMIN_PASSWORD)) {
-      sendJson(res, 401, { ok: false, error: '密码错误' });
-      return;
-    }
-    const token = await issueCookie();
-    const secure = String(req.headers['x-forwarded-proto'] || '').includes('https');
-    sendJson(res, 200, { ok: true }, {
-      'Set-Cookie': `${COOKIE}=${token}; HttpOnly; Path=${COOKIE_PATH}; Max-Age=${SESSION_MS / 1000}; SameSite=Lax${secure ? '; Secure' : ''}`
-    });
+  // 口令登录接口已整体下线（历史路由返回 404，提示改用 OJ 登录态）
+  if (sub === '/login' || sub === '/logout') {
+    adminAuth.sendError(res, 404, 'NOT_FOUND', '口令登录已下线，请使用 7FA4 OJ 登录态访问');
     return;
   }
 
-  if (sub === '/logout' && req.method === 'POST') {
-    sendJson(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; HttpOnly; Path=${COOKIE_PATH}; Max-Age=0; SameSite=Lax` });
-    return;
-  }
-
-  if (!(await isAuthorized(req))) {
-    sendJson(res, 401, { ok: false, error: 'unauthorized' });
-    return;
-  }
+  // 口令登录已下线：所有管理端请求直接验证 OJ 登录态 + 管理员名单
+  const actor = await requireAdmin(req, res);
+  if (!actor) return;
 
   if (sub === '/list' && (req.method === 'GET' || req.method === 'HEAD')) {
     const items = await readItems();
@@ -502,6 +389,13 @@ async function adminApi(req, res, pathname) {
       sendJson(res, 404, { ok: false, error: 'not_found' });
       return;
     }
+    adminAuth.appendAudit({
+      uid: actor.uid,
+      level: actor.level,
+      action: 'feedback.status',
+      target: id,
+      detail: { status }
+    });
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -514,7 +408,7 @@ async function adminApi(req, res, pathname) {
       sendJson(res, 400, { ok: false, error: '请求格式错误' });
       return;
     }
-    await deleteFeedbackItem(res, body.id);
+    await deleteFeedbackItem(res, body.id, actor);
     return;
   }
 
@@ -527,12 +421,12 @@ async function adminApi(req, res, pathname) {
       sendJson(res, 400, { ok: false, error: 'invalid_id' });
       return;
     }
-    await deleteFeedbackItem(res, decodedId);
+    await deleteFeedbackItem(res, decodedId, actor);
     return;
   }
 
   if (sub === '/memo' && (req.method === 'GET' || req.method === 'HEAD')) {
-    const memo = await readMemo();
+    const memo = await adminAuth.readMemo(actor.uid);
     sendJson(res, 200, {
       ok: true,
       content: memo.content,
@@ -558,7 +452,7 @@ async function adminApi(req, res, pathname) {
       sendJson(res, 400, { ok: false, error: `备忘录最多 ${MAX_MEMO} 字` });
       return;
     }
-    const saved = await writeMemo(content);
+    const saved = await adminAuth.writeMemo(actor.uid, content);
     sendJson(res, 200, {
       ok: true,
       content: saved.content,
@@ -667,4 +561,4 @@ async function handle(req, res, pathname) {
   return false;
 }
 
-module.exports = { handle, DATA_DIR };
+module.exports = { handle, DATA_DIR, readItems };

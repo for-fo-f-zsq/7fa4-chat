@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { store } from '../../store.js'
-import { safeFetch } from '../../utils/chatSync.js'
+import { engineAddFriend, engineGroupAction, isEngineMode } from '../../engine/bridge.js'
 import { showToast } from '../useToast.js'
 import { useMuteConfirm } from '../useMuteConfirm.js'
 
@@ -24,11 +24,8 @@ export function useGroupActions({
   const { muteModalVisible, requestMute, onMuteMinutesConfirm } = useMuteConfirm(submitGroupAction)
 
   async function postGroup(body) {
-    return await (await safeFetch('/chat/group', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })).json()
+    // 群操作走 主进程 `oj-group-action`，渲染层不再直连 OJ。
+    return (await engineGroupAction(body)) || { success: false, err: { message: '引擎无响应' } }
   }
 
   async function postGroupWithRetry(body, onStart, onEnd) {
@@ -82,7 +79,6 @@ export function useGroupActions({
           groupActionProgress.current = i + 1
           groupActionProgress.label = `解散群聊：移除成员 ${i + 1}/${members.length}`
           await postGroupWithRetry({ type: 'del_member', group_id: gid, target_id: m.user_id }, null, null)
-          if (i < members.length - 1) await wait(300)
         }
       }
       groupActionProgress.show = false
@@ -138,7 +134,6 @@ export function useGroupActions({
           return
         }
       }
-      if (i < targets.length - 1) await wait(300)
     }
     groupActionProgress.show = false
     if (failed && targets.length > 1) showToast('部分成员操作失败，请重试', 'warning')
@@ -173,11 +168,7 @@ export function useGroupActions({
   async function addfriend(q) {
     if (!q) return
     try {
-      const r = await (await safeFetch(`/user/${store.self.uid}/friend/json`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q }),
-      })).json()
+      const r = (await engineAddFriend(store.self.uid, q)) || { success: false, err: { message: '引擎无响应' } }
       if (!r.success) { showToast(r.err?.message || '添加失败', 'error'); return }
       await onRefreshInfo?.()
     } catch {

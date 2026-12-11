@@ -40,14 +40,12 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { UiButton, UiIconButton, UiModal } from '@/ui'
-import { isWebBrowser } from '@/utils.js'
 
 const props = defineProps({
   setting: Object,
 })
 
 const emit = defineEmits(['close', 'settingChange'])
-const isWeb = isWebBrowser()
 
 const defaultShortcuts = {
   sendMessage: 'enter',
@@ -63,7 +61,7 @@ const shortcutItems = [
   { action: 'sendMessage', label: '发送消息' },
   { action: 'search', label: '搜索' },
   { action: 'switchToChat', label: '切换到消息' },
-  ...(!isWeb ? [{ action: 'switchToTools', label: '切换到工具' }] : []),
+  { action: 'switchToTools', label: '切换到工具' },
   { action: 'switchToSettings', label: '切换到设置' },
   { action: 'switchToAbout', label: '切换到关于' },
   { action: 'newConversation', label: '新建会话' },

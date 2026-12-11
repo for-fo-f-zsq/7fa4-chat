@@ -1,5 +1,6 @@
 import { computed, getCurrentInstance, ref } from 'vue'
 import { parseMsgContent } from '../../utils.js'
+import { engineImageProxy, isEngineMode } from '../../engine/bridge.js'
 import { showToast } from '../useToast.js'
 
 function extFromMime(mime) {
@@ -17,6 +18,14 @@ function extFromUrl(url) {
 }
 
 async function fetchAsBase64(url) {
+  if (isEngineMode() && /^https?:\/\//i.test(String(url))) {
+    const proxied = await engineImageProxy(url)
+    if (proxied && proxied.ok && typeof proxied.dataUrl === 'string') {
+      const m = proxied.dataUrl.match(/^data:([^;,]+);base64,(.*)$/)
+      if (m) return { base64: m[2], mime: m[1] || 'image/png' }
+    }
+    throw new Error((proxied && proxied.error) || 'image-proxy 失败')
+  }
   const res = await fetch(url, { credentials: 'omit' })
   if (!res.ok) throw new Error('HTTP ' + res.status)
   const blob = await res.blob()

@@ -1,4 +1,4 @@
-/* ChatView — Shell / 页面骨架 scoped 样式 */
+﻿/* ChatView — Shell / 页面骨架 scoped 样式 */
 
 .app {
   position: relative;
@@ -117,6 +117,13 @@ html.fx-lite .app::after {
   overflow: hidden;
   position: relative;
   background: var(--gradient-app);
+}
+
+/* 窄屏从会话返回列表：列表会立即挂载，而 chat-main 按 fade 离场仍留在文档流里，
+   会与列表上下分屏约一帧（用户可见的「返回时停留一帧」）。窄屏下让离场元素立即退出布局；
+   宽屏列表常驻、不存在分屏问题，保留淡出。 */
+.app-body.narrow .chat-main.fade-leave-active {
+  display: none;
 }
 
 /* 会话区顶部的品牌氛围光。刻意保留：它是静态渐变（圆心、半径都不动），只在尺寸变化时

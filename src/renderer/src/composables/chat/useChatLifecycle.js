@@ -1,15 +1,17 @@
 import { nextTick, onMounted, onUnmounted } from 'vue'
 import { store, updateConnStatus, flushConnStatusHistory } from '../../store.js'
-import { applyFontSize, ranklistOrder, safeFetch, usersJson } from '../../utils.js'
+import { applyFontSize, ranklistOrder, usersJson } from '../../utils.js'
 import { showToast } from '../useToast.js'
 import { ALLOWED_THEME_VARS, isValidThemeVarValue } from '../modals/useThemeEditor.js'
+import { engineInfo, engineSnapshot, isEngineMode } from '../../engine/bridge.js'
+import { isWebBrowser } from '../../utils/env.js'
+import { recordStage, recordStatus } from '../../engine/diagnostics.js'
 import { dispatchToolSendImage } from './useChatActions.js'
 
 /**
  * ChatView 生命周期装配：设置加载、主题应用、系统事件监听、本地首屏秒开与后台同步、退出落盘。
  */
 export function useChatLifecycle({
-  isWeb,
   setting,
   version,
   pageType,
@@ -86,7 +88,21 @@ export function useChatLifecycle({
 
   onMounted(async () => {
     let pollingStarted = false
+    // 网页版没有应用内登录：身份完全由 OJ cookie 决定。会话失效时不跳转、不弹提示框，
+    // 保持应用壳并把状态标成 rejected —— 由已有的「连接失败」横幅（带「重新登录」）引导用户去 OJ 登录。
+    const web = isWebBrowser()
+    const markWebLoggedOut = () => {
+      store.initializing = false
+      // 让已有的「连接失败」横幅出现（它有「重新登录」按钮），不再额外弹框/自动跳转。
+      store.netError = true
+      recordStage('未登录（网页版）')
+      updateConnStatus(
+        { apiReachable: true, sessionValid: false, state: 'rejected', lastError: '登录会话已失效' },
+        { sample: 'force' },
+      )
+    }
     store.initializing = true
+    recordStage('加载本地数据')
     try {
       setting.value = (await window.api.loadSetting()) || {}
       store.setting = setting.value
@@ -128,10 +144,6 @@ export function useChatLifecycle({
           }
           notifications.updateBadgeCount()
           persistence.ensureConvoMessages(type, id)
-          if (isWeb) {
-            polling.webExhausted?.delete((type === 'group' ? 'g:' : 'u:') + id)
-            polling.loadConversationLite?.(type, id)
-          }
         }
       })
       window.addEventListener('online', onOnline)
@@ -169,6 +181,7 @@ export function useChatLifecycle({
       })
 
       if (!store.logined) {
+        recordStage('等待登录')
         store.online = true
         store.netError = false
         updateConnStatus({ online: true, state: 'ok' })
@@ -183,11 +196,30 @@ export function useChatLifecycle({
       let initialInfo = null
       try {
         const t0 = Date.now()
-        const infoRes = await safeFetch('/chat/info')
-        initialInfo = await infoRes.json()
+        recordStage('连接引擎')
+        // 引擎已有快照时直接用（0 网络）；否则请求一次 oj-info（主进程 侧拉 /chat/info）。
+        // 网页版的 snapshot 只是本地状态（sessionValid 初值恒为 false），不能当探针用，必须真请求一次。
+        const snap = web ? null : await engineSnapshot()
+        recordStatus(snap && snap.status)
+        if (snap && snap.self) {
+          initialInfo = { success: true, user: snap.self }
+        } else if (snap && snap.status && snap.status.sessionValid === false) {
+          initialInfo = { success: false, err: { message: snap.status.lastError || '登录会话已失效' } }
+        } else {
+          initialInfo = await engineInfo()
+        }
         const latencyMs = Date.now() - t0
         if (unmounted) return
+        // 网页版后端不抛异常，失败以 { success:false, code } 返回；会话失效 → 直接 OJ 登录引导。
+        if (web && initialInfo && initialInfo.success === false && initialInfo.code === 'session_invalid') {
+          markWebLoggedOut()
+          return
+        }
         if (initialInfo && initialInfo._html) {
+          if (web) {
+            markWebLoggedOut()
+            return
+          }
           store.netError = true
           updateConnStatus({
             apiReachable: true,
@@ -196,7 +228,7 @@ export function useChatLifecycle({
             state: 'reconnecting',
             lastError: '登录会话已失效',
           }, { sample: 'force' })
-          if (isWeb) { banners.gotoLogin(); return }
+          banners.gotoLogin(); return
         } else if (initialInfo && initialInfo.success) {
           Object.assign(store.self, {
             uid: initialInfo.user.id,
@@ -215,6 +247,7 @@ export function useChatLifecycle({
             lastError: '',
           }, { sample: 'force', forceEvent: true, title: '首次连接成功' })
         } else {
+          recordStage('连接失败，等待重试', initialInfo?.err?.message || '')
           store.netError = true
           updateConnStatus({
             apiReachable: !initialInfo?._netError,
@@ -226,6 +259,12 @@ export function useChatLifecycle({
         notifications.updateBadgeCount()
         nextTick(() => messageListRef.value?.scrollToBottomInstant({ respectUser: true }))
       } catch (e) {
+        // 网页版会话失效（OJ cookie 缺失/过期）：直接展示 OJ 登录引导，而不是无限重试。
+        if (web && e && e.code === 'session_invalid') {
+          markWebLoggedOut()
+          return
+        }
+        recordStage('连接失败', (e && e.message) || '网络错误')
         store.netError = true
         updateConnStatus({
           apiReachable: false,

@@ -143,7 +143,7 @@
   font-size: 0.88em;
   padding: 2px 6px;
   background: var(--lg-bg-tertiary);
-  color: #e06c75;
+  color: var(--lg-text-primary);
   border-radius: var(--lg-radius-sm);
   border: 1px solid var(--lg-border-color);
 }
@@ -252,7 +252,7 @@
 }
 
 
-/* 代码块样式已统一重写到 src/renderer/src/css/code-block.css（由 main.js 引入）。
+/* 代码块样式已统一重写到 src/css/code-block.css（由 main.js 引入）。
    上游这段旧规则整体删除：它用 !important 强制 pre-wrap（无法横向滚动）、写死
    One Dark 底色（浅色主题下一块深底），且与顶栏/复制按钮的新设计冲突。 */
 

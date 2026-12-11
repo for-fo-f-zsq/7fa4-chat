@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <PanelShell title="关于" icon="fas fa-circle-info">
     <UiCard class="about-card about-hero" size="lg">
       <div class="about-hero-top">
@@ -122,7 +122,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { UiBadge, UiButton, UiCard, UiPopover } from '@/ui'
 import { assetUrl } from '@/platform/asset-base.js'
-import { feedbackPageUrl, gitlabProjectUrl, isWebBrowser, officialSiteUrl } from '@/utils.js'
+import { gitlabProjectUrl, officialSiteUrl } from '@/utils.js'
+import { isAndroidShell, isDesktopShell, isElectronShell, isWebBrowser } from '@/utils/env.js'
 import PanelShell from '@/components/common/PanelShell.vue'
 
 const iconUrl = assetUrl('icon.png')
@@ -131,21 +132,20 @@ const props = defineProps({ version: { type: String, default: '' } })
 const version = ref(props.version || '')
 const aiPopoverOpen = ref(false)
 
+// 运行容器：Electron 桌面壳、安卓壳（__7FA4_RPC__.platform）、浏览器网页版。
 const platformLabel = computed(() => {
-  if (typeof window !== 'undefined' && window.__7FA4_PLATFORM__ === 'android') return 'Android'
-  if (isWebBrowser()) return 'Web 网页版'
-  return 'Electron 桌面端'
+  if (isAndroidShell()) return 'Android 端'
+  if (isWebBrowser()) return '网页版'
+  if (isElectronShell()) return 'Electron 桌面端'
+  return isDesktopShell() ? 'Electron 桌面端' : '桌面端'
 })
 
 function openGuide() {
-  window.dispatchEvent(new Event('open-onboarding'))
+  // 先展示功能分类介绍（消息/通知/工具），介绍最后一页可继续进入实操教程。
+  window.dispatchEvent(new Event('open-welcome'))
 }
 
 function openFeedback() {
-  if (isWebBrowser()) {
-    window.api?.openExternal?.(feedbackPageUrl('web', version.value || ''))
-    return
-  }
   window.dispatchEvent(new Event('open-feedback'))
 }
 
@@ -230,7 +230,7 @@ const features = [
   {
     icon: 'fas fa-toolbox',
     name: '扩展工具箱',
-    desc: '提供 Markdown、图像画板、Graph Editor、科学计算器、GeoGebra 与四宫格计时器，按需下载即装即用。',
+    desc: '提供 Markdown、图像画板、Graph Editor、科学计算器与 GeoGebra，按需下载即装即用。',
   },
   {
     icon: 'fas fa-shield-alt',
@@ -249,18 +249,17 @@ const features = [
   },
 ]
 
-const techStack = [
-  'Vue 3',
-  'Electron',
-  'Vite',
-  'Capacitor',
-  'Node.js',
-  'SQLite',
-  'KaTeX',
-  'Prism',
-  'GeoGebra',
-  'Font Awesome',
-]
+// Electron 桌面端统一使用内置 Chromium 渲染（网页版同 Chromium；Android 端由系统 WebView 承载）。
+const webviewName = computed(() => {
+  if (typeof window !== 'undefined' && window.__7FA4_ELECTRON__ === true) return 'Chromium'
+  const platform = typeof window !== 'undefined' ? window.__7FA4_PLATFORM__ : ''
+  if (platform === 'android') return 'Android WebView'
+  return 'Chromium'
+})
+
+const techStack = computed(() =>
+  ['Vue 3', 'Electron', 'Node.js', webviewName.value, 'Vite', 'Capacitor', 'SQLite', 'KaTeX', 'Prism', 'GeoGebra', 'Font Awesome'],
+)
 </script>
 
 <style scoped src="../../css/components/about-panel.css"></style>

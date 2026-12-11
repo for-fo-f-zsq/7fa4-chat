@@ -20,7 +20,7 @@ const NOTIF_COOLDOWN_MS = 4000
 export function useUnreadNotifications({ saveAll, getSetting } = {}) {
   const notifCooldown = {}
   const notifPendingCount = {}
-  // 托盘/Dock 角标是跨进程 IPC（Electron: setBadgeCount → 主进程 → 系统），
+  // 托盘/Dock 角标是跨进程 RPC（桌面壳：setBadgeCount → 主进程 → 系统），
   // 而 updateBadgeCount 会在每次 fetchMessages 之后被调用（一轮同步里好几次）。
   // 记住上一次真正下发的数字：没变就不再打穿进程边界，也不再重复置 0。
   let lastBadgeValue = null
@@ -115,7 +115,7 @@ export function useUnreadNotifications({ saveAll, getSetting } = {}) {
   }
 
   // ---- 窗口前后台状态 ----
-  // 以前每条通知都要 `await window.api.getWindowState()` 跨一次进程边界（Electron 下是 IPC 往返）。
+  // 以前每条通知都要 `await window.api.getWindowState()` 跨一次进程边界（桌面壳下是 RPC 往返）。
   // 现在：主进程一旦推送窗口状态（window.api.onWindowState），就以推送值为主并本地缓存，
   // 通知路径上不再有任何 IPC；推送通道尚未落地时保持原行为（一条通知一次读取），
   // 语义与之前完全一致（也是唯一被 data-sync 用例固定下来的口径：读到的焦点状态即事实）。

@@ -11,7 +11,7 @@
  * 注意：@import 必须位于所有规则之前（CSS 规范要求）。
  */
 
-@import url('../../src/renderer/src/css/index.css');
+@import url('./css/index.css');
 
 html,
 body {

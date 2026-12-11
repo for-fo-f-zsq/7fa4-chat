@@ -1,29 +1,50 @@
-import { reactive, computed } from 'vue'
-import md5 from 'md5'
-import { store, updateConnStatus, resetConnStatusHistory, assignChanged, pickReusableObject, syncKeyedCollection } from '../../store.js'
-import { isWebBrowser } from '../../utils/env.js'
-import { safeFetch, tryLogin, markMsgDirty, ingestMessage } from '../../utils/chatSync.js'
+import { reactive, computed, watch } from 'vue'
+import {
+  store,
+  updateConnStatus,
+  resetConnStatusHistory,
+  assignChanged,
+  pickReusableObject,
+  syncKeyedCollection,
+} from '../../store.js'
 import { clearPendingVotes } from '../../utils/poll.js'
-import { startRanklistFetch, stopRanklistFetch } from '../../utils/users.js'
-import { fetchNotices, resetNoticeState } from './useNotices.js'
-
-const WEB_INFO_EVERY_MS = 60 * 1000
-const INFO_EVERY_ROUNDS = 2
-const TOKEN_EVERY_ROUNDS = 1
-const INCR_TAKE_START = 5
-const INCR_TAKE_MAX = 16
-const INCR_MAX_PAGES = 4
-const TARGET_TIMES_BATCH = 200
-const AUTO_RELOGIN_COOLDOWN_MS = 10 * 60 * 1000
-const AUTO_RELOGIN_REJECT_COOLDOWN_MS = 30 * 60 * 1000
-// 页面不可见时把轮询间隔抬到至少 10s：后台标签/最小化窗口继续每秒打服务器既费电又费 CPU，
-// 而且返回前台时会立刻补一轮（visibilitychange → wakePoll），不会丢掉这段时间的消息。
-const HIDDEN_POLL_MS = 10 * 1000
+import { setRanklistReady, stopRanklistFetch } from '../../utils/users.js'
+import { resetNoticeState } from './useNotices.js'
+// 桌面端唯一数据通道：主进程 OJ 引擎（RPC + SSE 事件）。
+// web / Android 的 HTTP 轮询（safeFetch / tryLogin、/chat/chat、/chat/info、/chat/target-times …）已整体移除，
+// 增量、回补、token 续期、通知刷新、可见性降频全部由 主进程调度器负责，渲染层只消费事件。
+import {
+  isEngineMode,
+  subscribeEngine,
+  rpcMaybe,
+  ensureEngineStarted,
+  restartEngine,
+  markEngineStopped,
+  engineFetchChats,
+  engineInfo,
+  engineSnapshot,
+  engineReconnect,
+  engineLogout,
+  engineStop,
+  engineSetVisibility,
+} from '../../engine/bridge.js'
+import {
+  createSeqGuard,
+  createChatsApplier,
+  applyStatus as applyEngineStatus,
+  applyToken as applyEngineToken,
+  applyNotices as applyEngineNotices,
+  applyNoticeUpdated as applyEngineNoticeUpdated,
+  applyRelogin as applyEngineRelogin,
+  applyError as applyEngineError,
+} from '../../engine/apply.js'
+import { recordStage, recordStatus } from '../../engine/diagnostics.js'
+import { isWebBrowser } from '../../utils/env.js'
 
 let activePollingApi = null
 
 /**
- * 群成员列表浅比较：(/chat/info 每 2 轮就会来一次，成员没变时不能让群对象换引用)
+ * 群成员列表浅比较：(原 /chat/info 每 2 轮就会来一次，成员没变时不能让群对象换引用)
  */
 function sameMemberList(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
@@ -39,7 +60,7 @@ function sameMemberList(a, b) {
 /**
  * 会话对象「无变化就复用旧引用」的补丁：
  * next 里除 users（群成员数组）外都是标量，users 需要先按内容决定能否复用，
- * 否则每次 /chat/info 都会因为新数组让所有群会话项重渲染。
+ * 否则每次引擎推 info 都会因为新数组让所有群会话项重渲染。
  */
 function reuseGroupObject(old, patch) {
   if (!old) return patch
@@ -58,33 +79,330 @@ export function triggerCheckConnection() {
 }
 
 /**
- * 轮询同步、自动续期重登（>=10m 冷却）、连接状态与历史记录监控、退出清理。
+ * 桌面端连接状态、引擎事件装配与历史记录补拉、退出清理。
+ * 所有数据同步都来自 主进程引擎事件，这里不再有定时器 / fetch 轮询。
  */
 export function usePollingSync({
   getPage,
   getSetting,
-  isChatPage,
   persistence,
-  banners,
   notifications,
   postGroup,
   onTokenInfo,
 }) {
-  const isWeb = isWebBrowser()
+  // 引擎模式判定：桌面端下恒为 true；浏览器里仅为防御性早退（不启动引擎事件装配）。
+  const isEngine = isEngineMode()
+
+  // ===== 主进程引擎事件 → store =====
+  // 事件是唯一数据源：oj-info 复用下面的 update()，oj-chats 走 applyEngineChats，
+  // 其余（status/token/notices/relogin/error）走 engine/apply.js 的纯函数。
+  const acceptEngineSeq = createSeqGuard()
+  const applyEngineChats = createChatsApplier({
+    isCurrentConvo,
+    getSetting,
+    notifications,
+    persistence,
+  })
+  let engineUnsub = null
+  let engineLastInfo = null
+  let engineInfoWaiter = null
+  let engineInitialDone = false
+  let engineInitialDoneResolver = null
+  let engineChatsQueue = Promise.resolve()
+  let enginePollIntervalStop = null
+  let engineWaitTimers = []
+
+  function engineTrackTimer(timer) {
+    engineWaitTimers.push(timer)
+    return timer
+  }
+
+  function engineCancelTimers() {
+    for (const t of engineWaitTimers) clearTimeout(t)
+    engineWaitTimers = []
+  }
+
+  function onEngineInfo(payload) {
+    if (!payload || !payload.success) return
+    engineLastInfo = payload
+    lastInfoAt = Date.now()
+    update(payload)
+    const waiter = engineInfoWaiter
+    engineInfoWaiter = null
+    waiter?.resolve?.(payload)
+  }
+
+  function onEngineChats(payload) {
+    if (!payload) return
+    if (!acceptEngineSeq(payload)) return
+    const kind = payload.kind === 'group' ? 'group' : 'user'
+    engineChatsQueue = engineChatsQueue.then(async () => {
+      await applyEngineChats(payload.chats || [], { kind })
+      if (store.initializing && typeof payload.totalFetched === 'number' && payload.totalFetched > store.fetchNewCount) {
+        store.fetchNewCount = payload.totalFetched
+      }
+    }).catch((e) => {
+      console.warn('[engine] applyEngineChats failed:', e)
+    })
+  }
+
+  function onEngineInitialDone() {
+    engineInitialDone = true
+    const resolver = engineInitialDoneResolver
+    engineInitialDoneResolver = null
+    resolver?.()
+  }
+
+  function handleEngineEvent(name, payload) {
+    switch (name) {
+      case 'oj-status':
+        recordStatus(payload)
+        applyEngineStatus(payload, setConnStatus)
+        break
+      case 'oj-info': onEngineInfo(payload); break
+      case 'oj-chats': onEngineChats(payload); break
+      case 'oj-times': {
+        // 网页版：非当前会话只有时间变化，用它更新列表排序（不拉消息）。
+        for (const t of (payload && payload.times) || []) {
+          if (!t || !t.id) continue
+          const target = t.kind === 'group' ? store.groups?.[t.id] : store.users?.[t.id]
+          if (target && t.sec > (target.lastSendTime || 0)) target.lastSendTime = t.sec
+        }
+        break
+      }
+      case 'oj-initial-done': onEngineInitialDone(payload); break
+      case 'oj-token': applyEngineToken(payload, onTokenInfo); break
+      case 'oj-notices': applyEngineNotices(payload && payload.notices, { silent: true }); break
+      case 'oj-notice-updated': applyEngineNoticeUpdated(payload); break
+      case 'oj-relogin': applyEngineRelogin(payload, setConnStatus); break
+      case 'oj-error': applyEngineError(payload, setConnStatus); break
+      default: break
+    }
+  }
+
+  function ensureEngineSubscribed() {
+    if (!isEngine) return Promise.resolve()
+    if (!engineUnsub) engineUnsub = subscribeEngine(handleEngineEvent)
+    return engineUnsub.ready || Promise.resolve()
+  }
+
+  /** 等来自引擎的 oj-info（初始同步 / 条件刷新都会推）。fresh=true 时忽略缓存。 */
+  function waitEngineInfo(timeoutMs = 8000, { fresh = false } = {}) {
+    if (!fresh && engineLastInfo) return Promise.resolve(engineLastInfo)
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = (value) => {
+        if (settled) return
+        settled = true
+        engineInfoWaiter = null
+        clearTimeout(timer)
+        engineWaitTimers = engineWaitTimers.filter((t) => t !== timer)
+        resolve(value)
+      }
+      const timer = engineTrackTimer(setTimeout(() => finish(null), timeoutMs))
+      engineInfoWaiter = { resolve: finish }
+    })
+  }
+
+  /**
+   * 等引擎完成首次全量爬取（oj-initial-done 或 oj-snapshot.initialDone === true）。
+   * 只有全部 3 个 type 爬完并入库后才解除 store.initializing。
+   * @param {{ allowSnapshot?: boolean }} opts allowSnapshot=false 时只认本会话的 oj-initial-done 事件：
+   *   快照里的 initialDone 可能是上一次运行遗留的 true，用它放行会让 ranklist 在首爬期间开跑。
+   */
+  async function waitEngineInitialDone(timeoutMs = 120000, { allowSnapshot = true } = {}) {
+    if (engineInitialDone) {
+      await engineChatsQueue
+      return true
+    }
+    if (allowSnapshot) {
+      try {
+        const snap = await engineSnapshot()
+        if (snap && snap.initialDone) {
+          engineInitialDone = true
+          await engineChatsQueue
+          return true
+        }
+      } catch {}
+    }
+    if (engineInitialDone) {
+      await engineChatsQueue
+      return true
+    }
+    await new Promise((resolve) => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        engineInitialDoneResolver = null
+        clearTimeout(timer)
+        engineWaitTimers = engineWaitTimers.filter((t) => t !== timer)
+        resolve(true)
+      }
+      const timer = engineTrackTimer(setTimeout(finish, timeoutMs))
+      engineInitialDoneResolver = finish
+    })
+    await engineChatsQueue
+    return true
+  }
+
+  function cancelEngineWaiters() {
+    engineCancelTimers()
+    const waiter = engineInfoWaiter
+    engineInfoWaiter = null
+    waiter?.resolve?.(null)
+    const initial = engineInitialDoneResolver
+    engineInitialDoneResolver = null
+    initial?.()
+  }
+
+  // 通知：引擎 RPC + 与旧实现一致的合并口径。
+  async function refreshNotices(opts = {}) {
+    if (!store.logined) {
+      store.notices = (store.notices || []).filter((n) => n._isTest && !n.noticed && !n.checked)
+      return { ok: false, notices: [] }
+    }
+    const r = await rpcMaybe('oj-notices-fetch', { silent: opts.silent !== false })
+    if (r && r.success) return applyEngineNotices(r.notices, { silent: opts.silent !== false })
+    return { ok: false, notices: store.notices || [] }
+  }
+
+  /** 初始同步收尾：info 已应用（update），再等引擎初始聊天事件到达。 */
+  async function runInitialSync(infoResult) {
+    await update(infoResult)
+    lastInfoAt = Date.now()
+    setConnStatus({
+      lastInfoAt,
+      lastSyncAt: Date.now(),
+      state: 'ok',
+      sessionValid: true,
+      apiReachable: true,
+      failCount: 0,
+      lastError: '',
+    }, { sample: 'force', forceEvent: true, title: '初始同步完成' })
+    store.fetchNewCount = 0
+    recordStage('同步消息列表')
+    // 网页版首屏只做 info + target-times 基线，不等待引擎「全量爬取完成」事件；
+    // 若等它，事件时机/引擎 RPC 异常时启动遮罩会永远不消失（用户实测卡在「正在加载消息…」）。
+    // 桌面：只认本会话的 oj-initial-done，不认快照遗留的 initialDone（否则 ranklist 会抢首爬）。
+    if (!isWebBrowser()) await waitEngineInitialDone(120000, { allowSnapshot: false })
+    store.initializing = false
+    recordStage('初始同步完成')
+    // 首爬完成之后才允许爬 ranklist（每页都要占 OJ 长连接，先爬会拖慢首屏）。
+    setRanklistReady(true)
+  }
+
+  /**
+   * 启动：订阅事件 → 幂等 oj-start（登录后只启动一次）→ 等初始 info/聊天事件。
+   * 之后没有渲染层轮询循环：增量、回补、token 续期、通知刷新、可见性降频全部由 主进程调度器负责。
+   * （原 startEngineInfoLoop 已合并到此函数。）
+   */
+  async function startInfoLoop(prefetchedInfo = null) {
+    if (!isEngine) return
+    if (!store.logined) return
+    if (infoLoopRunning) return
+    infoLoopRunning = true
+    failCount = 0
+    initialSynced = false
+    // 上一次登录/重连遗留的 initial 记账必须清空，否则本次初始同步会提前放行未读/通知。
+    engineInitialDone = false
+    // 首爬未完成前不许爬 ranklist（旧 Electron 口径）；清的状态在 runInitialSync 尾部恢复。
+    setRanklistReady(false)
+    engineChatsQueue = Promise.resolve()
+    bindVisibilityWake()
+    await ensureEngineSubscribed()
+    if (!infoLoopRunning) { store.initializing = false; return }
+    enginePollIntervalStop = watch(
+      () => store.setting && store.setting.pollInterval,
+      (ms) => {
+        if (store.logined && ms) rpcMaybe('oj-set-poll-interval', { ms: Number(ms) || 1000 })
+      },
+    )
+    try {
+      recordStage('启动同步引擎')
+      await ensureEngineStarted({ pollInterval: getSetting().pollInterval })
+      if (!infoLoopRunning) { store.initializing = false; return }
+      recordStage('等待服务端首轮数据')
+      const info = (prefetchedInfo && prefetchedInfo.success) ? prefetchedInfo : await waitEngineInfo()
+      if (!infoLoopRunning) { store.initializing = false; return }
+      if (info && info.success) {
+        failCount = 0
+        store.netError = false
+        store.online = true
+        await runInitialSync(info)
+        initialSynced = true
+        refreshNotices({ silent: true })
+      } else {
+        failCount = 1
+        recordStage('等待服务端响应超时', '已等待 8 秒')
+        store.netError = true
+        setConnStatus({
+          failCount,
+          online: navigator.onLine,
+          apiReachable: false,
+          sessionValid: true,
+          state: navigator.onLine ? 'reconnecting' : 'offline',
+          lastError: '等待 主进程引擎同步超时',
+        })
+        store.initializing = false
+      }
+    } catch (e) {
+      failCount = 1
+      recordStage('引擎启动失败', (e && e.message) || '')
+      store.netError = true
+      setConnStatus({
+        failCount,
+        online: navigator.onLine,
+        apiReachable: false,
+        state: navigator.onLine ? 'reconnecting' : 'offline',
+        lastError: (e && e.message) || '引擎启动失败',
+      })
+      store.initializing = false
+    }
+  }
+
+  /** 拉聊天记录：RPC → 与 oj-chats 事件共用的入库器。 */
+  async function fetchMessagesEngine(type, end, take, allowPage, targetId) {
+    const r = await engineFetchChats({
+      kind: type,
+      cid: targetId == null ? null : Number(targetId),
+      endMs: Number(end) || Date.now(),
+      take: Number(take) || 10,
+      allowPage: !!allowPage,
+    })
+    if (!r || r.success === false) {
+      if (r && r.success === false) setConnStatus({ lastError: r.message || '拉取聊天记录失败' }, { sample: true })
+      return null
+    }
+    const kind = type === 'group' ? 'group' : 'user'
+    const applied = await applyEngineChats(r.chats || [], { kind })
+    setConnStatus({
+      online: true,
+      apiReachable: true,
+      sessionValid: true,
+      lastSyncAt: Date.now(),
+      lastError: '',
+    }, { sample: true })
+    return {
+      inserted: applied.inserted,
+      caughtUp: !applied.inserted,
+      oldestSendTime: applied.oldestSendTime != null ? applied.oldestSendTime : (r.oldestSendTime || null),
+      maxSendTime: applied.maxSendTime,
+      count: applied.count,
+      hasMore: !!r.hasMore,
+    }
+  }
 
   let lastInfoAt = 0
   let infoLoopRunning = false
   let initialSynced = false
   let failCount = 0
-  let wakePollFn = null
-  let lastAutoReloginAt = 0
-  let reloginCooldownMs = AUTO_RELOGIN_COOLDOWN_MS
 
+  // 兼容接口：桌面端历史翻页仍以这两个集合与导航层协作（useChatNavigation.loadOlderFromEngine）。
+  // web 轮询已移除，webExhausted 的语义收窄为「引擎已确认该会话没有更早历史」，用于阻止重复 RPC；
+  // webLoadingOlder 仍表示「某个会话的补拉正在进行」。
   const webExhausted = reactive(new Set())
   const webLoadingOlder = new Set()
-  const backfillKeys = new Set()
-  const lastSendTimes = new Map()
-  const sameSecondRechecked = new Map()
 
   function setConnStatus(patch, opts) {
     updateConnStatus(patch, opts)
@@ -97,32 +415,31 @@ export function usePollingSync({
     return !webExhausted.has(prefix + pageId)
   })
 
-  function wakePoll() {
-    wakePollFn?.()
-  }
+  /** 兼容接口：引擎模式下唤醒由 主进程调度器内部完成，渲染层无需唤醒任何轮询。 */
+  function wakePoll() {}
 
   function resetInfoTimestamp() {
     lastInfoAt = 0
-    lastAutoReloginAt = 0
-    reloginCooldownMs = AUTO_RELOGIN_COOLDOWN_MS
     setConnStatus({ retryCooldownUntil: 0 })
   }
 
   function stopPolling() {
+    if (engineUnsub) {
+      engineUnsub()
+      engineUnsub = null
+    }
+    if (enginePollIntervalStop) {
+      enginePollIntervalStop()
+      enginePollIntervalStop = null
+    }
+    cancelEngineWaiters()
     infoLoopRunning = false
     unbindVisibilityWake()
     wakePoll()
   }
 
-  function webTarget(kind, id) {
+  function convoTarget(kind, id) {
     return kind === 'group' ? store.groups[id] : store.users[id]
-  }
-
-  function applyLastSendTimesToList() {
-    for (const [key, sec] of lastSendTimes) {
-      const t = webTarget(key.startsWith('g:') ? 'group' : 'user', Number(key.slice(2)))
-      if (t && sec > (t.lastSendTime || 0)) t.lastSendTime = sec
-    }
   }
 
   function isCurrentConvo(kind, id) {
@@ -131,7 +448,7 @@ export function usePollingSync({
   }
 
   function oldestKnownSec(kind, id) {
-    const t = webTarget(kind, id)
+    const t = convoTarget(kind, id)
     if (!t || !Array.isArray(t.message_ids)) return 0
     let min = 0
     for (const mid of t.message_ids) {
@@ -142,17 +459,28 @@ export function usePollingSync({
     return min
   }
 
+  /** 网页版轻量策略：把「当前打开的会话」告诉引擎，只有它会拉消息。 */
+  function setActiveConversation(kind, id) {
+    if (!isEngine) return
+    try {
+      rpcMaybe('oj-set-active', { kind: kind || null, id: id == null ? null : Number(id) })
+    } catch {
+      /* 引擎未就绪时忽略：打开会话本身会走 loadConversationLite 拉取 */
+    }
+  }
+
   async function loadConversationLite(kind, id) {
     const end = Date.now()
     const key = `${kind === 'group' ? 'group' : 'user'}:${id}`
+    setActiveConversation(kind, id)
     store.loadingConvoKey = key
     try {
       if (kind === 'group') {
-        await fetchMessages('group', end, 30, false, id, 0, true)
+        await fetchMessagesEngine('group', end, 30, false, id)
         return
       }
-      await fetchMessages('user', end, 30, false, id, 0, true)
-      await fetchMessages('send_user', end, 30, false, id, 0, true)
+      await fetchMessagesEngine('user', end, 30, false, id)
+      await fetchMessagesEngine('send_user', end, 30, false, id)
     } finally {
       if (store.loadingConvoKey === key) store.loadingConvoKey = ''
     }
@@ -160,10 +488,10 @@ export function usePollingSync({
 
   async function loadOlderOne(type, id, oldest) {
     let take = 30
-    let res = await fetchMessages(type, oldest * 1000, take, false, id, 0, true)
+    let res = await fetchMessagesEngine(type, oldest * 1000, take, false, id)
     if (res && !res.inserted && res.count >= take && res.oldestSendTime != null && res.oldestSendTime >= oldest) {
       take = 100
-      res = await fetchMessages(type, oldest * 1000, take, false, id, 0, true)
+      res = await fetchMessagesEngine(type, oldest * 1000, take, false, id)
     }
     return res
   }
@@ -185,24 +513,13 @@ export function usePollingSync({
     return got
   }
 
-  function pollSleep(ms) {
-    // 后台（最小化/切到别的窗口）时把间隔抬到 HIDDEN_POLL_MS，回到前台立刻补一轮。
-    const wait = (typeof document !== 'undefined' && document.hidden)
-      ? Math.max(ms, HIDDEN_POLL_MS)
-      : ms
-    return new Promise((resolve) => {
-      const t = setTimeout(() => { wakePollFn = null; resolve() }, wait)
-      wakePollFn = () => { clearTimeout(t); wakePollFn = null; resolve() }
-    })
-  }
-
-  // 页面重新可见时立刻唤醒轮询（配合上面的后台降频，回来时补一次而不是等满 10s）
+  // 窗口可见性交给 主进程调度器：隐藏时降频，回到前台立即补一轮。
   let visibilityHandler = null
 
   function bindVisibilityWake() {
     if (visibilityHandler || typeof document === 'undefined') return
     visibilityHandler = () => {
-      if (!document.hidden) wakePoll()
+      engineSetVisibility(document.hidden)
     }
     document.addEventListener('visibilitychange', visibilityHandler)
   }
@@ -213,72 +530,10 @@ export function usePollingSync({
     visibilityHandler = null
   }
 
-  async function tryAutoRelogin(manual = false) {
-    if (isWeb) return false
-    const s = getSetting()
-    const now = Date.now()
-    if (!s || !s.keepLogin || !s.loginUsername || !s.loginPassword) {
-      setConnStatus({
-        sessionValid: false,
-        state: 'rejected',
-        lastError: '会话已失效（未启用自动保存凭据）',
-      })
-      return false
-    }
-    if (!manual && now - lastAutoReloginAt < reloginCooldownMs) {
-      setConnStatus({
-        retryCooldownUntil: lastAutoReloginAt + reloginCooldownMs,
-      })
-      return false
-    }
-    lastAutoReloginAt = now
-    try {
-      const hashed = md5(String(s.loginPassword) + 'syzoj2_xxx')
-      const r = await tryLogin(s.loginUsername, hashed)
-      if (r && r.error_code === 1) {
-        reloginCooldownMs = AUTO_RELOGIN_COOLDOWN_MS
-        setConnStatus({
-          sessionValid: true,
-          apiReachable: true,
-          retryCooldownUntil: 0,
-          lastError: '',
-          state: 'connecting',
-        })
-        return true
-      }
-      if (r && r.error_code === -2) {
-        setConnStatus({
-          apiReachable: false,
-          online: navigator.onLine,
-          retryCooldownUntil: now + reloginCooldownMs,
-          lastError: r.message || '无法连接服务器',
-          state: navigator.onLine ? 'reconnecting' : 'offline',
-        })
-        return false
-      }
-      // 遇到 1005 / 密码错误 / 封禁等服务端拒绝，进一步拉长冷却避免高频重试
-      reloginCooldownMs = Math.min(AUTO_RELOGIN_REJECT_COOLDOWN_MS, Math.max(AUTO_RELOGIN_REJECT_COOLDOWN_MS, reloginCooldownMs * 2))
-      setConnStatus({
-        sessionValid: false,
-        apiReachable: true,
-        retryCooldownUntil: now + reloginCooldownMs,
-        lastError: (r && r.message) || (r && r.error_code != null ? `登录被拒绝 (${r.error_code})` : '自动重连被拒绝'),
-        state: 'rejected',
-      })
-      return false
-    } catch (e) {
-      setConnStatus({
-        retryCooldownUntil: now + reloginCooldownMs,
-        lastError: (e && e.message) || '自动重连异常',
-      })
-      return false
-    }
-  }
-
   async function update(result) {
     if (!result || !result.user) return
     if (result.limit && typeof result.limit === 'object') {
-      // 同值不换引用：token 面板/气泡不会因为每 2 轮的 /chat/info 重算一遍。
+      // 同值不换引用：token 面板/气泡不会因为每轮 info 重算一遍。
       store.tokenLimit = pickReusableObject(store.tokenLimit, result.limit)
     }
     assignChanged(store.self, {
@@ -327,7 +582,7 @@ export function usePollingSync({
       }))
     const hiddenUsers = {}
     for (const [key, u] of Object.entries(store.users)) {
-      // 与原实现一致：被设置隐藏、且不在好友列表里的会话仍然保留在 store 中。
+      // 被设置隐藏、且不在好友列表里的会话仍然保留在 store 中。
       if (u.show === false && !friendsMap[u.uid]) hiddenUsers[key] = u
     }
     // 原地增量同步：容器对象 identity 不变、未变化的会话保持原引用，
@@ -374,356 +629,24 @@ export function usePollingSync({
     syncKeyedCollection(store.groups, nextGroups)
   }
 
-  async function fetchMessages(type, end, take = 10, allowPage = false, targetId = null, depth = 0, allowManual = false) {
-    if (!infoLoopRunning && !allowManual) return null
-    try {
-      const endSec = Math.floor(end / 1000) + 1
-      const targetQuery = targetId == null ? '' : `&target_id=${targetId}`
-      const t0 = Date.now()
-      const r = await (await safeFetch(`/chat/chat?type=${type}&end_time=${endSec}&take=${take}${targetQuery}`)).json()
-      const latencyMs = Date.now() - t0
-      if (!r || !r.success) {
-        if (r && r._html) {
-          setConnStatus({ apiReachable: true, sessionValid: false, latencyMs }, { sample: true })
-        } else if (r && r._netError) {
-          setConnStatus({ apiReachable: false, online: navigator.onLine }, { sample: true })
-        }
-        return null
-      }
-      setConnStatus({
-        online: true,
-        apiReachable: true,
-        sessionValid: true,
-        latencyMs,
-        lastSyncAt: Date.now(),
-        lastError: '',
-      })
-      if (!r.chats || !r.chats.length) {
-        return { inserted: false, caughtUp: true, oldestSendTime: null, maxSendTime: 0, count: 0 }
-      }
-      let hasNew = false
-      let oldestSendTime = null
-      let maxSendTime = 0
-      for (const c of r.chats) {
-        if (!infoLoopRunning && !allowManual) return null
-        if (oldestSendTime === null || c.send_time < oldestSendTime) oldestSendTime = c.send_time
-        if (c.send_time > maxSendTime) maxSendTime = c.send_time
-        end = Math.min(end, c.send_time * 1000)
-        const t = type === 'group'
-          ? store.groups[c.receiver_id]
-          : type === 'send_user' ? store.users[c.receiver_id] : store.users[c.sender_id]
-        if (!t) continue
-        if (c.send_time && c.send_time > (t.lastSendTime || 0)) t.lastSendTime = c.send_time
-        const known = t.message_ids.includes(c.id)
-        if (type === 'user' && c.sender_id === store.self.uid) continue
-        const targetConvoId = type === 'group' ? c.receiver_id : (type === 'send_user' ? c.receiver_id : c.sender_id)
-        const persistKind = type === 'group' ? 'group' : 'user'
-        const isCurrentPageBefore = isCurrentConvo(persistKind, targetConvoId)
-        if (isCurrentPageBefore) {
-          t.unread = 0
-          if (type === 'group') t.mentioned = false
-        }
-        if (known) {
-          if (!store.messages[c.id]) {
-            ingestMessage(t, c)
-            markMsgDirty(persistKind, targetConvoId)
-          }
-        } else {
-          const msgContent = c.content
-          const ing = ingestMessage(t, c)
-          if (store.initializing && ing.kind !== 'vote') store.fetchNewCount++
-          markMsgDirty(persistKind, targetConvoId)
-          hasNew = true
-          if (ing.kind === 'vote') continue
-          if (!store.initializing) {
-            await notifications.notifyIncomingMessage({
-              chatType: persistKind,
-              targetId: targetConvoId,
-              senderId: c.sender_id,
-              msgContent,
-              setting: getSetting(),
-              isCurrentPage: isCurrentPageBefore,
-            })
-          }
-          // await 期间用户可能已切入或切出该会话，必须实时重判是否标未读
-          const isCurrentPageNow = isCurrentConvo(persistKind, targetConvoId)
-          if (isCurrentPageNow) {
-            t.unread = 0
-            if (type === 'group') t.mentioned = false
-          } else if (c.sender_id !== store.self.uid) {
-            t.unread = (t.unread || 0) + 1
-            if (type === 'group') {
-              try {
-                const msgObj = JSON.parse(msgContent)
-                if (msgObj.mentions && (msgObj.mentions.includes(store.self.uid) || msgObj.mentions.includes('all'))) {
-                  t.mentioned = true
-                }
-              } catch {}
-            }
-          }
-        }
-      }
-      notifications.updateBadgeCount()
-      if (hasNew) persistence.scheduleSave?.()
-      if (hasNew && allowPage && depth < 200) {
-        await fetchMessages(type, end, 100, true, targetId, depth + 1)
-      } else if (hasNew && allowPage) {
-        console.warn('[chat] 历史翻页达到上限，可能是同一秒内消息数超过单页容量：', type, targetId)
-      }
-      return { inserted: hasNew, caughtUp: !hasNew, oldestSendTime, maxSendTime, count: r.chats.length }
-    } catch (e) {
-      console.error(e)
-      return null
-    }
-  }
-
-  async function updateMessagesData(take = 10, allowPage = false) {
-    const a = await fetchMessages('user', Date.now(), take, allowPage)
-    const b = await fetchMessages('send_user', Date.now(), take, allowPage)
-    const c = await fetchMessages('group', Date.now(), take, allowPage)
-    return !!a && !!b && !!c
-  }
-
-  function isConversationUser(u) {
-    if (!u || u.uid == null) return false
-    return u.watchee === true || u.watcher === true || (u.message_ids && u.message_ids.length > 0)
-  }
-
-  function targetTimesBatches() {
-    const gids = []
-    for (const g of Object.values(store.groups || {})) if (g && !g.exited && g.gid != null) gids.push(g.gid)
-    const uids = []
-    for (const u of Object.values(store.users || {})) if (isConversationUser(u)) uids.push(u.uid)
-    const batches = []
-    for (let i = 0; i < Math.max(gids.length, uids.length, 1); i += TARGET_TIMES_BATCH) {
-      batches.push({
-        group_ids: gids.slice(i, i + TARGET_TIMES_BATCH).join(','),
-        user_ids: uids.slice(i, i + TARGET_TIMES_BATCH).join(','),
-      })
-    }
-    return batches
-  }
-
-  async function probeTargetTimes(seed = false) {
-    const batches = targetTimesBatches()
-    if (!batches.length || (!batches[0].group_ids && !batches[0].user_ids)) return []
-    const changes = []
-    const collect = (map, prefix, kind) => {
-      for (const [rawId, rawSec] of Object.entries(map || {})) {
-        const id = Number(rawId)
-        const sec = Number(rawSec) || 0
-        if (!id || !sec) continue
-        const key = prefix + id
-        const prev = lastSendTimes.get(key) || 0
-        if (sec < prev) continue
-        if (sec === prev) {
-          if (seed || prev === 0 || sameSecondRechecked.get(key) === sec) continue
-          sameSecondRechecked.set(key, sec)
-          changes.push({ kind, id, fresh: false, key, sec, sameSecond: true })
-          continue
-        }
-        if (seed) {
-          lastSendTimes.set(key, sec)
-          sameSecondRechecked.set(key, sec)
-          continue
-        }
-        changes.push({ kind, id, fresh: prev === 0, key, sec })
-      }
-    }
-    for (const batch of batches) {
-      const qs = new URLSearchParams({ group_ids: batch.group_ids, user_ids: batch.user_ids, scope: '' }).toString()
-      let r
-      const t0 = Date.now()
-      try {
-        const res = await safeFetch('/chat/target-times?' + qs)
-        r = await res.json()
-        const latencyMs = Date.now() - t0
-        if (r && r._html) {
-          setConnStatus({ apiReachable: true, sessionValid: false, latencyMs, lastError: '会话已失效' })
-          return null
-        }
-        if (r && r.success) {
-          setConnStatus({
-            online: true,
-            apiReachable: true,
-            sessionValid: true,
-            latencyMs,
-            lastSyncAt: Date.now(),
-            lastError: '',
-          })
-        }
-      } catch {
-        setConnStatus({ apiReachable: false, online: navigator.onLine })
-        return null
-      }
-      if (!r || !r.success) {
-        banners.noteServerFailure(r)
-        if (r && r._netError) setConnStatus({ apiReachable: false, online: navigator.onLine, lastError: r.err?.message || '网络错误' })
-        return null
-      }
-      collect(r.groups, 'g:', 'group')
-      collect(r.users, 'u:', 'user')
-    }
-    return changes
-  }
-
-  async function pullOne(type, targetId, fresh) {
-    if (fresh) {
-      const r = await fetchMessages(type, Date.now(), 100, true, targetId)
-      return { ok: !!r, maxSeen: r ? r.maxSendTime : 0, done: true }
-    }
-    let end = Date.now()
-    let take = INCR_TAKE_START
-    let maxSeen = 0
-    for (let page = 0; page < INCR_MAX_PAGES; page++) {
-      const res = await fetchMessages(type, end, take, false, targetId)
-      if (!res) return { ok: false, maxSeen, done: false }
-      if (res.maxSendTime > maxSeen) maxSeen = res.maxSendTime
-      if (res.caughtUp || res.oldestSendTime === null) return { ok: true, maxSeen, done: true }
-      const nextEnd = res.oldestSendTime * 1000
-      if (nextEnd >= end) {
-        if (res.count >= take && take < 100) {
-          take = Math.min(take * 4, 100)
-          page--
-          continue
-        }
-        return { ok: true, maxSeen, done: res.count < take }
-      }
-      end = nextEnd
-      take = Math.min(take * 2, INCR_TAKE_MAX)
-    }
-    return { ok: true, maxSeen, done: false }
-  }
-
-  async function pullConversation(kind, id, fresh) {
-    if (kind === 'group') return pullOne('group', id, fresh)
-    const a = await pullOne('user', id, fresh)
-    const b = await pullOne('send_user', id, fresh)
-    return { ok: a.ok && b.ok, maxSeen: Math.max(a.maxSeen, b.maxSeen), done: a.done && b.done }
-  }
-
-  async function runInitialSync(infoResult) {
-    await update(infoResult)
-    lastInfoAt = Date.now()
-    setConnStatus({
-      lastInfoAt,
-      lastSyncAt: Date.now(),
-      state: 'ok',
-      sessionValid: true,
-      apiReachable: true,
-      failCount: 0,
-      lastError: '',
-    }, { sample: 'force', forceEvent: true, title: '初始同步完成' })
-    try { await probeTargetTimes(true) } catch {}
-    store.fetchNewCount = 0
-    if (isWeb) {
-      applyLastSendTimesToList()
-    } else {
-      let initialOk = false
-      try { initialOk = await updateMessagesData(100, true) } catch {}
-      if (!initialOk) {
-        console.warn('[poll] 首爬未完成，清空探针基线并重试')
-        lastSendTimes.clear()
-        sameSecondRechecked.clear()
-      }
-    }
-    store.initializing = false
-    startRanklistFetch()
-  }
-
-  async function attemptInfoRefresh() {
-    const t0 = Date.now()
-    const res = await safeFetch('/chat/info')
-    let result = await res.json()
-    const latencyMs = Date.now() - t0
-    if (result && result._html) {
-      if (isWeb) { banners.gotoLogin(); return { ok: false, webRedirect: true } }
-      setConnStatus({ apiReachable: true, sessionValid: false, latencyMs })
-      if (await tryAutoRelogin()) {
-        const retryRes = await safeFetch('/chat/info')
-        result = await retryRes.json()
-      }
-    }
-    if (result && result._html) {
-      store.netError = true
-      setConnStatus({ apiReachable: true, sessionValid: false })
-      return { ok: false }
-    }
-    if (result && result.success) {
-      lastInfoAt = Date.now()
-      failCount = 0
-      store.netError = false
-      store.online = true
-      setConnStatus({
-        state: 'ok',
-        online: true,
-        apiReachable: true,
-        sessionValid: true,
-        latencyMs,
-        lastInfoAt,
-        lastSyncAt: Date.now(),
-        failCount: 0,
-        retryCooldownUntil: 0,
-        lastError: '',
-      }, { sample: true })
-      if (infoLoopRunning) {
-        await update(result)
-        if (isWeb) applyLastSendTimesToList()
-      }
-      return { ok: true, result }
-    }
-    return { ok: false, result }
-  }
-
   async function checkConnection() {
     setConnStatus({ online: navigator.onLine })
-    try {
-      const t0 = Date.now()
-      const res = await safeFetch('/chat/info')
-      const r = await res.json()
-      const latencyMs = Date.now() - t0
-      if (r && r.success) {
+    const snap = await engineSnapshot()
+    if (snap && snap.status) {
+      applyEngineStatus({ ...snap.status, lastError: snap.status.lastError || '' }, setConnStatus)
+      if (snap.status.state === 'ok') {
         lastInfoAt = Date.now()
         failCount = 0
         store.netError = false
         store.online = true
-        setConnStatus({
-          state: 'ok',
-          online: true,
-          apiReachable: true,
-          sessionValid: true,
-          latencyMs,
-          lastInfoAt,
-          failCount: 0,
-          retryCooldownUntil: 0,
-          lastError: '',
-        }, { sample: 'force' })
-      } else if (r && r._html) {
-        store.netError = true
-        setConnStatus({
-          state: store.connStatus?.state === 'rejected' ? 'rejected' : 'reconnecting',
-          online: navigator.onLine,
-          apiReachable: true,
-          sessionValid: false,
-          latencyMs,
-          lastError: '登录会话已失效',
-        }, { sample: 'force' })
-      } else {
-        store.netError = true
-        setConnStatus({
-          state: navigator.onLine ? 'reconnecting' : 'offline',
-          online: navigator.onLine,
-          apiReachable: !r?._netError,
-          lastError: r?.err?.message || '连接失败',
-        }, { sample: 'force' })
       }
-    } catch (e) {
+    } else {
       store.netError = true
       setConnStatus({
         state: navigator.onLine ? 'reconnecting' : 'offline',
         online: navigator.onLine,
         apiReachable: false,
-        lastError: (e && e.message) || '网络错误',
+        lastError: '主进程引擎未响应',
       }, { sample: 'force' })
     }
     return { ...(store.connStatus || {}) }
@@ -736,222 +659,48 @@ export function usePollingSync({
       online: navigator.onLine,
       lastError: '',
     }, { forceEvent: true, title: '手动发起重连' })
-    let infoCheck = await checkConnection()
-    if (!infoCheck.sessionValid && !isWeb) {
-      const relogged = await tryAutoRelogin(true)
-      if (relogged) infoCheck = await checkConnection()
+    const r = await engineReconnect()
+    if (r && r.status) {
+      applyEngineStatus(r.status, setConnStatus)
+    } else {
+      setConnStatus({
+        state: navigator.onLine ? 'reconnecting' : 'offline',
+        online: navigator.onLine,
+        apiReachable: false,
+        lastError: '重连失败',
+      }, { sample: 'force' })
     }
-    if (infoCheck.state === 'ok') {
-      try {
-        const res = await safeFetch('/chat/info')
-        const r = await res.json()
-        if (r && r.success) {
-          if (!initialSynced && infoLoopRunning) {
-            await runInitialSync(r)
-            initialSynced = true
-          } else {
-            await update(r)
-            await probeTargetTimes(false)
-          }
-          fetchNotices({ silent: true })
-        }
-      } catch {}
+    if (!initialSynced && infoLoopRunning) {
+      // 引擎重连会重跑初始同步并重推 oj-info / oj-chats(initial)。
+      const info = await waitEngineInfo(8000, { fresh: true })
+      if (info && info.success) {
+        await runInitialSync(info)
+        initialSynced = true
+      }
     }
-    wakePoll()
     return { ok: store.connStatus?.state === 'ok', connStatus: { ...(store.connStatus || {}) } }
   }
 
-  async function startInfoLoop(prefetchedInfo = null) {
-    if (!store.logined) return
-    if (infoLoopRunning) return
-    infoLoopRunning = true
-    failCount = 0
-    initialSynced = false
-    bindVisibilityWake()
-
-    let r = prefetchedInfo
-    try {
-      if (!r) {
-        const t0 = Date.now()
-        const res = await safeFetch('/chat/info')
-        r = await res.json()
-        if (r && r.success) setConnStatus({ latencyMs: Date.now() - t0 })
-      }
-      if (r && r._html) {
-        if (isWeb) { store.initializing = false; banners.gotoLogin(); return }
-        if (await tryAutoRelogin()) {
-          const retryRes = await safeFetch('/chat/info')
-          r = await retryRes.json()
-        }
-      }
-      if (!infoLoopRunning) { store.initializing = false; return }
-      if (r && r.success) {
-        failCount = 0
-        store.netError = false
-        store.online = true
-        await runInitialSync(r)
-        initialSynced = true
-        fetchNotices({ silent: true })
-      } else {
-        failCount = 1
-        store.netError = true
-        setConnStatus({
-          failCount,
-          online: navigator.onLine,
-          apiReachable: !r?._netError,
-          sessionValid: !(r && r._html),
-          state: r && r._html ? (store.connStatus?.state === 'rejected' ? 'rejected' : 'reconnecting') : (navigator.onLine ? 'reconnecting' : 'offline'),
-          lastError: (r && r.err?.message) || (r && r._html ? '会话已失效' : '连接服务器失败'),
-        })
-        store.initializing = false
-      }
-    } catch (e) {
-      failCount = 1
-      store.netError = true
-      setConnStatus({
-        failCount,
-        online: navigator.onLine,
-        apiReachable: false,
-        state: navigator.onLine ? 'reconnecting' : 'offline',
-        lastError: (e && e.message) || '网络错误',
-      })
-      store.initializing = false
-    }
-
-    let round = 0
-    while (infoLoopRunning && store.logined) {
-      round++
-      try {
-        if (!initialSynced) {
-          const infoAttempt = await attemptInfoRefresh()
-          if (infoAttempt.webRedirect) return
-          if (!infoLoopRunning) break
-          if (infoAttempt.ok && infoAttempt.result) {
-            await runInitialSync(infoAttempt.result)
-            initialSynced = true
-            fetchNotices({ silent: true })
-          } else {
-            failCount++
-            store.netError = true
-            setConnStatus({
-              failCount,
-              online: navigator.onLine,
-              state: store.connStatus?.state === 'rejected' ? 'rejected' : (navigator.onLine ? 'reconnecting' : 'offline'),
-            })
-            if (failCount >= 3) store.online = false
-          }
-          if (!infoLoopRunning) break
-          await pollSleep(failCount >= 3 ? 10000 : (getSetting().pollInterval || 1000))
-          continue
-        }
-
-        const changes = await probeTargetTimes()
-        if (isWeb) applyLastSendTimesToList()
-        if (changes === null) {
-          if (banners.serverNotice.value) {
-            failCount = 0
-            store.netError = false
-          } else {
-            failCount++
-            store.netError = true
-            setConnStatus({
-              failCount,
-              online: navigator.onLine,
-              state: store.connStatus?.state === 'rejected' ? 'rejected' : (navigator.onLine ? 'reconnecting' : 'offline'),
-            }, { sample: true })
-          }
-        } else {
-          failCount = 0
-          store.netError = false
-          store.online = true
-          setConnStatus({
-            failCount: 0,
-            state: 'ok',
-            online: true,
-            apiReachable: true,
-            sessionValid: true,
-            lastSyncAt: Date.now(),
-            lastError: '',
-          }, { sample: true })
-          for (const c of changes) {
-            if (!infoLoopRunning) break
-            if (isWeb) {
-              const t = webTarget(c.kind, c.id)
-              if (t) t.lastSendTime = c.sec
-              lastSendTimes.set(c.key, c.sec)
-              if (!isCurrentConvo(c.kind, c.id)) continue
-              try {
-                const pulled = await pullConversation(c.kind, c.id, c.fresh)
-                if (pulled.ok && !pulled.done) backfillKeys.add(c.key)
-              } catch (e) { console.error(e) }
-              continue
-            }
-            try {
-              const pulled = await pullConversation(c.kind, c.id, c.fresh)
-              if (pulled.ok && (pulled.done || pulled.maxSeen >= c.sec)) lastSendTimes.set(c.key, c.sec)
-              if (pulled.ok && !pulled.done) backfillKeys.add(c.key)
-            } catch (e) { console.error(e) }
-          }
-          if (!isWeb && infoLoopRunning && backfillKeys.size) {
-            let budget = 3
-            for (const key of Array.from(backfillKeys)) {
-              if (!infoLoopRunning || budget-- <= 0) break
-              const kind = key.startsWith('g:') ? 'group' : 'user'
-              const id = Number(key.slice(2))
-              if (!id) { backfillKeys.delete(key); continue }
-              try {
-                const pulled = await pullConversation(kind, id, false)
-                if (!pulled.ok || pulled.done) backfillKeys.delete(key)
-                else if (pulled.maxSeen > (lastSendTimes.get(key) || 0)) lastSendTimes.set(key, pulled.maxSeen)
-              } catch (e) { console.error(e) }
-            }
-          }
-        }
-        if (!infoLoopRunning) break
-        if (failCount >= 3) {
-          store.online = false
-        }
-        // 修复：failCount >= 3 时不再提前 continue 跳过 /chat/info + tryAutoRelogin 恢复通道
-        const shouldRefreshInfo =
-          failCount >= 3 ||
-          (isWeb ? (Date.now() - lastInfoAt >= WEB_INFO_EVERY_MS) : (round % INFO_EVERY_ROUNDS === 0))
-        if (shouldRefreshInfo) {
-          const infoAttempt = await attemptInfoRefresh()
-          if (infoAttempt.webRedirect) return
-          if (!infoLoopRunning) break
-        }
-        if (failCount < 3 && (round === 1 || round % TOKEN_EVERY_ROUNDS === 0)) {
-          try {
-            const tr = await (await safeFetch('/chat/chat', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ type: 'none' }),
-            })).json()
-            if (tr.success && tr.remain_token_count !== undefined) {
-              onTokenInfo?.({ remain: tr.remain_token_count, total: tr.remain_token_count + tr.used_token_count })
-            }
-          } catch {}
-        }
-        if (failCount < 3 && infoLoopRunning) {
-          await fetchNotices({ silent: true })
-        }
-      } catch (e) {
-        console.error('[poll] 本轮出错，继续重试：', e)
-        failCount++
-        setConnStatus({ failCount, lastError: (e && e.message) || '轮询出错' })
-      }
-      await pollSleep(failCount >= 3 ? 10000 : (getSetting().pollInterval || 1000))
-    }
-  }
-
   async function refreshInfo() {
-    const info = await (await safeFetch('/chat/info')).json()
-    if (info.success) await update(info)
+    // 群操作/加好友后立即拉一次最新 /chat/info（<1s），避免干等 主进程调度器 60s 周期刷新。
+    const info = await engineInfo()
+    if (info && info.success) {
+      engineLastInfo = info
+      lastInfoAt = Date.now()
+      await update(info)
+      return info
+    }
+    if (engineLastInfo) await update(engineLastInfo)
+    return engineLastInfo
   }
 
+  /** 清缓存重载：清空本地 store 后显式重启引擎（触发一轮完整初始同步并重推事件）。 */
   async function clearCacheAndReload() {
     store.initializing = true
     persistence.resetLoadedUid()
+    engineInitialDone = false
+    setRanklistReady(false)
+    engineChatsQueue = Promise.resolve()
     try {
       store.users = {}
       store.groups = {}
@@ -963,13 +712,17 @@ export function usePollingSync({
       store.pinnedConvos = {}
       store.ownVotes = []
       webExhausted.clear()
-      lastSendTimes.clear()
-      sameSecondRechecked.clear()
-      backfillKeys.clear()
-      const result = await (await safeFetch('/chat/info')).json()
-      if (result.success) await runInitialSync(result)
-      else store.initializing = false
-    } catch {} finally {
+      await ensureEngineSubscribed()
+      await restartEngine({ pollInterval: getSetting().pollInterval })
+      const info = await waitEngineInfo(8000, { fresh: true })
+      if (info && info.success) {
+        await runInitialSync(info)
+        initialSynced = true
+        refreshNotices({ silent: true })
+      }
+    } catch (e) {
+      console.warn('[engine] 清缓存重载失败：', e)
+    } finally {
       store.initializing = false
     }
   }
@@ -977,16 +730,19 @@ export function usePollingSync({
   async function logout(toLogin = false, clearCred = false) {
     stopPolling()
     persistence.resetLoadedUid()
-    stopRanklistFetch()
-    lastSendTimes.clear()
-    sameSecondRechecked.clear()
-    backfillKeys.clear()
+    setRanklistReady(false)
     webExhausted.clear()
     await new Promise((r) => setTimeout(r, 100))
     await persistence.flushData()
     persistence.clearDirtyState?.()
-    try { await safeFetch('/logout', { method: 'POST' }, 10000) } catch {}
-    try { await window.api.clearSessionCookies() } catch {}
+    try {
+      // 退出由 主进程引擎清会话（cookie jar）并停事件循环；oj-logout 失败也继续本地清理。
+      try { await engineLogout() } catch {}
+      try { await engineStop() } catch {}
+      markEngineStopped()
+    } finally {
+      try { await window.api.clearSessionCookies() } catch {}
+    }
     const s = await window.api.loadSetting()
     if (clearCred) {
       s.keepLogin = false
@@ -1028,7 +784,10 @@ export function usePollingSync({
     })
     resetConnStatusHistory()
     store.guestMode = !toLogin
-    if (isWeb) location.href = '/login'
+    // 网页版不提供应用内登录：退出即离开本应用，回到 OJ 登录页（由 OJ 管理会话）。
+    if (isWebBrowser()) {
+      location.href = '/login'
+    }
   }
 
   const api = {
@@ -1040,6 +799,7 @@ export function usePollingSync({
     wakePoll,
     resetInfoTimestamp,
     loadConversationLite,
+    setActiveConversation,
     loadOlderLite,
     reconnectNow,
     checkConnection,

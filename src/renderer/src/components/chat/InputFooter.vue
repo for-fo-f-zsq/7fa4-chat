@@ -208,6 +208,7 @@ import { useFileDrop } from '../../composables/useFileDrop.js'
 import { useInputDrafts } from '../../composables/chat/useInputDrafts.js'
 import { useInputSplit } from '../../composables/chat/useInputSplit.js'
 import { useTokenRecovery } from '../../composables/chat/useTokenRecovery.js'
+import { isEngineMode, engineSnapshot, engineRefreshToken } from '../../engine/bridge.js'
 import { useMentionAutocomplete } from '../../composables/chat/useMentionAutocomplete.js'
 import { useInputMedia } from '../../composables/chat/useInputMedia.js'
 import EmojiPicker from './EmojiPicker.vue'
@@ -349,9 +350,48 @@ function autoGrowEditor() {
 }
 
 watch([inputText, previewOpen], () => nextTick(autoGrowEditor))
-onMounted(() => nextTick(autoGrowEditor))
+onMounted(() => {
+  nextTick(autoGrowEditor)
+  syncTokenFromEngine()
+})
 
 const { tokenInfo, tokenTipVisible, tokenRecovery, onTokenHover, fmtLeft } = useTokenRecovery()
+
+// 首屏进入会话时不依赖 15s 一轮的 oj-token 事件：先读引擎快照里缓存的 token，
+// 快照还没有再主动续期一次，保证「剩余 token」立刻可见。
+async function syncTokenFromEngine() {
+  if (!isEngineMode()) return
+  try {
+    const snap = await engineSnapshot()
+    const cached = snap && snap.token
+    if (cached && cached.remain != null) {
+      tokenInfo.value = { remain: cached.remain, total: cached.total, timeLimit: cached.timeLimit }
+      return
+    }
+    const fresh = await engineRefreshToken()
+    if (fresh && fresh.remain != null) {
+      tokenInfo.value = { remain: fresh.remain, total: fresh.total, timeLimit: fresh.timeLimit }
+    }
+  } catch {
+    /* token 拉取失败不阻塞输入，等待 oj-token 事件兜底 */
+  }
+}
+
+// 切换账号后重新取一次，避免沿用上一个账号的余量。
+watch(() => store.self?.uid, () => {
+  tokenInfo.value = null
+  syncTokenFromEngine()
+})
+
+// 引擎刚连上时快照里可能还没有 token：状态转为 ok 且仍为空时补拉一次，
+// 不用干等 15s 一轮的 oj-token 事件。
+watch(
+  () => store.connStatus?.state,
+  (state) => {
+    if (state === 'ok' && !tokenInfo.value) syncTokenFromEngine()
+  },
+  { immediate: true },
+)
 
 const {
   mentionVisible, mentionIndex, mentionPopupStyle, mentionCandidates,

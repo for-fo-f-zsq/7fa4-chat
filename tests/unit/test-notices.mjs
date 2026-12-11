@@ -91,7 +91,10 @@ assert.deepEqual(segs, [
   { type: 'text', text: '，勿信alert(1)坏链接' },
 ])
 
-// 7. Proxy wiring, screen bottom-right Electron window, no extra UI, settings entry, and no auto-close timer
+// 7. Electron 5.0.0 通知架构：主进程引擎调度 + 屏幕右下角强制站点通知窗（file://renderer/site-notice.html）
+//    - 主进程 engine 每 NOTICES_INTERVAL_MS 轮询 /notices 并 emit 'oj-notices'；
+//    - 渲染层不再自己起通知轮询（4.0.3 的 probeTargetTimes/NOTICE_EVERY_MS 限流已废弃），
+//      列表读取走 engineFetchNotices（RPC 'oj-notices-fetch'），标记已读/确认走 engineSetNotice（'oj-notice-set'）。
 const root = resolve(process.cwd())
 const mainSrc = readFileSync(resolve(root, 'src/main/index.js'), 'utf8')
 const viteCfg = readFileSync(resolve(root, 'config/electron.vite.config.js'), 'utf8')
@@ -103,7 +106,12 @@ const popupSrc = readFileSync(resolve(root, 'src/renderer/src/components/modals/
 const navSrc = readFileSync(resolve(root, 'src/renderer/src/components/common/NavBar.vue'), 'utf8')
 const settingsSrc = readFileSync(resolve(root, 'src/renderer/src/components/panels/SettingsPanel.vue'), 'utf8')
 const pollingSrc = readFileSync(resolve(root, 'src/renderer/src/composables/chat/usePollingSync.js'), 'utf8')
+const useNoticesSrc = readFileSync(resolve(root, 'src/renderer/src/composables/chat/useNotices.js'), 'utf8')
+const engineConstants = readFileSync(resolve(root, 'src/main/engine/constants.js'), 'utf8')
+const engineIndex = readFileSync(resolve(root, 'src/main/engine/index.js'), 'utf8')
+const engineClient = readFileSync(resolve(root, 'src/main/engine/client.js'), 'utf8')
 
+// 主进程：/notices、/notice 反代 + 主进程引擎轮询通知 + 右下角站点通知窗
 assert.match(mainSrc, /serverApp\.use\('\/notices'/)
 assert.match(mainSrc, /serverApp\.use\('\/notice'/)
 assert.match(mainSrc, /siteNoticeBottomRightPos/)
@@ -111,16 +119,31 @@ assert.match(mainSrc, /workArea\.x \+ workArea\.width/)
 assert.match(mainSrc, /workArea\.y \+ workArea\.height/)
 assert.match(mainSrc, /siteNoticeWin\.setAlwaysOnTop\(true, 'screen-saver'\)/)
 assert.match(mainSrc, /site-notice-sync/)
-const useNoticesSrc = readFileSync(resolve(root, 'src/renderer/src/composables/chat/useNotices.js'), 'utf8')
+assert.match(engineConstants, /NOTICES_INTERVAL_MS = 60000/)
+assert.match(engineConstants, /'oj-notices'/)
+assert.match(engineConstants, /'oj-notice-updated'/)
+assert.match(engineIndex, /noticesFingerprint/)
+assert.match(engineClient, /async function fetchNotices\(\)/)
+assert.match(engineClient, /async function setNotice\(\{ id, field, value \}\)/)
+
+// 渲染层：通知列表/状态全部走引擎 RPC，不做渲染层轮询
+assert.match(useNoticesSrc, /engineFetchNotices/)
+assert.match(useNoticesSrc, /engineSetNotice/)
 assert.match(useNoticesSrc, /!n\.noticed && !n\.checked/)
-assert.match(pollingSrc, /try \{ await probeTargetTimes\(true\) \} catch \{\}/)
-assert.equal(/NOTICE_EVERY_MS/.test(pollingSrc), false, 'notices must poll every round without throttle')
+assert.match(pollingSrc, /case 'oj-notices'/)
+assert.match(pollingSrc, /refreshNotices\(\{ silent: true \}\)/)
+assert.equal(/probeTargetTimes/.test(pollingSrc), false, '渲染层不再自建通知轮询（5.0 由主进程引擎调度）')
+assert.equal(/NOTICE_EVERY_MS/.test(pollingSrc), false, '通知不受渲染层限流')
+
+// 网页版：通知走 web-engine（独立 JS 引擎），不再需要 web-api 里的 /notices、/notice 反代
+assert.equal(/['"]\/notices/.test(webApiSrc), false, 'web-api 不再代理 /notices')
+assert.equal(/['"]\/notice/.test(webApiSrc), false, 'web-api 不再代理 /notice')
+
+// 打包与 preload 接线
 assert.match(viteCfg, /'\/notices'/)
 assert.match(viteCfg, /'\/notice'/)
 assert.match(viteCfg, /'site-notice': resolve\('src\/preload\/site-notice\.js'\)/)
 assert.match(viteCfg, /'site-notice': resolve\('src\/renderer\/site-notice\.html'\)/)
-assert.match(webApiSrc, /'\/notices'/)
-assert.match(webApiSrc, /'\/notice'/)
 assert.match(preloadSrc, /syncSiteNotice/)
 assert.match(preloadSrc, /onSiteNoticeAction/)
 assert.match(siteNoticePreload, /contextBridge\.exposeInMainWorld\('siteNotice'/)

@@ -5,7 +5,7 @@
  * - 顶部位置留出标题栏操作区（top: --space-4 + 4px），左右/底部位置给多行提示留白；
  * - 新条目始终最靠近屏幕边缘：top 系列用 column-reverse，bottom 系列用 column；
  * - 进度条用 CSS 动画 + --toast-duration，hover 时 animation-play-state: paused，
- *   与 composable 里的计时器暂停/续期保持同一节奏。
+ *   与 composable 里的自动关闭暂停/续期保持同一节奏。
  */
 
 .ui-toast-host {

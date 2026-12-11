@@ -31,6 +31,7 @@ export const TOOL_THEME_TOKENS = Object.freeze([
   '--bg-gradient-end',
   '--bg-modal-overlay',
   '--border-light',
+  '--border-row',
   '--text-primary',
   '--text-secondary',
   '--text-placeholder',
@@ -63,6 +64,11 @@ export const TOOL_THEME_TOKENS = Object.freeze([
   '--scrollbar-thumb',
   '--scrollbar-thumb-hover',
   '--divider-bg',
+  '--bg-group-detail',
+  '--palette-1',
+  '--palette-2',
+  '--palette-3',
+  '--palette-4',
 ])
 
 /** 桥接协议参数 / 状态错误（带 code，方便工具侧区分“参数错”与“API 不可用”） */
@@ -116,13 +122,13 @@ export function paramAt(params, index, key) {
   return index === 0 ? params : undefined
 }
 
-/** 把 params 规整成单个对象参数（timerFloat* 用） */
+/** 把 params 规整成单个对象参数 */
 export function objectParam(params, label = '参数') {
   if (params == null) return {}
   if (Array.isArray(params)) {
     const first = params[0]
     if (first == null) return {}
-    if (typeof first !== 'object') throw new ToolBridgeError(`${label}必须是对象`)
+    if (typeof first !== 'object' || Array.isArray(first)) throw new ToolBridgeError(`${label}必须是对象`)
     return first
   }
   if (typeof params !== 'object') throw new ToolBridgeError(`${label}必须是对象`)
@@ -149,16 +155,46 @@ export function assertOptionalString(value, label, fallback = '') {
 /* 主题                                                                 */
 /* ------------------------------------------------------------------ */
 
+function guessImageMime(name) {
+  const ext = String(name || '').toLowerCase().split('.').pop()
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+  if (ext === 'png') return 'image/png'
+  if (ext === 'webp') return 'image/webp'
+  if (ext === 'gif') return 'image/gif'
+  if (ext === 'svg') return 'image/svg+xml'
+  return 'image/png'
+}
+
+/** 规整「发送图片」载荷：支持 data URL 剥离、base64/data 双字段、按文件名推断 MIME；空载荷返回 null */
+export function normalizeSendImagePayload(payload) {
+  if (!payload || typeof payload !== 'object') return null
+  const rawData = typeof payload.data === 'string' ? payload.data.trim() : ''
+  const rawUrl = typeof payload.dataUrl === 'string' ? payload.dataUrl.trim() : ''
+  const raw = rawData || rawUrl
+  if (!raw) return null
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(raw)
+  const base64 = (match ? match[2] : raw).trim()
+  if (!base64) return null
+  const name = typeof payload.name === 'string' ? payload.name.trim() : ''
+  const mime = match
+    ? match[1]
+    : typeof payload.mime === 'string' && payload.mime
+      ? payload.mime
+      : guessImageMime(name)
+  return { data: base64, base64, mime, name }
+}
+
 /** 按 --bg-app 的亮度判断是否深色（与 useThemeEditor.js 的 isDarkTheme 口径一致） */
-export function isDarkColor(color) {
-  if (typeof color !== 'string' || !color) return false
+export function isDarkColor(color) {  if (typeof color !== 'string' || !color) return false
   const c = color.trim()
   let r = 255
   let g = 255
   let b = 255
   if (c.startsWith('#')) {
     const hex = c.slice(1)
-    const full = hex.length === 3 ? hex.split('').map((x) => x + x).join('') : hex
+    // #RGB / #RGBA 逐位扩展；#RRGGBB / #RRGGBBAA 直接取前 6 位
+    const expanded = hex.length === 3 || hex.length === 4 ? hex.split('').map((x) => x + x).join('') : hex
+    const full = expanded.slice(0, 6)
     if (full.length < 6) return false
     r = parseInt(full.slice(0, 2), 16)
     g = parseInt(full.slice(2, 4), 16)
@@ -310,48 +346,6 @@ export function watchAppTheme(onChange, options = {}) {
 }
 
 /**
- * 把桌面端 window.api 的 timerFloat 事件转发为工具事件。
- * @param {object} api window.api
- * @param {(name: string, data: any) => void} emit 宿主事件发送函数
- * @returns {() => void} 取消全部订阅
- */
-export function forwardTimerFloatEvents(api, emit) {
-  const subscriptions = [
-    ['onTimerFloatCommand', 'timer-float-command'],
-    ['onTimerFloatClosed', 'timer-float-closed'],
-    ['onTimerFloatMoved', 'timer-float-moved'],
-  ]
-  const cleanups = []
-  if (!api || typeof emit !== 'function') return () => {}
-  for (const [fnName, eventName] of subscriptions) {
-    const fn = api[fnName]
-    if (typeof fn !== 'function') continue
-    try {
-      const unsubscribe = fn((data) => {
-        try {
-          emit(eventName, data)
-        } catch (err) {
-          console.warn(`[tool-bridge] 转发 ${eventName} 失败:`, err)
-        }
-      })
-      if (typeof unsubscribe === 'function') cleanups.push(unsubscribe)
-    } catch (err) {
-      console.warn(`[tool-bridge] 订阅 ${fnName} 失败:`, err)
-    }
-  }
-  return function cleanup() {
-    for (const unsubscribe of cleanups) {
-      try {
-        unsubscribe()
-      } catch {
-        /* ignore */
-      }
-    }
-    cleanups.length = 0
-  }
-}
-
-/**
  * 组装宿主 RPC 的默认 methods（全部落到现有 window.api / store / utils）。
  *
  * @param {{
@@ -384,11 +378,27 @@ export function createAppHostHandlers(options = {}) {
   }
 
   return {
-    getUsers: () => ({
-      users: clonePlain((store && store.users) || {}),
-      usersJson: clonePlain(usersJson || {}),
-      ranklistOrder: clonePlain(ranklistOrder || []),
-    }),
+    getUsers: async () => {
+      if (store && store.users && Object.keys(store.users).length > 0) {
+        return {
+          users: clonePlain(store.users),
+          usersJson: clonePlain(usersJson || {}),
+          ranklistOrder: clonePlain(ranklistOrder || []),
+        }
+      }
+      const snapFn = optionalApi('toolGetUsersSnapshot')
+      if (snapFn) {
+        try {
+          const snap = await snapFn()
+          if (snap && typeof snap === 'object') return snap
+        } catch {}
+      }
+      return {
+        users: clonePlain((store && store.users) || {}),
+        usersJson: clonePlain(usersJson || {}),
+        ranklistOrder: clonePlain(ranklistOrder || []),
+      }
+    },
 
     getVersion: () => requireApi('getVersion')(),
 
@@ -420,41 +430,94 @@ export function createAppHostHandlers(options = {}) {
       return requireApi('exportMarkdownPng')(name, content)
     },
 
-    timerFloatOpen: (params) => {
-      const cfg = objectParam(params, 'timerFloatOpen 参数')
-      return requireApi('openTimerFloat')(cfg)
+    storageGet: (params) => {
+      const key = assertNonEmptyString(paramAt(params, 0, 'key'), 'key')
+      return requireApi('toolStorageGet')(toolId, key)
     },
 
-    timerFloatUpdate: (params) => {
-      const payload = objectParam(params, 'timerFloatUpdate 参数')
-      const update = optionalApi('updateTimerFloat')
-      if (update) update(payload)
-      return { success: !!update }
+    storageSet: (params) => {
+      const key = assertNonEmptyString(paramAt(params, 0, 'key'), 'key')
+      const value = paramAt(params, 1, 'value')
+      return requireApi('toolStorageSet')(toolId, key, value)
     },
 
-    timerFloatUpdateConfig: (params) => {
-      const cfg = objectParam(params, 'timerFloatUpdateConfig 参数')
-      const update = optionalApi('updateTimerFloatConfig')
-      if (update) update(cfg)
-      return { success: !!update }
+    storageRemove: (params) => {
+      const key = assertNonEmptyString(paramAt(params, 0, 'key'), 'key')
+      return requireApi('toolStorageRemove')(toolId, key)
     },
 
-    timerFloatClose: () => {
-      const close = optionalApi('closeTimerFloat')
-      if (close) close()
-      return { success: !!close }
+    storageClear: () => requireApi('toolStorageClear')(toolId),
+
+    filesOpen: (params) => {
+      const opts = params && typeof params === 'object' ? params : {}
+      const isImage = opts.image === true || (typeof opts.accept === 'string' && opts.accept.includes('image'))
+      return requireApi(isImage ? 'selectImage' : 'selectFile')()
     },
 
-    timerFloatIsOpen: () => {
-      const isOpen = optionalApi('isTimerFloatOpen')
-      if (!isOpen) return false
-      // 桌面 preload / web-api 的 isTimerFloatOpen 都返回 Promise<boolean>，
-      // 直接 !!Promise 恒为 true 会把未打开的悬浮窗误判成已打开；统一 resolve 后转 boolean。
-      return Promise.resolve()
-        .then(() => isOpen())
-        .then((value) => !!value)
-        .catch(() => false)
+    filesSave: (params) => {
+      const opts = params && typeof params === 'object' ? params : {}
+      if (opts.markdownPng || opts.html !== undefined) {
+        const name = assertOptionalString(opts.name, 'name', `tool-${toolId || 'markdown'}.png`)
+        const content = assertString(opts.html ?? opts.content ?? '', 'content')
+        return requireApi('exportMarkdownPng')(name, content)
+      }
+      const base64 = assertNonEmptyString(opts.base64 ?? opts.dataB64, 'base64')
+      const name = assertOptionalString(opts.name, 'name', `tool-${toolId || 'file'}.bin`)
+      const mime = assertOptionalString(opts.mime, 'mime', 'application/octet-stream')
+      return requireApi('downloadFile')(base64, name, mime)
     },
+
+    clipboardReadText: async () => {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        return navigator.clipboard.readText()
+      }
+      return ''
+    },
+
+    clipboardWriteText: (params) => {
+      const text = assertString(paramAt(params, 0, 'text') ?? '', 'text')
+      return requireApi('clipboardWriteText')(text)
+    },
+
+    notify: (params) => {
+      const title = assertString(paramAt(params, 0, 'title') ?? '', 'title')
+      const body = assertString(paramAt(params, 1, 'body') ?? '', 'body')
+      return requireApi('notify')({ title, body, chatType: 'tool', targetId: toolId || '' })
+    },
+
+    windowSetTitle: (params) => {
+      const title = assertString(paramAt(params, 0, 'title') ?? '', 'title')
+      if (typeof document !== 'undefined' && title) document.title = title
+      const fn = optionalApi('setToolWindowTitle')
+      return fn ? fn(toolId, title) : { success: true }
+    },
+
+    windowSetDirty: (params) => {
+      const dirty = !!paramAt(params, 0, 'dirty')
+      const fn = optionalApi('setToolWindowDirty')
+      return fn ? fn(toolId, dirty) : { success: true }
+    },
+
+    windowConfirmClose: (params) => {
+      const raw = paramAt(params, 0, 'allow')
+      const allow = raw === undefined ? true : !!raw
+      const fn = optionalApi('confirmToolWindowClose')
+      return fn ? fn(toolId, allow) : { success: true }
+    },
+
+    chatShareImage: (params) => {
+      const dataUrl = assertNonEmptyString(paramAt(params, 0, 'dataUrl') ?? paramAt(params, 0, 'data'), 'dataUrl')
+      return requireApi('sendToolImage')({ dataUrl, toolId })
+    },
+
+    log: (params) => {
+      const level = normalizeLogLevel(paramAt(params, 0, 'level'))
+      const message = String(paramAt(params, 1, 'message') ?? '')
+      const fn = optionalApi('toolLog')
+      if (fn) return fn(toolId, level, message)
+      return { success: true }
+    },
+
   }
 }
 
@@ -462,22 +525,83 @@ export function createAppHostHandlers(options = {}) {
  * 构造 iframe load 后通过 window.postMessage 发送的初始化消息。
  * ToolHost 用 iframe.contentWindow.postMessage(buildInitMessage(env), '*', [port2]) 发送。
  * theme 为可选项（工具侧据此避免首屏闪白），无则不带该字段。
+ *
+ * 协议协商字段（docs/tools/工具开发协议.md §5.1）：
+ *   - bridgeVersion / protocolVersion：宿主当前实现的桥接协议版本；
+ *   - toolId / version / permissions / previousVersion / singleInstance：本次会话的工具上下文；
+ *   - capabilities：宿主本会话实际注册的 RPC 方法名（工具据此判断可选能力）；
+ *   - minProtocolVersion：工具声明的最低协议版本（宿主已在校验不过时拒绝打开）。
  */
+export const HOST_BRIDGE_VERSION = 1
+export const HOST_PROTOCOL_VERSION = '1.0'
+
+/** 解析 `major.minor` 版本号；容忍脏数据（非数字段按 0 处理） */
+function parseProtocolVersion(raw) {
+  const parts = String(raw == null ? '' : raw)
+    .trim()
+    .split('.')
+    .map((part) => parseInt(part, 10))
+    .map((num) => (Number.isFinite(num) && num >= 0 ? num : 0))
+  return [parts[0] || 0, parts[1] || 0]
+}
+
+/**
+ * 工具要求的最低协议版本是否被当前宿主满足。
+ * `minProtocolVersion` 为空时按宿主版本处理（等价于兼容）。
+ */
+export function isToolProtocolCompatible(minProtocolVersion, hostVersion = HOST_PROTOCOL_VERSION) {
+  const min = String(minProtocolVersion == null ? '' : minProtocolVersion).trim()
+  if (!min) return true
+  const [minMajor, minMinor] = parseProtocolVersion(min)
+  const [hostMajor, hostMinor] = parseProtocolVersion(hostVersion)
+  if (minMajor !== hostMajor) return minMajor < hostMajor
+  return minMinor <= hostMinor
+}
+
 export function buildInitMessage(env = {}) {
-  const { appVersion = '', platform = 'desktop', theme = null } = env || {}
+  const {
+    appVersion = '',
+    platform = 'desktop',
+    theme = null,
+    hostSettings = null,
+    pendingAction = null,
+    toolId = '',
+    version = '',
+    permissions = null,
+    previousVersion = null,
+    singleInstance = true,
+    capabilities = null,
+    bridgeVersion = HOST_BRIDGE_VERSION,
+    protocolVersion = HOST_PROTOCOL_VERSION,
+    minProtocolVersion = HOST_PROTOCOL_VERSION,
+  } = env || {}
   const message = {
     type: TOOL_INIT_TYPE,
     appVersion: typeof appVersion === 'string' ? appVersion : '',
     platform: typeof platform === 'string' && platform ? platform : 'desktop',
+    bridgeVersion: Number.isFinite(Number(bridgeVersion)) ? Number(bridgeVersion) : HOST_BRIDGE_VERSION,
+    protocolVersion: String(protocolVersion || HOST_PROTOCOL_VERSION),
+    minProtocolVersion: String(minProtocolVersion || HOST_PROTOCOL_VERSION),
+    singleInstance: singleInstance !== false,
   }
   if (theme && typeof theme === 'object') message.theme = theme
+  if (hostSettings && typeof hostSettings === 'object') message.hostSettings = hostSettings
+  if (pendingAction && typeof pendingAction === 'object') message.action = pendingAction
+  if (typeof toolId === 'string' && toolId) message.toolId = toolId
+  if (typeof version === 'string' && version) message.version = version
+  if (typeof previousVersion === 'string' && previousVersion) message.previousVersion = previousVersion
+  if (Array.isArray(permissions)) {
+    message.permissions = permissions.filter((item) => typeof item === 'string' && item)
+  }
+  if (Array.isArray(capabilities)) {
+    message.capabilities = capabilities.filter((item) => typeof item === 'string' && item)
+  }
   return message
 }
 
 /** 探测平台：Android 原生壳返回 android，其余（桌面端 / 纯网页）统一按 desktop 处理 */
 export function detectPlatform(win = typeof window !== 'undefined' ? window : null) {
   if (!win) return 'desktop'
-  if (win.__7FA4_NATIVE__) return 'android'
   return 'desktop'
 }
 

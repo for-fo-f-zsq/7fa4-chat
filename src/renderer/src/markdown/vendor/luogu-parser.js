@@ -1750,17 +1750,23 @@
       // `max_size 和 min_size`, `get_sum 和 update_tree` — turn into italics
       // (`max<em>size 和 min</em>size`), which is exactly what Luogu does NOT do.
       //
-      // `INTRAWORD` matches a character that makes a `_` delimiter "intraword": a
-      // letter, digit or CJK ideograph on the outer side of the delimiter run. The
-      // lookarounds below reject those positions so `_` only works at word edges,
-      // while `*` keeps its permissive behaviour.
-      const NOT_WORD_BEFORE = '(?<![0-9A-Za-z\\u4e00-\\u9fff])';
+      // A letter, digit or CJK ideograph on the outer side of a `_` delimiter run
+      // makes it "intraword": `_` only works at word edges, while `*` keeps its
+      // permissive CommonMark behaviour.
+      //
+      // WebKitGTK 2.38 / Safari 16.0 (the NOILinux target) has no RegExp lookbehind:
+      // a negative lookbehind (the group prefix whose first char after the angle
+      // bracket is `!`) is a *parse-time* SyntaxError there, so a single occurrence
+      // kills the whole bundle and leaves #app blank. The word-start guard is
+      // therefore a capturing prefix — `(^|[^word])` — whose captured character is
+      // re-emitted by the replacement, which keeps the exact same match semantics
+      // without any lookbehind. Lookahead (`(?!`) is supported everywhere and stays.
       const NOT_WORD_AFTER = '(?![0-9A-Za-z\\u4e00-\\u9fff])';
       const uRe = (body, flags = 'g') =>
-        new RegExp(NOT_WORD_BEFORE + body + NOT_WORD_AFTER, flags);
+        new RegExp('(^|[^0-9A-Za-z\\u4e00-\\u9fff])' + body + NOT_WORD_AFTER, flags);
 
       s = s.replace(/\*\*\*([^\*\s][^\*]*?[^\*\s]|[^\*\s])\*\*\*/g, '<strong><em>$1</em></strong>');
-      s = s.replace(uRe('___([^_ \\n][^_]*?[^_ \\n]|[^_ \\n])___'), '<strong><em>$1</em></strong>');
+      s = s.replace(uRe('___([^_ \\n][^_]*?[^_ \\n]|[^_ \\n])___'), '$1<strong><em>$2</em></strong>');
       s = s.replace(/\*\*_\s*([^\*_]+?)\s*_\*\*/g, '<strong><em>$1</em></strong>');
       s = s.replace(/_\*\*\s*([^\*_]+?)\s*\*\*_/g, '<em><strong>$1</strong></em>');
       s = s.replace(/\*__\s*([^\*_]+?)\s*__\*/g, '<em><strong>$1</strong></em>');
@@ -1768,11 +1774,11 @@
 
       // Bold: **text** or __text__
       s = s.replace(/\*\*([^\*\s][^\*]*?[^\*\s]|[^\*\s])\*\*/g, '<strong>$1</strong>');
-      s = s.replace(uRe('__([^_ \\n][^_]*?[^_ \\n]|[^_ \\n])__'), '<strong>$1</strong>');
+      s = s.replace(uRe('__([^_ \\n][^_]*?[^_ \\n]|[^_ \\n])__'), '$1<strong>$2</strong>');
 
       // Italic: *text* or _text_
       s = s.replace(/(^|[^\*])\*([^\*\s][^\*]*?[^\*\s]|[^\*\s])\*(?!\*)/g, '$1<em>$2</em>');
-      s = s.replace(uRe('_([^_ \\n][^_]*?[^_ \\n]|[^_ \\n])_(?!_)'), '<em>$1</em>');
+      s = s.replace(uRe('_([^_ \\n][^_]*?[^_ \\n]|[^_ \\n])_(?!_)'), '$1<em>$2</em>');
 
       // Strikethrough. GFM accepts both `~~text~~` and the single-tilde `~text~`;
       // only the doubled form was handled, so `~d~` shipped as literal text here but

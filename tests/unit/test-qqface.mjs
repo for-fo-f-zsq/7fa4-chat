@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { QQFACES, QUANCODE, qqfaceShortCode, qqfaceUrl } from '../../src/renderer/src/qqface-data.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const PUBLIC_QQFACE = path.join(ROOT, 'src', 'renderer', 'public', 'qqface')
+const PUBLIC_QQFACE = path.join(ROOT, 'public', 'qqface')
 
 const results = []
 function chk(name, cond, detail = '') {
@@ -57,10 +57,14 @@ for (const f of QQFACES) {
     missingFiles.push(f.file)
   } else {
     const buf = fs.readFileSync(fp)
-    const head = buf.subarray(0, 4)
-    if (head[0] !== 0x89 || head[1] !== 0x50 || head[2] !== 0x4e || head[3] !== 0x47) {
+    const head = buf.subarray(0, 12)
+    // AVIF：offset 4 起为 'ftyp'，offset 8 起为主品牌（avif=静态图，avis=AVIF 序列/动图）
+    if (head.subarray(4, 8).toString('latin1') !== 'ftyp') {
       badPngHeader.push(f.file)
     }
+    const brand = head.subarray(8, 12).toString('latin1')
+    if (brand === 'avis') animatedCount++
+    else if (brand !== 'avif') badPngHeader.push(f.file)
     const sha = crypto.createHash('sha256').update(buf).digest('hex')
     if (seenHashes.has(sha)) {
       dupHashes.push(`${f.file}==${seenHashes.get(sha)}`)
@@ -76,15 +80,15 @@ chk('ID 唯一', seenIds.size === QQFACES.length, `${seenIds.size}/${QQFACES.len
 chk('code 唯一', seenCodes.size === QQFACES.length, `${seenCodes.size}/${QQFACES.length}`)
 chk('file 唯一', seenFiles.size === QQFACES.length, `${seenFiles.size}/${QQFACES.length}`)
 chk('快捷码与 shortCode 全部无碰撞往返', roundTripFail.length === 0, roundTripFail.slice(0, 5).join(', '))
-chk('PNG/APNG 资源文件全部存在', missingFiles.length === 0, missingFiles.slice(0, 5).join(', '))
-chk('PNG/APNG 文件头全部合法', badPngHeader.length === 0, badPngHeader.slice(0, 5).join(', '))
-chk('PNG/APNG 内容无重复图片', dupHashes.length === 0, dupHashes.slice(0, 5).join(', '))
-chk('APNG 动态表情已到位（含 acTL 帧块）', animatedCount >= 265, `${animatedCount}/${QQFACES.length}`)
+chk('AVIF 资源文件全部存在', missingFiles.length === 0, missingFiles.slice(0, 5).join(', '))
+chk('AVIF 文件头全部合法（ftyp + avif/avis 品牌）', badPngHeader.length === 0, badPngHeader.slice(0, 5).join(', '))
+chk('AVIF 内容无重复图片', dupHashes.length === 0, dupHashes.slice(0, 5).join(', '))
+chk('AVIF 动态表情已到位（avis 序列品牌）', animatedCount >= 265, `${animatedCount}/${QQFACES.length}`)
 
 const diskFiles = fs.readdirSync(PUBLIC_QQFACE)
 const extraFiles = diskFiles.filter((name) => !seenFiles.has(name))
 chk('无旧版残留文件（s*.gif 等）', extraFiles.length === 0, extraFiles.slice(0, 5).join(', '))
-chk('qqfaceUrl 路径正确', qqfaceUrl('14.png') === '/qqface/14.png')
+chk('qqfaceUrl 路径正确', qqfaceUrl('0.avif') === '/qqface/0.avif?v=3', qqfaceUrl('0.avif'))
 
 const failed = results.filter(([, ok]) => !ok)
 for (const [name, ok, detail] of results) {

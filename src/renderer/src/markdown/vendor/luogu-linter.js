@@ -62,19 +62,26 @@
     f = f.replace(/([a-zA-Z0-9_\}\)\]])\s*\*+\s*([a-zA-Z0-9_\\\{\(\[])/g, '$1 \\times $2');
     f = f.replace(/\s+\*\s+/g, ' \\times ');
 
-    // 3. Bitwise operations: and, or, xor, not -> \operatorname{and}, \operatorname{or}, \operatorname{xor}
-    f = f.replace(/(?<!\\operatorname\{|\\mathrm\{|\\text\{|\\)\b(and|or|xor|not)\b/gi, '\\operatorname{$1}');
+    // 3. Bitwise operations: and, or, xor, not -> \operatorname{...}.
+    // Guarded by a prefix check in the callback (no lookbehind; see helper above).
+    f = f.replace(/\b(and|or|xor|not)\b/gi, (m, fn, offset) => (
+      isAlreadyWrappedMathFunc(f.slice(0, offset)) ? m : `\\operatorname{${fn}}`
+    ));
 
     // 4. Standard math functions -> \gcd, \max, \min, \log, \ln, \det, \sin, \cos, \tan, \exp
     for (const fn of STANDARD_MATH_FUNCS) {
-      const regex = new RegExp(`(?<!\\\\operatorname\\{|\\\\mathrm\\{|\\\\text\\{|\\\\)\\b${fn}\\b`, 'g');
-      f = f.replace(regex, `\\${fn}`);
+      const regex = new RegExp(`\\b${fn}\\b`, 'g');
+      f = f.replace(regex, (m, offset) => (
+        isAlreadyWrappedMathFunc(f.slice(0, offset)) ? m : `\\${fn}`
+      ));
     }
 
     // 5. Custom math functions -> \operatorname{lcm}, \operatorname{dist}, \operatorname{lowbit}, etc.
     for (const fn of CUSTOM_MATH_FUNCS) {
-      const regex = new RegExp(`(?<!\\\\operatorname\\{|\\\\mathrm\\{|\\\\text\\{|\\\\)\\b${fn}\\b`, 'g');
-      f = f.replace(regex, `\\operatorname{${fn}}`);
+      const regex = new RegExp(`\\b${fn}\\b`, 'g');
+      f = f.replace(regex, (m, offset) => (
+        isAlreadyWrappedMathFunc(f.slice(0, offset)) ? m : `\\operatorname{${fn}}`
+      ));
     }
 
     // 6. Complexity big O: O(n log n) -> \mathcal{O}(n \log n)
@@ -85,7 +92,11 @@
     // (a LaTeX hard space): `\mathcal{O}(n \log n)` -> `\mathcal{O}(n \ \log n)`.
     // That is idempotence-breaking — every format pass corrupted the formula further.
     f = f.replace(/\bO\((.*?)\)/g, '\\mathcal{O}($1)');
-    f = f.replace(/\\mathcal\{O\}\((.*?)\s*(?<!\\)\blog\s*(.*?)\)/g, '\\mathcal{O}($1 \\log $2)');
+    // The old negative-lookbehind guard on `log` is expressed as an optional
+    // backslash capture: if `log` is already a macro the match is returned as-is.
+    f = f.replace(/\\mathcal\{O\}\((.*?)\s*(\\?)\blog\s*(.*?)\)/g, (m, before, slash, after) => (
+      slash ? m : `\\mathcal{O}(${before} \\log ${after})`
+    ));
 
     // 7. Wrap bare CJK in \text{}: $中文$ -> $\text{中文}$
     f = wrapBareCjkInMath(f);
@@ -151,6 +162,40 @@
         return `\\text{${core}}${tail}`;
       }
     );
+  }
+
+  // True when `before` (the text preceding a math-function word) already ends in a
+  // wrapper/macro prefix. This replaces the old negative-lookbehind guard: WebKitGTK
+  // 2.38 / Safari 16.0 cannot even parse a lookbehind ("invalid group specifier
+  // name"), which blanked the whole renderer, so the prefix is inspected in a
+  // replacement/matchAll callback instead.
+  function isAlreadyWrappedMathFunc(before) {
+    return /(?:\\operatorname\{|\\mathrm\{|\\text\{|\\)$/.test(before);
+  }
+
+  // Lookbehind-free equivalent of "a `*` run not preceded by `^` or `_`": true when
+  // some `*` run is not immediately preceded by `^` or `_` (superscript/subscript
+  // stars are legal).
+  function hasMultiplicationStar(formula) {
+    const re = /\s*\*\s*/g;
+    let m;
+    while ((m = re.exec(formula)) !== null) {
+      const before = formula[m.index - 1];
+      if (before !== '^' && before !== '_') return true;
+    }
+    return false;
+  }
+
+  // Lookbehind-free equivalent of the bare-function lint regex: true when a math
+  // function name occurs that is not already wrapped in \operatorname{}/\mathrm{}/
+  // \text{} and not part of a macro (`\log`).
+  function hasBareMathFunction(formula) {
+    const re = /\b(gcd|lcm|max|min|log|ln|det|and|or|xor|lowbit|popcount|dist)\b/gi;
+    let m;
+    while ((m = re.exec(formula)) !== null) {
+      if (!isAlreadyWrappedMathFunc(formula.slice(0, m.index))) return true;
+    }
+    return false;
   }
 
   class LuoguLinter {
@@ -324,8 +369,8 @@
               break;
             }
 
-            // Multiplication * in formula: $a * b$
-            if (/(?<!\^|\_)\s*\*\s*/.test(f)) {
+            // Multiplication * in formula: $a * b$ (lookbehind-free predicate)
+            if (hasMultiplicationStar(f)) {
               issues.push({
                 line: lineNum,
                 type: 'warning',
@@ -338,7 +383,8 @@
             }
 
             // Unformatted math functions: gcd, lcm, max, min, log, det, and, or, xor
-            if (/(?<!\\operatorname\{|\\mathrm\{|\\text\{|\\)\b(gcd|lcm|max|min|log|ln|det|and|or|xor|lowbit|popcount|dist)\b/i.test(f)) {
+            // (lookbehind-free predicate)
+            if (hasBareMathFunction(f)) {
               issues.push({
                 line: lineNum,
                 type: 'warning',

@@ -38,6 +38,44 @@
   overflow-y: auto;
 }
 
+.tool-drag-item {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-xl);
+  cursor: grab;
+  transition:
+    transform var(--motion-dur-base) var(--motion-ease-out-expo),
+    opacity var(--motion-dur-base) var(--motion-ease-standard);
+}
+
+.tool-drag-item.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.97);
+  cursor: grabbing;
+}
+
+.tool-drag-item.is-drop-before::before,
+.tool-drag-item.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  background: var(--brand);
+  border-radius: 999px;
+  box-shadow: 0 0 8px var(--brand);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tool-drag-item.is-drop-before::before {
+  left: -10px;
+}
+
+.tool-drag-item.is-drop-after::after {
+  right: -10px;
+}
+
 /* 显式双类名确保覆盖 .ui-card 默认变量与阴影 */
 .ui-card.tool-card {
   --card-pad: var(--space-5);

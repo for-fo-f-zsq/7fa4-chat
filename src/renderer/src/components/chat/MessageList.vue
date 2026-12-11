@@ -233,7 +233,7 @@ const {
   currentMessages,
   targetUser,
   targetGroup,
-  onLoadOlder: (height) => emit('scrollToTop', height),
+  onLoadOlder: (height, done) => emit('scrollToTop', height, false, done),
   onLoadAll: () => emit('scrollToTop', 0, true),
   onEnsureExpanded: markExpanded,
 })
