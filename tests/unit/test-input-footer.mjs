@@ -107,20 +107,48 @@ function chk(name, cond, detail = '') { results.push([name, !!cond, detail]) }
 const tick = () => new Promise((r) => setTimeout(r, 0))
 const flush = async (n = 3) => { for (let i = 0; i < n; i++) { await nextTick(); await tick() } }
 
-/** fetch 打桩：默认成功，可切换成失败 */
-let fetchMode = 'ok'
-globalThis.fetch = async () => {
-  if (fetchMode === 'fail') throw new Error('offline-stub')
-  return {
-    ok: true,
-    headers: { get: () => 'application/json' },
-    json: async () => ({
-      success: true,
-      chat: { id: 900 + Math.floor(Math.random() * 100), sender_id: 1, send_time: Date.now() / 1000, content: 'x' },
-      remain_token_count: 5,
-      used_token_count: 1,
-    }),
-  }
+/**
+ * 引擎打桩：Electron 5.0.0 的发送不再直连 fetch，而是经 preload 暴露的
+ * `window.api.engine.invoke('rpc', { method, args })` 交给主进程引擎。
+ * 默认成功（返回 oj-send 的 `{ success, chats, token }` 形状），可切换成失败。
+ */
+let sendMode = 'ok'
+let nextChatId = 900
+const engineCalls = []
+globalThis.window.api = {
+  engine: {
+    invoke: async (channel, payload) => {
+      if (channel !== 'rpc') {
+        const e = new Error(`当前传输不支持命令 ${channel}`)
+        e.code = 'unsupported'
+        throw e
+      }
+      const method = payload?.method
+      engineCalls.push(method)
+      if (method === 'oj-send') {
+        if (sendMode === 'fail') {
+          const e = new Error('offline-stub')
+          e.code = 'network'
+          throw e
+        }
+        return {
+          success: true,
+          chats: [{
+            id: nextChatId++,
+            sender_id: 1,
+            send_time: Math.floor(Date.now() / 1000),
+            content: '{"type":"text","content":"x"}',
+            token_free: true,
+          }],
+          token: { remain: 5, total: 6 },
+        }
+      }
+      if (method === 'oj-snapshot') return { success: true, token: { remain: 5, total: 6 } }
+      if (method === 'oj-send-token-refresh') return { success: true, remain: 5, total: 6 }
+      return { success: true }
+    },
+    listen: (name, cb) => () => {},
+  },
 }
 
 /**
@@ -313,6 +341,7 @@ chk('跟随滚动：写入后无回灌抖动（位置稳定）', pvEl.scrollTop 
   key(g.editor, 'Enter')
   await flush(6)
   chk('发送：消息进入 store', Object.keys(store.messages).length === before + 1)
+  chk('发送：走引擎 RPC（oj-send）', engineCalls.includes('oj-send'))
   chk('发送：输入框已清空', g.editor.value === '', JSON.stringify(g.editor.value))
   chk('发送：预览回到空态', !!g.root.querySelector('.input-preview-empty'))
   chk('发送：无错误提示', g.root.querySelector('.error') === null)
@@ -333,14 +362,14 @@ chk('跟随滚动：写入后无回灌抖动（位置稳定）', pvEl.scrollTop 
 // -- 11. 发送失败时保留内容并提示 --
 {
   const g = await mountFooter()
-  fetchMode = 'fail'
+  sendMode = 'fail'
   type(g.editor, '会失败的消息')
   await flush()
   key(g.editor, 'Enter')
   await flush(6)
   chk('失败：显示错误提示', !!g.root.querySelector('.error'), g.root.querySelector('.error')?.textContent)
   chk('失败：内容保留在输入框', g.editor.value.includes('会失败的消息'))
-  fetchMode = 'ok'
+  sendMode = 'ok'
 }
 
 // -- 12. 草稿：切会话存、切回来恢复 --

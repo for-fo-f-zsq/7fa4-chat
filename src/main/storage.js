@@ -400,6 +400,21 @@ class UserStore {
     }
   }
 
+  /**
+   * 该用户是否已有任意消息缓存。
+   * 主进程聊天引擎用它判断「本地缓存被清空」时需要强制全量重爬（首屏不为空）。
+   * 新增方法，不改动既有行为。
+   */
+  hasMessagesForUid(uid) {
+    if (!this.db) return { success: false, error: 'db not ready' }
+    try {
+      const row = this.db.prepare('SELECT 1 AS hit FROM messages WHERE uid=? LIMIT 1').get(uid)
+      return { success: true, data: !!row }
+    } catch (e) {
+      return { success: false, error: e.message }
+    }
+  }
+
   /** 清理：每个会话只保留最近 keepPerConvo 条消息（服务器可重新拉取） */
   cleanMessages(uid, keepPerConvo = 2000) {
     if (!this.db) return { success: false, error: 'db not ready' }

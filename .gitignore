@@ -52,6 +52,13 @@ tmp-*
 /site/data/feedback/attachments/*
 !/site/data/feedback/attachments/.gitkeep
 
+# 官网 5.0.0 管理后台 / 工具商店 / 赞助与公告运行时数据（真实数据，本地产物，不入库）
+/site/data/admin/
+/site/data/tools/
+/site/data/announcement.json
+/site/data/sponsors.json
+/site/data/donate-qr.*
+
 # 站点本地静态托管的网页端同步产物（由 build:web --copy-to-site 生成，避免重复大文件入库）
 /site/public/web/
 

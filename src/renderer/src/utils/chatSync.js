@@ -1,5 +1,6 @@
 // 网络请求封装、登录接口、消息入库与持久化脏区标记
 import { store } from '../store.js'
+import { engineLogin, engineSend, isEngineMode } from '../engine/bridge.js'
 import { parseMsgContent } from './format.js'
 import { MAX_MSG_LENGTH, compressBase64Image } from './media.js'
 import {
@@ -16,78 +17,25 @@ export function normalizeFree(v) {
   return v === true || v === 1 || v === '1'
 }
 
-export async function safeFetch(url, options = {}, timeout = 10000) {
-  try {
-    let res
-    if (timeout > 0) {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), timeout)
-      try {
-        res = await fetch(url, { ...options, signal: ctrl.signal })
-      } finally {
-        clearTimeout(timer)
-      }
-    } else {
-      res = await fetch(url, options)
-    }
-    const _ctype = (res.headers.get('content-type') || '').toLowerCase()
-    if (_ctype.includes('text/html')) {
-      store.netError = true
-      return { json: async () => ({ success: false, _html: true, err: { message: '未连接，正在重新连接…' } }) }
-    }
-    if (!res.ok) {
-      if (_ctype.includes('application/json')) {
-        try {
-          const errData = await res.json()
-          if (errData && typeof errData === 'object') {
-            return {
-              json: async () => ({
-                success: false,
-                _status: res.status,
-                ...errData,
-                err: errData.err || { message: errData.message || res.statusText || `请求失败 (${res.status})` },
-              }),
-            }
-          }
-        } catch {}
-      }
-      return { json: async () => ({ success: false, _status: res.status, err: { message: res.statusText || `请求失败 (${res.status})` } }) }
-    }
-    try {
-      const data = await res.json()
-      store.netError = false
-      store.online = navigator.onLine
-      return { json: async () => data }
-    } catch {
-      store.netError = true
-      return { json: async () => ({ success: false, _html: true, err: { message: '未连接，正在重新连接…' } }) }
-    }
-  } catch (e) {
-    store.netError = true
-    return { json: async () => ({ success: false, _netError: true, err: { message: e.message || '网络错误' } }) }
-  }
-}
-
 export async function tryLogin(user, pwd) {
-  const res = await safeFetch(
-    '/api/login',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ username: user, password: pwd }),
-      credentials: 'include',
-    },
-    10000,
-  )
-  const data = await res.json()
-  if (data && data.error_code !== undefined) return data
-  if (data && data._netError) {
-    return { error_code: -2, message: '无法连接服务器，请检查网络或在顶部切换服务器线路' }
+  // 登录走 主进程引擎（cookie 由引擎 cookie jar 持有，反代注入），渲染层不再直连 /api/login。
+  try {
+    // pwd 已是 md5(raw + 'syzoj2_xxx')（见 LoginView），引擎 oj-login 直接使用。
+    const data = await engineLogin(user, pwd)
+    if (data && data.error_code !== undefined) return data
+    if (data && data._netError) {
+      return { error_code: -2, message: '无法连接服务器，请检查网络或在顶部切换服务器线路' }
+    }
+    if (data && (data.message || data.err?.message)) {
+      return { error_code: -3, message: data.message || data.err.message }
+    }
+    return { error_code: -1 }
+  } catch (e) {
+    if (e && (e.code === 'timeout' || e.code === 'network' || e.code === 'no-engine')) {
+      return { error_code: -2, message: '无法连接服务器，请检查网络或在顶部切换服务器线路' }
+    }
+    return { error_code: -3, message: (e && e.message) || '登录失败' }
   }
-  if (data && !data._html && (data.message || data.err?.message)) {
-    return { error_code: -3, message: data.message || data.err.message }
-  }
-  return { error_code: -1 }
 }
 
 // ===== 消息持久化脏区（唯一保存通道的增量标记，带版本号防并发写盘期间漏脏标） =====
@@ -281,15 +229,20 @@ export async function sendChatMessage({ type, targetId, msgObj }) {
     }
     return { success: false, err: { message: `消息过长 (${content.length}/${MAX_MSG_LENGTH})` } }
   }
-  return await (
-    await safeFetch(
-      '/chat/chat',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, target_id: targetId, content }),
-      },
-      60000,
-    )
-  ).json()
+  // 发送走 主进程引擎（引擎负责反代 POST /chat/chat 并持有会话 cookie），
+  // 返回值映射回 /chat/chat 的响应形状，调用方（applyChatToStore 等）无需区分平台。
+  const r = await engineSend({ type, targetId: Number(targetId), msgObj })
+  if (!r) return { success: false, err: { message: '发送失败（引擎无响应）' } }
+  if (r.success === false) {
+    return { success: false, err: { message: r.message || '发送失败' } }
+  }
+  const chat = Array.isArray(r.chats) ? r.chats[0] : null
+  const remain = r.token && typeof r.token.remain === 'number' ? r.token.remain : undefined
+  const total = r.token && typeof r.token.total === 'number' ? r.token.total : undefined
+  return {
+    success: true,
+    chat,
+    remain_token_count: remain,
+    used_token_count: remain != null && total != null ? Math.max(0, total - remain) : 0,
+  }
 }

@@ -1,6 +1,6 @@
 <template>
   <div class="app motion-fade-in">
-    <WindowTitleBar title="7FA4 Chat" />
+    <!-- 标题栏由 App.vue 统一渲染（桌面窗口），界面内不再单独放。 -->
 
     <ChatBannerStack
       :logined="store.logined"
@@ -36,6 +36,7 @@
             :users="store.users"
             :groups="store.groups"
             :messages="store.messages"
+            :isWeb="isWeb"
             :style="isNarrowLayout ? { width: 'auto', flex: '1 1 0%' } : { width: listWidth + 'px' }"
             @select="onSelectConversation"
             @Targetmenu="openTargetMenu"
@@ -99,7 +100,8 @@
             </div>
           </Transition>
 
-          <ToolsView v-if="!isWeb && pageType === 'tools' && currentTool === 'list'" @open-tool="onOpenTool" />
+          <ToolsView v-if="!isWeb && pageType === 'tools' && currentTool === 'list'" @open-tool="onOpenTool" @open-store="nav.switchPage('tool-store')" @manage-tools="nav.switchPage('settings')" />
+          <ToolStoreView v-if="!isWeb && pageType === 'tool-store'" @back="nav.switchPage('tools')" @open-tool="onOpenTool" />
           <ToolHost
             v-else-if="!isWeb && pageType === 'tools' && currentTool && currentTool.remote"
             :tool="currentTool"
@@ -117,6 +119,7 @@
             @user-action="onUserAction"
             @settingChange="onSettingChange"
             @openShortcutModal="shortcutModal = true"
+            @open-store="nav.switchPage('tool-store')"
           />
           <AboutPanel v-if="pageType === 'about'" :version="version" />
           <UpdatePanel v-if="pageType === 'update'" :version="version" @back="backToChatList" />
@@ -162,11 +165,11 @@
 <style scoped src="../css/components/chat-view.css"></style>
 
 <script setup>
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { store } from '../store.js'
 import { UiBanner } from '../ui'
+import { isAndroidShell } from '../utils/env.js'
 
-import WindowTitleBar from '../components/common/WindowTitleBar.vue'
 import NavBar from '../components/common/NavBar.vue'
 import ToolHost from '../components/common/ToolHost.vue'
 import ChatBannerStack from '../components/chat/ChatBannerStack.vue'
@@ -182,6 +185,7 @@ import AboutPanel from '../components/panels/AboutPanel.vue'
 import UpdatePanel from '../components/panels/UpdatePanel.vue'
 import DonatePanel from '../components/panels/DonatePanel.vue'
 import ToolsView from './ToolsView.vue'
+import ToolStoreView from './ToolStoreView.vue'
 import { useChatWorkspace } from '../composables/chat/useChatWorkspace.js'
 import { bindDesktopSiteNoticeBridge, hasDesktopSiteNoticeWindow } from '../composables/chat/useNotices.js'
 
@@ -220,6 +224,25 @@ const {
   startForward, onForwardConfirm, closeForwardModal, onImageToolSend, onDropFile,
   sendPat, onPollVote, batchForward, onOpenPreview, onPreviewStep, onPreviewCopy, onPreviewForward, onPreviewDownload, onPreviewEdit,
 } = chatActions
+
+// 安卓系统返回键：会话内先回列表，其它页面回聊天，列表页返回 false 交给系统（退到后台）。
+const androidBackHandler = () => {
+  if (pageType.value !== 'chat') {
+    switchPage('chat')
+    return true
+  }
+  if (pageId.value != null) {
+    onBackFromChat()
+    return true
+  }
+  return false
+}
+onMounted(() => {
+  if (isAndroidShell()) window.__7fa4AndroidBack = androidBackHandler
+})
+onBeforeUnmount(() => {
+  if (window.__7fa4AndroidBack === androidBackHandler) delete window.__7fa4AndroidBack
+})
 
 const hasDesktopNoticeWindow = hasDesktopSiteNoticeWindow()
 const stopDesktopSiteNoticeBridge = hasDesktopNoticeWindow ? bindDesktopSiteNoticeBridge() : () => {}

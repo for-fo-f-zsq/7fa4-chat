@@ -99,7 +99,6 @@ import {
   getConvoKey,
   isConvoMuted,
   isUserHiddenBySetting,
-  isWebBrowser,
 } from '../../utils.js'
 import ConversationItem from './ConversationItem.vue'
 
@@ -108,14 +107,14 @@ const NEW_MENU_ITEMS = [
   { key: 'group', label: '创建群聊', icon: 'fas fa-users' },
 ]
 
-const isWeb = isWebBrowser()
-
 const props = defineProps({
   pageType: String,
   pageId: [String, Number],
   users: Object,
   groups: Object,
   messages: Object,
+  // 网页版没有本地历史库，会话项的“无消息”占位与未读角标样式要和桌面区分。
+  isWeb: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['select', 'Targetmenu', 'dropFile', 'markAllRead', 'newConversation'])
@@ -363,6 +362,9 @@ const filteredConversations = computed(() => {
   return out
 })
 
+// 不再自动打开列表第一条会话。
+// 之前「启动后自动选中置顶会话」在窄屏/安卓上体验很怪：用户回到列表页会被再次带进第一个会话。
+// 列表页保持列表，会话只由用户点击打开。
 function onNewMenuSelect(key) {
   showNewMenu.value = false
   if (key === 'user') emit('select', { type: 'user', id: '__new__' })

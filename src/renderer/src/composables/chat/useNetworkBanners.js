@@ -6,7 +6,6 @@ import { isWebBrowser } from '../../utils/env.js'
  * 顶部状态横幅（服务端拒绝 / 断线计时 / 游客登录引导）及登录跳转。
  */
 export function useNetworkBanners() {
-  const isWeb = isWebBrowser()
   const netBannerMuted = ref(false)
   const serverNotice = ref('')
   const serverNoticeMuted = ref(false)
@@ -66,8 +65,9 @@ export function useNetworkBanners() {
   }
 
   function gotoLogin() {
-    if (isWeb) {
-      const here = location.pathname + location.search
+    // 网页版不弹应用内登录：会话失效直接跳 OJ 登录页，登录成功后由 OJ cookie 恢复身份。
+    if (isWebBrowser()) {
+      const here = location.pathname + location.search + location.hash
       location.href = '/login?url=' + encodeURIComponent(here)
       return
     }

@@ -277,7 +277,6 @@
             </SettingRow>
 
             <SettingRow
-              v-if="isElectron"
               label="未读角标"
               description="任务栏 / 托盘图标上显示未读消息总数"
             >
@@ -617,13 +616,12 @@
           </section>
         </template>
 
-        <template v-else-if="activeCategory === 'desktop' && isElectron">
+        <template v-else-if="activeCategory === 'desktop'">
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">窗口与更新</h3>
             <p class="settings-section-desc">开机启动、关闭窗口后是否留在托盘，以及新版本如何获取。</p>
 
             <SettingRow
-              v-if="isElectron"
               label="开机自启动"
               description="登录系统后自动启动 7FA4 Chat（若开启「保持后台运行」，将静默启动到系统托盘）"
             >
@@ -635,7 +633,6 @@
             </SettingRow>
 
             <SettingRow
-              v-if="isElectron"
               label="保持后台运行"
               description="关闭主窗口后隐藏到系统托盘并继续接收消息；需要彻底退出时用托盘菜单的「退出」"
             >
@@ -647,7 +644,6 @@
             </SettingRow>
 
             <SettingRow
-              v-if="isElectron"
               label="自动更新"
               description="启动后自动检查并下载新版本"
             >
@@ -660,7 +656,16 @@
           </section>
         </template>
 
-        <template v-else-if="activeCategory === 'storage' && !isWeb">
+        <template v-else-if="activeCategory === 'tools'">
+          <SettingsToolsPanel
+            :setting="setting"
+            :self="self"
+            @setting-change="onSettingChange"
+            @open-store="emit('openStore')"
+          />
+        </template>
+
+        <template v-else-if="activeCategory === 'storage'">
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">数据与存储</h3>
             <SettingRow
@@ -719,10 +724,10 @@ import {
   getGradeColor,
   getGradeLabel,
   GRADE_LABELS,
-  isWebBrowser,
   localGradeColorKey,
 } from '@/utils.js'
 import { previewNotificationSound, sendTestNotification } from '@/utils/notify.js'
+import { isAndroidShell, isWebBrowser } from '@/utils/env.js'
 import { sendTestSiteNotice } from '@/composables/chat/useNotices.js'
 import { useDataBackup } from '@/composables/modals/useDataBackup.js'
 import { useThemeEditor } from '@/composables/modals/useThemeEditor.js'
@@ -730,6 +735,7 @@ import PanelShell from '@/components/common/PanelShell.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
 import ThemePresetGrid from '@/components/modals/theme/ThemePresetGrid.vue'
 import ThemeCustomEditor from '@/components/modals/theme/ThemeCustomEditor.vue'
+import SettingsToolsPanel from './SettingsToolsPanel.vue'
 
 const props = defineProps({
   self: { type: Object, default: () => ({}) },
@@ -738,10 +744,12 @@ const props = defineProps({
   connStatus: { type: Object, default: null },
 })
 
-const emit = defineEmits(['userAction', 'settingChange', 'openShortcutModal', 'reconnect'])
+const emit = defineEmits(['userAction', 'settingChange', 'openShortcutModal', 'reconnect', 'openStore'])
 
-const isElectron = !window.__7FA4_WEB__
+// 网页版没有窗口/托盘/自动更新，也没有工具中心，相关分类整体隐藏。
 const isWeb = isWebBrowser()
+// 安卓没有托盘/开机启动/桌面自动更新，隐藏「桌面与系统」分类（避免被当成桌面端）。
+const isAndroid = isAndroidShell()
 
 const isLoggedIn = computed(() => Boolean(props.loggedIn))
 const selfUid = computed(() => props.self?.uid ?? '')
@@ -797,14 +805,16 @@ const categories = computed(() => {
     { key: 'notifications', label: '通知与提醒', icon: 'fas fa-bell' },
     { key: 'messaging', label: '消息与网络', icon: 'fas fa-comments' },
     { key: 'account', label: '账号与安全', icon: 'fas fa-user-shield' },
+    { key: 'desktop', label: '桌面与系统', icon: 'fas fa-desktop' },
+    { key: 'tools', label: '工具', icon: 'fas fa-toolbox' },
+    { key: 'storage', label: '数据与存储', icon: 'fas fa-database' },
   ]
-  if (isElectron) {
-    list.push({ key: 'desktop', label: '桌面与系统', icon: 'fas fa-desktop' })
-  }
-  if (!isWeb) {
-    list.push({ key: 'storage', label: '数据与存储', icon: 'fas fa-database' })
-  }
-  return list
+  // 网页版：工具中心与桌面窗口/更新能力不存在，隐藏对应分类避免点了没反应。
+  return list.filter((c) => {
+    if (isWeb) return c.key !== 'tools' && c.key !== 'desktop'
+    if (isAndroid) return c.key !== 'desktop'
+    return true
+  })
 })
 
 const activeCategory = ref('appearance')
@@ -877,7 +887,25 @@ onMounted(() => {
   initVars()
 })
 
+function handleOpenSettingsEvent(ev) {
+  const cat = ev?.detail?.category
+  if (cat && categories.value.some((c) => c.key === cat)) {
+    if (typeof window !== 'undefined') window.__pendingSettingsCategory = ''
+    selectCategory(cat)
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('open-settings', handleOpenSettingsEvent)
+  const pending = typeof window !== 'undefined' ? window.__pendingSettingsCategory : ''
+  if (pending && categories.value.some((c) => c.key === pending)) {
+    window.__pendingSettingsCategory = ''
+    selectCategory(pending)
+  }
+})
+
 onBeforeUnmount(() => {
+  window.removeEventListener('open-settings', handleOpenSettingsEvent)
   restoreTheme()
 })
 

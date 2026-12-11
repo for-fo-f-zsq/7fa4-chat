@@ -1,6 +1,5 @@
 <template>
   <div class="login-root">
-    <WindowTitleBar title="7FA4 Chat" />
     <div class="container">
       <div class="box">
         <UiButton class="btn-guest" variant="text" size="sm" icon="fas fa-arrow-left" title="返回主界面（游客模式）" @click="emit('guest')">返回</UiButton>
@@ -35,7 +34,7 @@
         <div class="remember-me">
           <UiSwitch v-model="remember" size="sm" label="保持登录" />
         </div>
-        <div class="api-url-select-row">
+        <div v-if="!isWeb" class="api-url-select-row">
           <label class="api-url-label">API网址</label>
           <div class="api-url-row">
             <UiDropdown
@@ -69,8 +68,8 @@
 
 import { ref, onMounted, watch } from 'vue'
 import md5 from 'md5'
-import { tryLogin, isWebBrowser } from '../utils.js'
-import WindowTitleBar from '../components/common/WindowTitleBar.vue'
+import { tryLogin } from '../utils.js'
+import { isWebBrowser } from '../utils/env.js'
 import { UiBanner, UiButton, UiDropdown, UiIconButton, UiInput, UiSwitch } from '@/ui'
 
 const emit = defineEmits(['login', 'guest'])
@@ -78,6 +77,8 @@ const emit = defineEmits(['login', 'guest'])
 const username = ref('')
 const password = ref('')
 const remember = ref(false)
+// 网页版只有一个服务端（同源部署），不提供 API 网址切换。
+const isWeb = isWebBrowser()
 const apiUrl = ref('https://jx.7fa4.cn')
 const error = ref('')
 const loading = ref(false)
@@ -101,7 +102,7 @@ async function onSuccess(type) {
     // 只有桌面端能用 safeStorage 加密保存口令；网页与安卓都落在 localStorage 明文里，
     // 所以这两端一律只记住用户名，密码留空 → 下次需手动输入。
     const platform = typeof window !== 'undefined' ? window.__7FA4_PLATFORM__ : ''
-    const canEncryptPassword = !isWebBrowser() && platform !== 'android'
+    const canEncryptPassword = platform !== 'android' && !isWeb
     setting.loginPassword = canEncryptPassword ? password.value : ''
     await window.api.saveSetting(setting)
   }

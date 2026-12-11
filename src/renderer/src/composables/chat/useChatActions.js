@@ -1,11 +1,11 @@
 import { ref, reactive, nextTick, getCurrentInstance, onUnmounted } from 'vue'
 import { store } from '../../store.js'
-import { isWebBrowser } from '../../utils/env.js'
-import { safeFetch, applyChatToStore, sendChatMessage } from '../../utils/chatSync.js'
+import { applyChatToStore, sendChatMessage } from '../../utils/chatSync.js'
 import { compressImage, compressBase64Image } from '../../utils/media.js'
 import { makeVoteContent } from '../../utils/poll.js'
 import { copyMsgContent, downloadMsgContent } from '../../utils/message.js'
 import { showToast } from '../useToast.js'
+import { engineImageProxy, isEngineMode } from '../../engine/bridge.js'
 import { recordOwnVote, schedulePersistSave } from './useChatPersistence.js'
 
 let activeToolImageHandler = null
@@ -77,11 +77,18 @@ export function useChatActions({
     if (!type || !targetId || !msgContent) return
     const payload = stripPollVotes(msgContent)
     try {
-      const r = await (await safeFetch('/chat/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, target_id: targetId, content: payload }),
-      })).json()
+      let parsed = null
+      try {
+        parsed = typeof payload === 'string' ? JSON.parse(payload) : payload
+      } catch {
+        parsed = null
+      }
+      // sendChatMessage 走 主进程 `oj-send`，返回值已映射回 /chat/chat 形状。
+      if (!(parsed && typeof parsed === 'object')) {
+        setFooterError('转发失败：消息格式无法识别')
+        return
+      }
+      const r = await sendChatMessage({ type, targetId: Number(targetId), msgObj: parsed })
       if (!r.success) {
         setFooterError(r.err?.message || '转发失败')
       } else {
@@ -318,25 +325,36 @@ export function useChatActions({
       if (m) { mime = m[1]; data = m[2] }
     }
     if (!data && src) {
-      const candidates = [src]
-      if (/^https?:\/\//i.test(src)) {
-        candidates.push(`/image-proxy?url=${encodeURIComponent(src)}`)
-      }
-      for (const fetchUrl of candidates) {
+      if (isEngineMode() && /^https?:\/\//i.test(src)) {
         try {
-          const res = await fetch(fetchUrl, { credentials: 'omit' })
-          if (!res.ok) continue
-          const blob = await res.blob()
-          const bytes = new Uint8Array(await blob.arrayBuffer())
-          let bin = ''
-          const CHUNK = 0x8000
-          for (let i = 0; i < bytes.length; i += CHUNK) {
-            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK))
+          const proxied = await engineImageProxy(src)
+          if (proxied && proxied.ok && typeof proxied.dataUrl === 'string') {
+            const m = proxied.dataUrl.match(/^data:([^;,]+);base64,(.*)$/)
+            if (m) {
+              mime = mime || m[1]
+              data = m[2]
+            }
           }
-          data = btoa(bin)
-          mime = mime || blob.type || 'image/png'
-          if (data) break
         } catch {}
+      }
+      if (!data) {
+        const candidates = [src]
+        for (const fetchUrl of candidates) {
+          try {
+            const res = await fetch(fetchUrl, { credentials: 'omit' })
+            if (!res.ok) continue
+            const blob = await res.blob()
+            const bytes = new Uint8Array(await blob.arrayBuffer())
+            let bin = ''
+            const CHUNK = 0x8000
+            for (let i = 0; i < bytes.length; i += CHUNK) {
+              bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK))
+            }
+            data = btoa(bin)
+            mime = mime || blob.type || 'image/png'
+            if (data) break
+          } catch {}
+        }
       }
     }
     let ext = (mime.split('/')[1] || 'png').replace('jpeg', 'jpg')
@@ -369,7 +387,7 @@ export function useChatActions({
   }
 
   async function onPreviewEdit() {
-    if (previewData.type !== 'image' || isWebBrowser()) return
+    if (previewData.type !== 'image') return
     const { data, mime, name } = await resolvePreviewImagePayload()
     previewData.show = false
     if (!data) {

@@ -1,0 +1,24 @@
+{
+  "id": "timer",
+  "name": "计时器",
+  "summary": "四宫格倒计时：选人、时长/目标时刻、快捷时长与归零提示音",
+  "description": "四宫格倒计时工具：每格可选一名用户并搜索，按「时长」或「目标时刻」计时；支持 1/2/4 格切换、全部开始/暂停、快捷时长、归零提示音。",
+  "version": "2.0.0",
+  "author": 991,
+  "authorName": "7FA4 官方",
+  "category": "productivity",
+  "entry": "index.html",
+  "icon": "fas fa-stopwatch",
+  "minAppVersion": "4.0.0",
+  "protocolVersion": 1,
+  "singleInstance": true,
+  "background": false,
+  "window": { "width": 1024, "height": 740, "minWidth": 320, "minHeight": 420 },
+  "permissions": [],
+  "network": { "enabled": false, "domains": [] },
+  "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
+  "actions": [
+    { "id": "open", "name": "打开计时器", "inputTypes": [] }
+  ],
+  "changelog": "迁移至独立静态工具包：自带计时引擎与声音资源，适配 Electron 工具窗口 bridge-client 协议（用户快照经宿主桥接注入）。"
+}

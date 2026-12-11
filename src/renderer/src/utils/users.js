@@ -1,6 +1,7 @@
 // 用户信息库、年级颜色体系、展示名与 ranklist 慢速同步
 import { reactive } from 'vue'
 import { store } from '../store.js'
+import { engineRanklist } from '../engine/bridge.js'
 
 export const usersJson = reactive({})
 export const ranklistOrder = [] // 按 ranklist 顺序存储 uid
@@ -192,9 +193,19 @@ export function isUserHiddenBySetting(u) {
 // ========== ranklist 慢速爬取 ==========
 let _ranklistFetching = false
 let _ranklistTimer = null
+// 首爬（全量消息同步）完成前不爬 ranklist：否则每页都要占用 OJ 长连接，
+// 和首屏同步抢带宽/会话，直接把首屏拖慢（旧 Electron 版本就是这个口径）。
+let _ranklistReady = false
 const RANKLIST_PAGE_DELAY = 1200
 
+export function setRanklistReady(ready) {
+  _ranklistReady = ready === true
+  if (_ranklistReady) startRanklistFetch()
+  else stopRanklistFetch()
+}
+
 export function startRanklistFetch() {
+  if (!_ranklistReady) return
   if (_ranklistTimer) return
   _doFetchRanklist()
   _ranklistTimer = setInterval(_doFetchRanklist, 10 * 60 * 1000)
@@ -209,73 +220,78 @@ export function stopRanklistFetch() {
 }
 
 async function _doFetchRanklist() {
+  if (!_ranklistReady) return
   if (_ranklistFetching) return
   _ranklistFetching = true
   try {
     ranklistOrder.length = 0
-    let page = 1
-    let lastFirstUid = null
-    while (true) {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 10000)
-      let res
-      try {
-        res = await fetch(`/ranklist?page=${page}`, { signal: ctrl.signal })
-      } catch {
-        clearTimeout(timer)
-        break
-      }
-      clearTimeout(timer)
-      if (!res.ok) break
-      const html = await res.text()
-      const doc = new DOMParser().parseFromString(html, 'text/html')
-      const rows = doc.querySelectorAll('tbody tr')
-      if (rows.length === 0) break
-      let firstUid = null
-      for (const row of rows) {
-        const link = row.querySelector('td.cell.username a[href]')
-        if (!link) continue
-        const uid = Number(String(link.getAttribute('href') || '').replace('/user/', ''))
-        if (!uid) continue
-        if (firstUid === null) firstUid = uid
-        const pick = (cls) => row.querySelector('td.cell.' + cls)
-        const nickname = pick('nickname')?.textContent.trim() || ''
-        const username = pick('uid')?.textContent.trim() || ''
-        if (!nickname && !username) continue
-        const gradeText = pick('graduate_year')?.textContent.trim() || ''
-        ranklistOrder.push(uid)
-        const old = store.users[uid]
-        const newData = {
-          uid,
-          realname: old?.realname || '',
-          username: username || old?.username || '',
-          nickname: nickname || old?.nickname || '',
-          grade: gradeText || old?.grade || '',
-          grade_class: old?.grade_class || '',
-          seat: old?.seat || '',
-          note: old?.note || '',
-          message_ids: old?.message_ids || [],
-          lastSendTime: old?.lastSendTime || 0,
-          unread: old?.unread || false,
-          pinned: old?.pinned || false,
-          show: old ? old.show : false,
-          watchee: old?.watchee === true,
-          watcher: old?.watcher === true,
-          _fetchedAt: new Date().toISOString(),
-        }
-        if (old && old.username === newData.username && old.nickname === newData.nickname && old.seat === newData.seat && old.grade === newData.grade && old._fetchedAt) {
-          old._fetchedAt = newData._fetchedAt
-          continue
-        }
-        store.users[uid] = newData
-      }
-      if (firstUid !== null && firstUid === lastFirstUid) break
-      lastFirstUid = firstUid
-      page++
-      await new Promise((r) => setTimeout(r, RANKLIST_PAGE_DELAY))
-    }
+    // 排行榜解析已迁入主进程 JS 引擎（oj-ranklist），渲染层不再抓 HTML / DOMParser。
+    await fetchRanklistViaEngine()
   } catch (e) {
     console.error('[ranklist] fetch error:', e)
   }
   _ranklistFetching = false
+}
+
+/** 把一行排行数据并进 store.users（保留本地既有字段，内容没变就只刷 _fetchedAt）。 */
+function applyRanklistRow(uid, row) {
+  ranklistOrder.push(uid)
+  const old = store.users[uid]
+  const newData = {
+    uid,
+    realname: old?.realname || '',
+    username: row.username || old?.username || '',
+    nickname: row.nickname || old?.nickname || '',
+    grade: row.grade || old?.grade || '',
+    grade_class: old?.grade_class || '',
+    seat: old?.seat || '',
+    note: old?.note || '',
+    message_ids: old?.message_ids || [],
+    lastSendTime: old?.lastSendTime || 0,
+    unread: old?.unread || false,
+    pinned: old?.pinned || false,
+    show: old ? old.show : false,
+    watchee: old?.watchee === true,
+    watcher: old?.watcher === true,
+    _fetchedAt: new Date().toISOString(),
+  }
+  if (
+    old &&
+    old.username === newData.username &&
+    old.nickname === newData.nickname &&
+    old.seat === newData.seat &&
+    old.grade === newData.grade &&
+    old._fetchedAt
+  ) {
+    old._fetchedAt = newData._fetchedAt
+    return
+  }
+  store.users[uid] = newData
+}
+
+const MAX_RANKLIST_PAGES = 200
+
+async function fetchRanklistViaEngine() {
+  let page = 1
+  let lastFirstUid = null
+  while (page <= MAX_RANKLIST_PAGES) {
+    const r = await engineRanklist(page)
+    if (!r || r.success === false) break
+    const users = Array.isArray(r.users) ? r.users : []
+    if (users.length === 0) break
+    let firstUid = null
+    for (const user of users) {
+      const uid = Number(user.uid)
+      if (!uid) continue
+      if (firstUid === null) firstUid = uid
+      if (!user.nickname && !user.username) continue
+      applyRanklistRow(uid, user)
+    }
+    if (firstUid !== null && firstUid === lastFirstUid) break
+    lastFirstUid = firstUid
+    if (!r.hasNext) break
+    page++
+    // 与 HTTP 路径保持同样的节流：排行榜页多，避免对 OJ 连发请求。
+    await new Promise((resolve) => setTimeout(resolve, RANKLIST_PAGE_DELAY))
+  }
 }

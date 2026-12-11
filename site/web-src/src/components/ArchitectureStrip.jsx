@@ -47,7 +47,7 @@ export default function ArchitectureStrip({ reducedMotion }) {
             一套代码底座，全端一致体验
           </h2>
           <p className="text-[15px] text-[var(--ink-muted)] leading-relaxed">
-            桌面端使用 Electron + V8 字节码加速冷启动，Android 基于 Capacitor 7 复用渲染层与 IndexedDB，网页版零安装即刻登录。
+            桌面端基于 Electron 41 + Node.js 本地服务（内置 Chromium 与 Node 运行时，Linux 分发包无需额外系统库）；Android 端基于 Capacitor 7 复用同一套渲染层，由原生 WebView 承载；网页版零安装，直接沿用 OJ 登录态即刻使用。
           </p>
         </motion.header>
 

@@ -75,17 +75,24 @@ export function useAppOverlays(isWeb) {
   const onOpenOnboarding = () => {
     showOnboarding.value = true
   }
+  // 「设置 → 关于 → 重新查看新手指引」：先把功能分类介绍（消息/通知/工具）放出来，
+  // 用户看完可以选择继续进入实操教程；以前这里直接进实操教程，介绍页就再也看不到了。
+  const onOpenWelcome = () => {
+    showWelcome.value = true
+  }
   const onOpenFeedback = () => {
     showFeedback.value = true
   }
 
   window.addEventListener('open-announcement', onOpenAnnouncement)
   window.addEventListener('open-onboarding', onOpenOnboarding)
+  window.addEventListener('open-welcome', onOpenWelcome)
   window.addEventListener('open-feedback', onOpenFeedback)
 
   onUnmounted(() => {
     window.removeEventListener('open-announcement', onOpenAnnouncement)
     window.removeEventListener('open-onboarding', onOpenOnboarding)
+    window.removeEventListener('open-welcome', onOpenWelcome)
     window.removeEventListener('open-feedback', onOpenFeedback)
   })
 

@@ -129,6 +129,23 @@ contextBridge.exposeInMainWorld('api', {
   // --- 工具 ---
   loadUsersDb: () => ipcRenderer.invoke('load-users-db'),
   clearSessionCookies: () => ipcRenderer.invoke('clear-session-cookies'),
+  // --- 主进程 JS 引擎（Electron 唯一引擎传输）---
+  // 渲染端 engine/bridge.js 的 Electron 分支只认 window.api.engine：
+  //   invoke(channel, payload) → ipcRenderer.invoke('engine:rpc', { channel, payload })
+  //     主进程统一返回 {ok:true,data} / {ok:false,error:{code,message}}，这里展开为 resolve/reject，
+  //     与渲染层 EngineRpcError 的 code/message 契约一致。
+  //   listen(name, callback) → 订阅主进程广播的 'engine:event:<name>'，返回退订函数。
+  engine: {
+    invoke: async (channel, payload) => {
+      const result = await ipcRenderer.invoke('engine:rpc', { channel, payload });
+      if (result && result.ok === true) return result.data;
+      const error = (result && result.error) || {};
+      const err = new Error(error.message || '主进程引擎请求失败');
+      err.code = error.code || 'rpc_failed';
+      throw err;
+    },
+    listen: (name, callback) => subscribeIpc('engine:event:' + String(name), callback),
+  },
   exportMarkdownPng: (suggestedName, html) => ipcRenderer.invoke('export-markdown-png', suggestedName, html),
   // --- 在线工具（GitLab 886 静态包；下载/校验/安装/卸载/入口 URL 均在主进程执行）---
   fetchToolsManifest: () => ipcRenderer.invoke('tools-fetch-manifest'),
@@ -153,30 +170,6 @@ contextBridge.exposeInMainWorld('api', {
   onToolThemeChanged: (callback) => subscribeIpc('tool-theme-changed', callback),
   sendToolImage: (payload) => ipcRenderer.invoke('tool-send-image', payload),
   requestToolUsers: () => ipcRenderer.invoke('tool-users-req'),
-  // --- 计时器悬浮窗（独立置顶小窗；状态由本窗口推送，见 main/index.js）---
-  openTimerFloat: (cfg) => ipcRenderer.invoke('timer-float-open', cfg),
-  closeTimerFloat: () => ipcRenderer.invoke('timer-float-close'),
-  isTimerFloatOpen: () => ipcRenderer.invoke('timer-float-is-open'),
-  updateTimerFloat: (state) => ipcRenderer.send('timer-float-update', state),
-  updateTimerFloatConfig: (cfg) => ipcRenderer.send('timer-float-config', cfg),
-  // 悬浮窗上的按钮（全部开始/暂停、全部重置、切换置顶）→ 由本窗口执行
-  onTimerFloatCommand: (callback) => {
-    const handler = (event, data) => callback(data);
-    ipcRenderer.on('timer-float-command', handler);
-    return () => ipcRenderer.removeListener('timer-float-command', handler);
-  },
-  // 悬浮窗被关掉（用户点 ✕ / 系统关闭）→ 同步按钮态
-  onTimerFloatClosed: (callback) => {
-    const handler = () => callback();
-    ipcRenderer.on('timer-float-closed', handler);
-    return () => ipcRenderer.removeListener('timer-float-closed', handler);
-  },
-  // 用户拖拽悬浮窗后的新坐标（用于持久化「上次位置」）
-  onTimerFloatMoved: (callback) => {
-    const handler = (event, data) => callback(data);
-    ipcRenderer.on('timer-float-moved', handler);
-    return () => ipcRenderer.removeListener('timer-float-moved', handler);
-  },
   // --- 屏幕右下角强制站点通知窗（桌面端，由主进程定位到屏幕工作区右下角） ---
   syncSiteNotice: (payload) => ipcRenderer.send('site-notice-sync', payload),
   onSiteNoticeAction: (callback) => subscribeIpc('site-notice-action', callback),

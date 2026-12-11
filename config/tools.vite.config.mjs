@@ -55,8 +55,11 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      // 与 electron.vite.config.js 的 renderer 段保持一致，便于后续把工具代码抽到共享目录
-      '@': resolve(rootDir, 'src/renderer/src')
+      // 工具自包含：不再指向宿主渲染层（src/renderer/src 的 views/tools 已随 5.0.0 迁移删除）。
+      // '@/ui' 是 shared/vendor/ui/index.js 的聚合入口（UiButton / UiInput / UiModal …），
+      // '@shared' 指向 tools/shared（composables / ui 外壳 / css / utils），与桌面端工具源码一致。
+      '@/ui': resolve(rootDir, 'tools/shared/vendor/ui/index.js'),
+      '@shared': resolve(rootDir, 'tools/shared')
     }
   },
   build: {

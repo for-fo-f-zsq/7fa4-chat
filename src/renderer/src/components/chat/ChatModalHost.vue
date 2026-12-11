@@ -91,7 +91,7 @@
     :text="previewData.text"
     :rawContent="previewData.rawContent"
     :showActions="previewData.showActions"
-    :showEdit="previewData.type === 'image' && !isWeb"
+    :showEdit="previewData.type === 'image'"
     :canPrev="previewData.galleryIndex > 0"
     :canNext="previewData.galleryIndex >= 0 && previewData.galleryIndex < (previewData.gallery?.length || 0) - 1"
     :galleryCurrent="previewData.galleryIndex >= 0 ? previewData.galleryIndex + 1 : 0"
@@ -109,7 +109,6 @@
 <script setup>
 import { ref } from 'vue'
 import { store } from '../../store.js'
-import { isWebBrowser } from '../../utils/env.js'
 import { persistNow } from '../../composables/chat/useChatPersistence.js'
 import TargetMenu from '../common/TargetMenu.vue'
 import GroupActionMenu from '../common/GroupActionMenu.vue'
@@ -154,7 +153,6 @@ const emit = defineEmits([
   'previewStep',
 ])
 
-const isWeb = isWebBrowser()
 const forwardModalRef = ref(null)
 
 function closeGroupModal() {

@@ -8,6 +8,6 @@ import '../../shared/bridge-client.js'
 import '../../shared/tool-base.css'
 
 import { createApp } from 'vue'
-import GraphTool from '../../../src/renderer/src/views/tools/graph/GraphTool.vue'
+import GraphTool from './GraphTool.vue'
 
 createApp(GraphTool).mount('#app')

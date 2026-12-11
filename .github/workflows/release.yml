@@ -1,11 +1,17 @@
 name: Build & Release
 
 # 触发方式：
-#   1. 推送形如 v4.0.0 的 tag -> 打包并发布：
+#   1. 推送形如 v5.0.0 的 tag -> 打包并发布：
 #        - GitHub Releases：保留全部历史版本（每个 tag 一个 Release，附全部构建产物）
 #        - GitLab（项目 886）：只保留最新一版 generic 包（latest/，先上传安装包→再上传元数据→校验→再清理旧包），
 #          并自动创建/更新 Release
 #   2. 手动触发 (workflow_dispatch) -> 仅打包，产物在本次 Actions run 的 Artifacts 中下载
+#
+# 版本号唯一来源：package.json（tag 必须与之完全一致，见 preflight）。
+# 工具包不走本 CI：由开发者本机 `npm run publish:tools` 发布到 GitLab generic 包（TOOLS/latest），
+#   应用 CI 只负责构建发布应用本体（Windows/macOS/Linux/Android）与网页端构建校验。
+# 网页版（out/web -> site/public/web）由服务器 deploy/auto-deploy.sh 自动构建上线，不随桌面安装包发布，
+#   本工作流的 build-web 仅做产物校验 + Artifacts 存档。
 on:
   push:
     tags:
@@ -26,6 +32,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Resolve & validate version and CHANGELOG
         id: meta
@@ -50,6 +61,72 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # 5.0.0 打包契约门禁：目录结构/脚本/发布约定与 Electron 主线保持一致，
+      # 并守住「不允许旧桌面壳（Rust 生态）现行方案」的硬约束（防止旧方案被误合并回来）。
+      - name: Validate 5.0.0 packaging contract
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const fail = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const build = pkg.build || {};
+          const scripts = pkg.scripts || {};
+
+          if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(pkg.version || '')) fail(`package.json version 非法: ${pkg.version}`);
+          if (pkg.main !== './out/main/index.js') fail(`package.json main 应为 ./out/main/index.js，实际 ${pkg.main}`);
+          if (!build.extraMetadata || build.extraMetadata.main !== './out/main/loader.js') fail('build.extraMetadata.main 应为 ./out/main/loader.js（bytenode loader 入口）');
+          if (build.asar !== true) fail('build.asar 必须为 true');
+          if (!build.directories || build.directories.output !== 'build') fail('build.directories.output 应为 build（release.yml 产物路径依赖此约定）');
+          const files = build.files || [];
+          if (!files.includes('out/**/*')) fail('build.files 必须包含 out/**/*（主进程/引擎/渲染层产物）');
+          if (!files.includes('!out/web/**/*')) fail('build.files 必须排除 !out/web/**/*（网页版产物不能打进桌面 asar）');
+          if (!Array.isArray(build.extraResources) || build.extraResources.length === 0) fail('build.extraResources 不能为空（icon/katex）');
+          if (!build.publish || build.publish.provider !== 'generic' || !/\/packages\/generic\/[^/]+\/latest$/.test(build.publish.url || '')) {
+            fail('build.publish 必须指向 GitLab generic 包的 latest/（electron-updater latest.yml 约定）');
+          }
+
+          for (const name of ['build', 'dist', 'build:web', 'build:web:site', 'site:build', 'site:build:home', 'build:android:assets', 'sync:android', 'publish:tools', 'test:release']) {
+            if (!scripts[name]) fail(`缺少发布相关 npm script: ${name}`);
+          }
+          if (!String(scripts.build).includes('scripts/desktop/build-jsc.mjs')) fail('npm run build 必须包含 build-jsc（主进程字节码 + loader 入口）');
+          if (!String(scripts.dist).includes('electron-builder')) fail('npm run dist 必须调用 electron-builder');
+
+          const electron = (pkg.devDependencies || {}).electron || '';
+          if (!/^\^?41\./.test(electron)) fail(`Electron 主线应为 41.x（5.0.0），实际 ${electron}`);
+
+          // 禁止旧桌面壳（Rust 生态）现行方案：包配置 + CI + 部署脚本内不得出现相关字样。
+          // 关键字在运行时拼接，避免校验代码自身命中；release.yml 先剔除注释行再扫描。
+          const forbidden = [
+            new RegExp('\\b' + 'src-' + 't' + 'auri' + '\\b', 'i'),
+            new RegExp('\\b' + 't' + 'auri' + '\\b', 'i'),
+            new RegExp('\\b' + 'car' + 'go' + '\\b', 'i'),
+          ];
+          const scan = [['package.json', JSON.stringify(build)]];
+          for (const dir of ['.github/workflows', 'deploy']) {
+            if (!fs.existsSync(dir)) continue;
+            for (const name of fs.readdirSync(dir)) {
+              const p = path.join(dir, name);
+              if (!fs.statSync(p).isFile()) continue;
+              let text = fs.readFileSync(p, 'utf8');
+              if (path.normalize(p) === path.normalize('.github/workflows/release.yml')) {
+                text = text.split('\n').filter((line) => !/^\s*(#|\/\/)/.test(line)).join('\n');
+              }
+              scan.push([p, text]);
+            }
+          }
+          for (const [file, text] of scan) {
+            for (const re of forbidden) {
+              if (re.test(text)) fail(`${file} 命中禁止的旧方案字样（Rust 生态）: ${re}`);
+            }
+          }
+          if (fs.existsSync('src-' + 't' + 'auri')) fail('发现旧桌面壳目录（src-' + 't' + 'auri' + '）：5.0.0 主线禁止该方案');
+
+          console.log(`打包契约校验通过：version=${pkg.version} electron=${electron} output=${build.directories.output}`);
+          NODE
+
   # ============ 单测门禁：阻止失败测试的产物发布 ============
   test:
     needs: preflight
@@ -72,6 +149,63 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  # ============ 构建校验：5.0.0 网页版（out/web → site/public/web）与官网主页 ============
+  # 网页版/官网由服务器 deploy/auto-deploy.sh 从 main 自动构建上线，不属于桌面安装包发布资产；
+  # 此处只做「同 commit 可构建 + 产物齐全」的门禁与 Artifacts 存档，避免网页端坏了还照样发版。
+  # 不并入 release-github / release-gitlab 的 needs：桌面安装包发布不被网页构建阻塞。
+  build-web:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: Build web app & official site home
+        run: npm run site:build
+        env:
+          # site:build = 1/2 官网主页（site/public/）+ 2/2 网页版 SPA（out/web → site/public/web/ 原子切换）
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Site server self-check
+        run: npm run site:test
+        env:
+          # 自检自带 mock GitLab / mock OJ 与临时数据目录，不依赖外网、不污染 site/data
+          NO_PROXY: 127.0.0.1,localhost
+
+      - name: Verify web build outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f out/web/index.html
+          test -f site/public/web/index.html
+          test -f site/public/index.html
+          test -f site/public/404.html
+          test -f site/public/feedback/index.html
+          test -f site/public/feedback/admin.html
+          echo "网页版 + 官网产物校验通过（$(find out/web -type f | wc -l) 个网页文件）"
+
+      - name: Upload web build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-site-build
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            out/web/**
+            site/public/**
 
   # ============ 构建：Windows (x64/arm64 拆分) / Linux / macOS 并行 ============
   build:
@@ -120,6 +254,19 @@ jobs:
         env:
           # renderer 依赖体积较大（Font Awesome / KaTeX / Prism / GeoGebra），默认 2GB 堆不够（mac/Linux runner 曾 OOM），放大堆上限
           NODE_OPTIONS: --max-old-space-size=8192
+
+      # 5.0.0 主进程入口已改为 bytenode 字节码：npm run build = electron-vite build + build-jsc，
+      # 产物必须是 out/main/loader.js + out/main/index.jsc（明文 index.js 必须已被移除），否则打出的包起不来。
+      - name: Verify 5.0.0 build outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f out/main/loader.js
+          test -f out/main/index.jsc
+          test -f out/main/engine/index.js
+          test -f out/renderer/index.html
+          test ! -f out/main/index.js
+          echo "构建产物校验通过：loader.js / index.jsc / engine / renderer 齐全"
 
       - name: Cache electron-builder binaries
         uses: actions/cache@v4
@@ -274,7 +421,8 @@ jobs:
 
   # ============ 并行发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
   # GitHub Release (~16s) 与 GitLab 上传并发执行，互不阻塞。
-  # 工具包已由 tools.yml 独占构建与发布，此处不再重复运行 build-tools。
+  # 工具包不进应用 CI：由开发者本机 `npm run publish:tools` 发布到 GitLab generic 包（TOOLS/latest），
+  # 此处不再重复运行 build-tools（本工作流只发布应用本体与 Android 安装包）。
   release-github:
     needs: [preflight, test, build, build-android]
     if: startsWith(github.ref, 'refs/tags/')

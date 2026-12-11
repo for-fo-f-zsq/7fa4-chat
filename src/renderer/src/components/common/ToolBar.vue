@@ -23,7 +23,7 @@
  * 远端工具（ToolHost，iframe 宿主）使用本组件；客户端不再有内置工具页。
  */
 defineProps({
-  /** 工具显示名，如「计算器」「计时器」 */
+  /** 工具显示名，如「计算器」「图像画板」 */
   name: {
     type: String,
     default: '工具',

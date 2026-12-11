@@ -156,6 +156,8 @@ export function useChatNavigation({
     if (pageId.value == null) return
     pageId.value = null
     pageType.value = 'chat'
+    // 网页版轻量策略：离开会话后不再对该会话做增量拉取（与旧网页版一致）。
+    getDeps().polling?.setActiveConversation?.(null, null)
     clearFooterTransient()
     closeSearch()
     getDeps().notifications.updateBadgeCount()
@@ -320,15 +322,57 @@ export function useChatNavigation({
     }
   }
 
-  function onMessageAreaScrollToTop(height, loadAll) {
+  async function loadOlderFromEngine(kind, forPage, done) {
+    const { polling } = getDeps()
+    const key = (kind === 'group' ? 'g:' : 'u:') + forPage
+    if (!polling || polling.webExhausted.has(key)) {
+      const len = getCurrentMessagesLength()
+      if (len > 0) visibleCount.value = len
+      done?.()
+      return
+    }
+    if (polling.webLoadingOlder.has(key)) {
+      done?.()
+      return
+    }
+    polling.webLoadingOlder.add(key)
+    const el = messageListRef.value?.messageAreaEl
+    const anchor = el ? (() => {
+      const areaTop = el.getBoundingClientRect().top
+      for (const row of el.querySelectorAll('.msg-row')) {
+        const r = row.getBoundingClientRect()
+        if (r.bottom > areaTop + 1) return { id: row.getAttribute('data-msg-id'), top: r.top - areaTop }
+      }
+      return null
+    })() : null
+    try {
+      await polling.loadOlderLite(kind, forPage)
+      if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) return
+      visibleCount.value = getCurrentMessagesLength()
+      if (!el || !anchor) return
+      nextTick(() => {
+        const row = el.querySelector('[data-msg-id="' + anchor.id + '"]')
+        if (!row) return
+        const delta = (row.getBoundingClientRect().top - el.getBoundingClientRect().top) - anchor.top
+        const target = Math.max(0, el.scrollTop + delta)
+        if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(target)
+        else el.scrollTop = target
+      })
+    } finally {
+      polling.webLoadingOlder.delete(key)
+      done?.()
+    }
+  }
+
+  function onMessageAreaScrollToTop(height, loadAll, done) {
     const totalLen = getCurrentMessagesLength()
     if (isWeb) {
-      if (loadAll) { visibleCount.value = totalLen; return }
+      if (loadAll) { visibleCount.value = totalLen; done?.(); return }
       const { polling } = getDeps()
       const kind = pageType.value === 'group' ? 'group' : 'user'
       const key = (kind === 'group' ? 'g:' : 'u:') + pageId.value
-      if (polling.webExhausted.has(key)) { visibleCount.value = totalLen; return }
-      if (polling.webLoadingOlder.has(key)) return
+      if (polling.webExhausted.has(key)) { visibleCount.value = totalLen; done?.(); return }
+      if (polling.webLoadingOlder.has(key)) { done?.(); return }
       polling.webLoadingOlder.add(key)
       const forPage = pageId.value
       const el = messageListRef.value?.messageAreaEl
@@ -353,7 +397,7 @@ export function useChatNavigation({
           if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(target)
           else el.scrollTop = target
         })
-      }, () => { polling.webLoadingOlder.delete(key) })
+      }, () => { polling.webLoadingOlder.delete(key) }).finally(() => { done?.() })
       return
     }
     if (loadAll) {
@@ -364,17 +408,28 @@ export function useChatNavigation({
         ensureAllLocal(kind, forPage).then(() => {
           if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) return
           visibleCount.value = getCurrentMessagesLength()
-        })
+        }).finally(() => { done?.() })
         return
       }
       visibleCount.value = totalLen
+      done?.()
       return
     }
     if (visibleCount.value >= totalLen) {
-      // 已加载的都放出来了，但库里还有更早的：按页补拉（防重入）
+      // 已加载的都放出来了：先尝试从本地 SQLite 补拉；本地已空或停摆则向 主进程引擎分页拉更早历史
       const kind = convoKindOf(pageType.value)
       const forPage = pageId.value
-      if (hasUnloadedLocal(kind, forPage)) loadOlderPage(kind, forPage, height)
+      if (hasUnloadedLocal(kind, forPage)) {
+        const stallKey = kind + ':' + forPage
+        loadOlderPage(kind, forPage, height).then(() => {
+          if (olderStall.has(stallKey)) {
+            return loadOlderFromEngine(kind, forPage, done)
+          }
+          done?.()
+        }, () => { done?.() })
+        return
+      }
+      loadOlderFromEngine(kind, forPage, done)
       return
     }
     visibleCount.value += 20
@@ -387,6 +442,7 @@ export function useChatNavigation({
         else el.scrollTop = nextTop
       })
     }
+    done?.()
   }
 
   /** 目标消息不在内存里（早于本地首屏窗口）时先补拉，再跳转 */

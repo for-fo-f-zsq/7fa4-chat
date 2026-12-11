@@ -23,7 +23,10 @@
       <i class="fas fa-check ui-checkbox-mark"></i>
       <i class="fas fa-minus ui-checkbox-dash"></i>
     </span>
-    <span v-if="label || $slots.label" class="ui-checkbox-label"><slot name="label">{{ label }}</slot></span>
+    <span v-if="label || $slots.label || $slots.default" class="ui-checkbox-label">
+      <slot name="label">{{ label }}</slot>
+      <slot v-if="!label && !$slots.label" />
+    </span>
   </label>
 </template>
 
@@ -47,7 +50,7 @@ const emit = defineEmits(['update:modelValue', 'change'])
 
 const slots = useSlots()
 
-if (import.meta.env.DEV && !props.label && !props.ariaLabel && !slots.label) {
+if (import.meta.env.DEV && !props.label && !props.ariaLabel && !slots.label && !slots.default) {
   console.warn('[UiCheckbox] 建议提供 label 或 ariaLabel，用于屏幕阅读器')
 }
 

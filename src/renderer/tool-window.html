@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -86,7 +86,10 @@
 
     <div id="tool-error" class="tool-overlay" hidden>
       <div id="tool-error-msg">工具加载失败</div>
-      <button id="tool-retry" class="tool-retry-btn" type="button">重试</button>
+      <div style="display:flex;gap:8px;">
+        <button id="tool-retry" class="tool-retry-btn" type="button">重试</button>
+        <button id="tool-uninstall" class="tool-retry-btn" type="button">卸载工具</button>
+      </div>
     </div>
   </div>
   <script type="module" src="/src/tool-window-main.js"></script>

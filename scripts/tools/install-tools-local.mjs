@@ -1,8 +1,8 @@
-/**
- * scripts/install-tools-local.mjs —— 把本地构建出来的工具包装进本机 App 的 userData。
+﻿/**
+ * scripts/tools/install-tools-local.mjs —— 把本地构建出来的工具包装进本机 App 的 userData。
  *
  * 为什么需要它：
- *   客户端不再内置工具页（见 src/renderer/src/views/tools/README.md），线上工具来自
+ *   客户端不再内置工具页（工具为 tools/ 下的自包含工程），线上工具来自
  *   GitLab 的 generic 包；改完 tools/ 源码后，只跑 build:tools 只会生成 dist-tools/，
  *   真正被 App 加载的是 %APPDATA%/<app>/tools/<id>/<version>/ + installed.json。
  *   想「立刻看到效果」就必须像在线安装那样把包落进 userData —— 本脚本照 main 进程
@@ -10,10 +10,10 @@
  *   只是数据源从 HTTP 换成 dist-tools/。
  *
  * 用法：
- *   node scripts/install-tools-local.mjs                 # 安装 dist-tools/tools.json 里的全部工具
- *   node scripts/install-tools-local.mjs --only timer    # 只装指定工具（逗号分隔）
- *   node scripts/install-tools-local.mjs --dry-run       # 只打印会做什么
- *   node scripts/install-tools-local.mjs --root <dir>    # 指定 tools 根目录（默认 userData）
+ *   node scripts/tools/install-tools-local.mjs           # 安装 dist-tools/tools.json 里的全部工具
+ *   node scripts/tools/install-tools-local.mjs --only timer # 只装指定工具（逗号分隔）
+ *   node scripts/tools/install-tools-local.mjs --dry-run # 只打印会做什么
+ *   node scripts/tools/install-tools-local.mjs --root <dir> # 指定 tools 根目录（默认 userData）
  *
  * 平时不用直接调：`npm run tools:local` = build:tools + 本脚本。
  */
@@ -52,7 +52,7 @@ function parseArgs(argv) {
     else if (a === '--root') out.root = String(argv[++i] || '')
     else if (a.startsWith('--root=')) out.root = a.slice(7)
     else if (a === '--help' || a === '-h') {
-      console.log('用法: node scripts/install-tools-local.mjs [--only id1,id2] [--root <tools目录>] [--dry-run]')
+      console.log('用法: node scripts/tools/install-tools-local.mjs [--only id1,id2] [--root <tools目录>] [--dry-run]')
       process.exit(0)
     }
   }

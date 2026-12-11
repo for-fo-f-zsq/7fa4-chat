@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { href: '#capabilities', label: '核心能力' },
   { href: '#architecture', label: '跨端架构' },
   { href: '#downloads', label: '下载' },
+  { href: '?page=tools', label: '工具商店' },
   { href: '#changelog', label: '更新日志' },
   { href: '#sponsors', label: '赞助' },
   { href: '#faq', label: '常见问题' }

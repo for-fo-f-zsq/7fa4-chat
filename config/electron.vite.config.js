@@ -1,6 +1,6 @@
 import { defineConfig } from 'electron-vite';
-import { resolve } from 'path';
-import { readFileSync } from 'fs';
+import { resolve, join } from 'path';
+import { readFileSync, readdirSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import vue from '@vitejs/plugin-vue';
@@ -52,6 +52,16 @@ const copyStoragePlugin = () => ({
     for (const file of MAIN_CJS_MODULES) {
       this.emitFile({ type: 'asset', fileName: file, source: readFileSync(resolve('src/main', file), 'utf8') });
     }
+    // 主进程 JS 引擎：多文件 CommonJS 目录，原样拷到 out/main/engine（运行时 require('./engine')）。
+    const walk = (dir, base) => {
+      for (const name of readdirSync(dir)) {
+        const abs = join(dir, name);
+        const rel = base ? `${base}/${name}` : name;
+        if (statSync(abs).isDirectory()) walk(abs, rel);
+        else if (name.endsWith('.js')) this.emitFile({ type: 'asset', fileName: `engine/${rel}`, source: readFileSync(abs, 'utf8') });
+      }
+    };
+    walk(resolve('src/main/engine'), '');
   }
 });
 
@@ -76,18 +86,18 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/preload/index.js'),
-          'timer-float': resolve('src/preload/timer-float.js'),
           'site-notice': resolve('src/preload/site-notice.js')
         }
       }
     }
   },
   renderer: {
-    // 5.0.0 前端布局：入口 HTML 在仓库根、源码在 app/、静态资源在 public/
-    root: resolve('.'),
+    // 5.0.0 前端布局（Electron 标准结构）：入口 HTML 与源码都在 src/renderer/，
+    // 源码根 src/renderer/src/（5.0.0 app/ 迁入），静态资源仍放仓库根 public/
+    root: resolve('src/renderer'),
     publicDir: resolve('public'),
     plugins: [vue(), devApiProxyPlugin()],
-    // 5.0.0 前端用 define 常量区分构建目标：Electron 版与旧 Tauri 桌面版同为“原生壳”，不是网页版
+    // 5.0.0 前端用 define 常量区分构建目标：Electron 版为“原生壳”，不是网页版
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version),
       __7FA4_WEB_BUILD__: JSON.stringify(false)
@@ -98,15 +108,15 @@ export default defineConfig({
       minify: true,
       rollupOptions: {
         input: {
-          index: resolve('index.html'),
-          'site-notice': resolve('site-notice.html'),
-          'tool-window': resolve('tool-window.html')
+          index: resolve('src/renderer/index.html'),
+          'site-notice': resolve('src/renderer/site-notice.html'),
+          'tool-window': resolve('src/renderer/tool-window.html')
         }
       }
     },
     resolve: {
       alias: {
-        '@': resolve('app')
+        '@': resolve('src/renderer/src')
       }
     },
     server: {

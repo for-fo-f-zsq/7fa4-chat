@@ -1,6 +1,5 @@
 import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { store } from '../../store.js'
-import { isWebBrowser } from '../../utils/env.js'
 
 const DEFAULT_SHORTCUTS = {
   sendMessage: 'enter',
@@ -57,7 +56,6 @@ export function useGlobalShortcuts({
   onBackFromChat,
   onOpenUserFromOnboarding,
 }) {
-  const isWeb = isWebBrowser()
   const lastMouseX = ref(0)
   const lastMouseY = ref(0)
 
@@ -98,7 +96,7 @@ export function useGlobalShortcuts({
       return true
     }
     if (matchShortcut(e, getShortcutValue('switchToChat'))) { e.preventDefault(); switchPage('chat'); return true }
-    if (!isWeb && matchShortcut(e, getShortcutValue('switchToTools'))) { e.preventDefault(); switchPage('tools'); return true }
+    if (matchShortcut(e, getShortcutValue('switchToTools'))) { e.preventDefault(); switchPage('tools'); return true }
     if (matchShortcut(e, getShortcutValue('switchToSettings'))) { e.preventDefault(); switchPage('settings'); return true }
     if (matchShortcut(e, getShortcutValue('switchToAbout'))) { e.preventDefault(); switchPage('about'); return true }
     if (matchShortcut(e, getShortcutValue('newConversation'))) { e.preventDefault(); showAddFriendModal.value = true; return true }
@@ -106,7 +104,7 @@ export function useGlobalShortcuts({
   }
 
   function onDocKeydown(e) {
-    if (!isWeb && (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R')))) {
+    if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R'))) {
       e.preventDefault()
       return
     }

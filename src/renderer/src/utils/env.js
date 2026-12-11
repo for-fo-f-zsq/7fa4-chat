@@ -1,21 +1,78 @@
-// 运行环境、站点 URL、版本比较、字体大小与非 Electron 更新检查
+// 运行环境、站点 URL、版本比较、字体大小与非桌面壳更新检查
 import { store } from '../store.js'
 
 const DEFAULT_API_URL = 'https://jx.7fa4.cn'
 const GITLAB_PROJECT_PATH = 'student-archive/7fa4-chat'
 const OFFICIAL_SITE_PATH = '/7fa4-chat/'
 
-/** 是否为「纯网页浏览器」环境（排除 Electron 与 Android Capacitor 外壳） */
+/**
+ * 网页版构建标记：由 vite.web.config.mjs 的 define 注入 true，桌面配置注入 false。
+ * 用 typeof 兜底，保证桌面 bundle（以及直接用 node 跑单测）里不会因为未定义变量而报错。
+ */
+export function isWebBuild() {
+  return typeof __7FA4_WEB_BUILD__ !== 'undefined' && __7FA4_WEB_BUILD__ === true
+}
+
+/**
+ * 是否运行在「网页版」运行时（与 Electron 桌面壳、Android 容器区分）。
+ *
+ * 三重标记缺一不可：网页壳标记必须存在，且不是 Electron 桌面壳，也不是 Android 容器 ——
+ * 旧 Android 壳同样带 __7FA4_WEB__，但它有原生文件/通知能力，不能按纯浏览器降级。
+ * 构建期常量优先：web 产物里即使脚本尚未执行到 web-bootstrap，也能立即按 web 语义渲染。
+ */
 export function isWebBrowser() {
+  // 安卓壳虽然也是「WebView 加载本地 HTTP 源」，但它有原生壳能力（窗口/文件/通知/后台服务），
+  // 不能按纯浏览器降级：工具中心、桌面更新等入口必须保留。RPC 引导脚本先于应用 bundle 执行，
+  // 因此这里能立刻拿到 __7FA4_RPC__.platform。
+  if (
+    typeof window !== 'undefined' &&
+    window.__7FA4_RPC__ &&
+    window.__7FA4_RPC__.platform === 'android'
+  ) {
+    return false
+  }
+  if (isWebBuild()) return true
   if (typeof window === 'undefined') return false
-  if (!window.__7FA4_WEB__) return false
-  if (window.__7FA4_NATIVE__ === true) return false
-  return window.__7FA4_PLATFORM__ !== 'android'
+  return (
+    window.__7FA4_WEB__ === true &&
+    window.__7FA4_NATIVE__ !== true &&
+    window.__7FA4_PLATFORM__ !== 'android'
+  )
+}
+
+/**
+ * 安卓壳：WebView 加载本地 HTTP 源，由 Android 壳在页面引导脚本里注入
+ * window.__7FA4_RPC__ = { platform: 'android', base, version }。
+ * 桌面 Electron 主窗有 window.api 与 __7FA4_ELECTRON__，网页版两者都没有。
+ */
+export function isAndroidShell() {
+  if (typeof window === 'undefined') return false
+  const rpc = window.__7FA4_RPC__
+  return (!!rpc && rpc.platform === 'android') || window.__7FA4_PLATFORM__ === 'android'
+}
+
+/** Electron 桌面壳（5.x 基座）：preload 通过 contextBridge 暴露 window.api 与 __7FA4_ELECTRON__。 */
+export function isElectronShell() {
+  return typeof window !== 'undefined' && window.__7FA4_ELECTRON__ === true
+}
+
+/** 桌面壳：Electron 5.x；安卓/网页返回 false。 */
+export function isDesktopShell() {
+  if (typeof window === 'undefined') return false
+  if (isAndroidShell()) return false
+  return window.__7FA4_ELECTRON__ === true
 }
 
 /** 当前选择的 API 源站（含协议，去掉末尾斜杠） */
 function currentApiOrigin() {
-  if (isWebBrowser() && typeof location !== 'undefined') return location.protocol + '//' + location.hostname
+  // 网页版与 OJ 站点同源部署（/7fa4-chat/web/）：所有 /chat、/api 请求必须走 location.origin，
+  // 否则用户设置里残留的桌面端 apiUrl 会把请求打到别的域名，跨域会丢掉登录 Cookie。
+  if (isWebBrowser() && typeof location !== 'undefined') {
+    // 只取「协议 + 主机名」，不带端口：GitLab API / 更新包下载固定走 `:9080`（见 gitlabWebBase），
+    // 公开站点 URL 由 officialSiteUrl() 用带端口的 location.origin 单独拼。
+    // （旧实现就是 location.hostname，迁移时误写成 location.origin，导致 https://host:8888:9080 这种非法地址。）
+    return `${location.protocol}//${location.hostname}`
+  }
   return String(store.setting?.apiUrl || DEFAULT_API_URL)
     .replace(/^http:\/\//, 'https://')
     .replace(/\/+$/, '')
@@ -42,7 +99,10 @@ export function gitlabRawUrl(path) {
 }
 
 export function officialSiteUrl() {
-  if (isWebBrowser()) return `${location.origin}${OFFICIAL_SITE_PATH}`
+  // 网页版就部署在官网站点的 /7fa4-chat/ 子路径下，直接跟随当前 origin；桌面端才拼 :8888。
+  if (isWebBrowser() && typeof location !== 'undefined' && location.origin) {
+    return `${location.origin}${OFFICIAL_SITE_PATH}`
+  }
   return `${currentApiOrigin()}:8888${OFFICIAL_SITE_PATH}`
 }
 
@@ -73,35 +133,6 @@ export function compareVersion(a, b) {
     if (x !== y) return x > y ? 1 : -1
   }
   return 0
-}
-
-/** 静默检查更新（仅非 Electron：网页端 / 安卓端），写回 store.update */
-export async function checkAppUpdate() {
-  if (!window.__7FA4_WEB__) return store.update
-  if (typeof window.api?.fetchVersionInfo !== 'function') return store.update
-  store.update.checking = true
-  try {
-    const r = await window.api.fetchVersionInfo()
-    if (r && r.success) {
-      const latest = r.latestVersion || ''
-      const cur = await window.api.getVersion().catch(() => '')
-      store.update.current = cur || ''
-      store.update.latest = latest
-      store.update.hasUpdate = !!latest && compareVersion(latest, cur) > 0
-      const apk = (r.artifacts || []).find((a) => a && a.platform === 'android')
-      store.update.apkUrl = (apk && apk.url) || ''
-      store.update.apkSize = (apk && apk.size) || 0
-      store.update.error = ''
-    } else {
-      store.update.error = (r && r.error) || '获取最新版本失败'
-    }
-  } catch (e) {
-    store.update.error = (e && e.message) || '网络错误'
-  } finally {
-    store.update.checking = false
-    store.update.checked = true
-  }
-  return store.update
 }
 
 export function applyFontSize(size) {

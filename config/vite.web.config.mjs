@@ -22,7 +22,7 @@ export default defineConfig({
   root: rendererRoot,
   // 子路径部署：所有 JS/CSS/图片/字体 URL 都会带这个前缀（源码里用 assetUrl() 拼静态资源）
   base: process.env.WEB_BASE || '/7fa4-chat/web/',
-  publicDir: resolve(rendererRoot, 'public'),
+  publicDir: resolve(rootDir, 'public'),
   plugins: [vue()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version)
@@ -37,7 +37,7 @@ export default defineConfig({
     // main.js 用顶层 await 动态装 platform/web-api.js（桌面端同款写法），需要 es2022+
     target: 'esnext',
     rollupOptions: {
-      // 网页版只要主界面；notification.html / timer-float.html 是 Electron 专属窗口
+      // 网页版只要主界面；notification.html / （Electron 专属窗口已移除） 是 Electron 专属窗口
       input: { index: resolve(rendererRoot, 'index.html') }
     }
   }

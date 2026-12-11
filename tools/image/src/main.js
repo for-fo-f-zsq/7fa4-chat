@@ -8,10 +8,15 @@ import '../../shared/bridge-client.js'
 import '../../shared/tool-base.css'
 
 import { createApp } from 'vue'
-import ImageTool from '../../../src/renderer/src/views/tools/image/ImageTool.vue'
+import ImageTool from './ImageTool.vue'
 
 createApp(ImageTool, {
   onSendImage: (payload) => {
-    window.__toolBridge?.emitEvent?.('sendImage', payload)
+    const dataUrl = typeof payload === 'string' ? payload : payload?.dataUrl
+    if (window.tool7fa4?.chat?.shareImage && dataUrl) {
+      window.tool7fa4.chat.shareImage(dataUrl).catch(() => {})
+    } else {
+      window.__toolBridge?.emitEvent?.('sendImage', payload)
+    }
   }
 }).mount('#app')

@@ -50,6 +50,11 @@ export function useMessageScroll({
   let anchorScrollGuard = false
   let lastUpGestureAt = 0
   let lastLoadOlderAt = 0
+  let loadOlderSeq = 0
+  // 顶部翻页布防：安卓惯性滚动/顶部回弹会在 scrollTop=0 上连续派发大量 scroll/touchmove，
+  // 不布防会在一次手势里接连翻很多页（几千条历史瞬间铺满）。规则：一次「到达顶部」只触发一页；
+  // 松开手指（新 touchstart）或回滚离开顶部（scrollTop>8）后重新布防。
+  let loadOlderArmed = true
   let areaResizeObserver = null
   let childMutationObserver = null
   let observedChildren = new WeakSet()
@@ -251,7 +256,8 @@ export function useMessageScroll({
     if (loadingMore.value && curTop > 0) {
       loadingMore.value = false
     }
-    if (curTop === 0 && hasOlderMessages.value && !loadingMore.value) {
+    if (curTop > 8) loadOlderArmed = true
+    if (curTop === 0 && hasOlderMessages.value && !loadingMore.value && loadOlderArmed) {
       triggerLoadOlder(el)
     }
     scheduleScrollSettle(el)
@@ -260,22 +266,28 @@ export function useMessageScroll({
   function triggerLoadOlder(el = messageAreaEl.value) {
     if (!el || !hasOlderMessages.value || loadingMore.value) return
     loadingMore.value = true
+    loadOlderArmed = false
     lastLoadOlderAt = performance.now()
     // 翻页锚定需要「插入前」的真实总高：这里是每次翻页一次的一次性读，不在每帧热路径上。
     // 不用缓存的理由：最后一条消息内部长高（图片/公式/字体替换）时 RO 观察到的是 .msg-row 外框，
     // 缓存可能还是上一帧的 scrollHeight，父组件据此算 scrollTop 会让上滑后的视口偏移。
     readMetrics(el)
-    onLoadOlder(metricsScrollHeight)
+    const seq = ++loadOlderSeq
+    onLoadOlder(metricsScrollHeight, () => {
+      if (loadOlderSeq === seq) loadingMore.value = false
+    })
   }
 
   function onWheel(e) {
     if (e.deltaY < 0) {
+      // 滚轮每格都是一次明确的用户意图，逐格布防（保持桌面端原有手感）。
+      loadOlderArmed = true
       lastUpGestureAt = performance.now()
       markUserScrolledUp()
       const el = messageAreaEl.value
       // 内容高度未撑满容器（无滚动条）时，scroll 事件不会触发；
       // 滚轮在顶部继续上滑时直接触发加载更早消息。
-      if (el && el.scrollTop <= 1 && hasOlderMessages.value && !loadingMore.value) {
+      if (el && el.scrollTop <= 1 && hasOlderMessages.value && !loadingMore.value && loadOlderArmed) {
         triggerLoadOlder(el)
       }
     }
@@ -284,6 +296,7 @@ export function useMessageScroll({
   let touchStartY = null
   function onTouchStart(e) {
     touchStartY = e.touches?.[0]?.clientY ?? null
+    loadOlderArmed = true
   }
   function onTouchMove(e) {
     const y = e.touches?.[0]?.clientY
@@ -403,6 +416,7 @@ export function useMessageScroll({
     const grew = msgs.length > lastMsgCount
     let consumedLiveTail = false
     if (pageChanged) {
+      loadOlderArmed = true
       pinnedGrow.value = 0
       lastTailId = null
       userScrolledUp = false
@@ -439,6 +453,7 @@ export function useMessageScroll({
   }, { immediate: true })
 
   watch(pageId, () => {
+    loadOlderArmed = true
     userScrolledUp = false
     pinnedGrow.value = 0
     const msgs = currentMessages.value

@@ -1,4 +1,4 @@
-// 依据 7FA4 OJ 生产库导出（syzoj.user 全量）重建 src/renderer/public/users.7c。
+﻿// 依据 7FA4 OJ 生产库导出（syzoj.user 全量）重建 public/users.7c。
 //
 // 与 build-users-db.mjs（Asterveil 姓名库导出）的区别：数据源换成 OJ 生产库导出
 // （D:\projects\7fa4-server\7fa4-数据导出\user.json，字段名见其 README），
@@ -19,7 +19,7 @@
 //
 // 用法：
 //   node scripts/build-users-db-oj.mjs --source "D:\projects\7fa4-server\7fa4-数据导出\user.json"
-//   可选：--out <path>   输出路径（默认 src/renderer/public/users.7c）
+//   可选：--out <path>   输出路径（默认 public/users.7c）
 //         --carry <path> 继承身份用的旧库（默认就是 --out 指向的文件，不存在则跳过）
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
@@ -40,7 +40,7 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const outputPath = resolve(root, args.out || 'src/renderer/public/users.7c');
+const outputPath = resolve(root, args.out || 'public/users.7c');
 const carryPath = args.carry ? resolve(root, args.carry) : outputPath;
 
 if (!args.source) {

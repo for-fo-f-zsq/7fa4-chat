@@ -5,7 +5,6 @@ import {
   sendChatMessage,
   compressImage,
   compressBase64Image,
-  isWebBrowser,
 } from '../../utils.js'
 import { QUANCODE, qqfaceShortCode } from '../../qqface-data.js'
 
