@@ -1,0 +1,138 @@
+/* UiModal — 弹窗原语样式；正常类特异性。 */
+.ui-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: var(--surface-scrim);
+  backdrop-filter: blur(var(--overlay-blur));
+  -webkit-backdrop-filter: blur(var(--overlay-blur));
+}
+
+/* 桌面主窗顶部有 32px 自绘标题栏（html.has-titlebar 由 App.vue 在桌面壳加在 <html> 上）：
+   遮罩从标题栏下沿开始，否则 backdrop-filter 会把标题栏一起模糊染色，
+   视觉上就像「顶部被什么遮挡了」。网页版/安卓没有自绘标题栏，不受影响。 */
+html.has-titlebar .ui-modal-overlay {
+  top: 32px;
+}
+
+.ui-modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  width: calc(100% - var(--space-6));
+  height: fit-content;
+  max-height: 86vh;
+  overflow: hidden;
+  background: var(--surface-raised);
+  border: var(--border-width) solid var(--line-hairline);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--elev-3);
+  color: var(--fg);
+  outline: none;
+}
+
+.ui-modal--sm {
+  max-width: var(--modal-w-sm);
+}
+
+.ui-modal--md {
+  max-width: var(--modal-w-md);
+}
+
+.ui-modal--lg {
+  max-width: var(--modal-w-lg);
+}
+
+.ui-modal--xl {
+  max-width: var(--modal-w-xl);
+}
+
+.ui-modal__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+  min-height: 54px;
+  padding: 0 var(--space-5);
+  border-bottom: var(--border-width) solid var(--line-subtle);
+}
+
+.ui-modal__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-snug);
+}
+
+.ui-modal__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--control-h-md);
+  height: var(--control-h-md);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    color var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
+}
+
+@media (hover: hover) {
+  .ui-modal__close:hover {
+    background: var(--surface-hover);
+    color: var(--fg);
+  }
+}
+
+.ui-modal__close:active {
+  background: var(--surface-press);
+  transform: scale(var(--press-scale, 0.97));
+}
+
+.ui-modal__close:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.ui-modal__close-glyph {
+  font-size: var(--text-xl);
+  line-height: 1;
+}
+
+.ui-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-5);
+  overflow-y: auto;
+  color: var(--fg);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+}
+
+.ui-modal:not(.is-scrollable) .ui-modal__body {
+  overflow: hidden;
+}
+
+.ui-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex: none;
+  min-height: 58px;
+  padding: var(--space-3) var(--space-5);
+  border-top: var(--border-width) solid var(--line-subtle);
+}

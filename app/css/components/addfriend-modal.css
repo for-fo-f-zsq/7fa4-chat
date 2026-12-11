@@ -1,0 +1,52 @@
+/* 添加好友弹窗内容 — 列表行由 patterns.css .p-list-row 承载。 */
+.addfriend-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.addfriend-search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.addfriend-direct {
+  margin-bottom: var(--space-3);
+}
+
+.addfriend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.addfriend-item.is-friend {
+  opacity: var(--opacity-muted);
+  cursor: default;
+}
+
+.addfriend-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.addfriend-item-name {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.addfriend-item-detail {
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

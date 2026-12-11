@@ -1,0 +1,273 @@
+/* NavBar — 左侧纤细导航轨 / 窄屏毛玻璃底部 TabBar */
+
+.navbar {
+  width: 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+  background: linear-gradient(180deg, var(--surface-1), var(--surface-0));
+  border-right: var(--border-width) solid var(--line-hairline);
+  position: relative;
+  z-index: var(--z-raised);
+}
+
+.navbar:not(.narrow)::after {
+  content: '';
+  position: absolute;
+  top: 5%;
+  right: -1px;
+  bottom: 5%;
+  width: 2px;
+  background: linear-gradient(180deg, transparent, var(--brand-gradient), var(--brand), var(--brand-gradient), transparent);
+  opacity: 0.4;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.nav-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-xl);
+  cursor: pointer;
+  transition:
+    transform var(--motion-dur-base) var(--motion-ease-spring),
+    opacity var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+@media (hover: hover) {
+  .nav-logo:hover {
+    transform: scale(1.06);
+  }
+}
+
+.nav-logo:active {
+  transform: scale(var(--press-scale, 0.97));
+}
+
+.nav-logo-img {
+  width: var(--control-h-md);
+  height: var(--control-h-md);
+  border-radius: var(--radius-md);
+}
+
+.navbar .nav-icon.ui-icon-btn {
+  --ibtn-size: 44px;
+  --ibtn-radius: var(--radius-xl);
+  --ibtn-fg: var(--fg-sidebar);
+  --ibtn-hover-bg: var(--surface-hover);
+  --ibtn-hover-fg: var(--fg);
+  position: relative;
+}
+
+.nav-icon-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  line-height: 1;
+}
+
+.nav-icon-stack i {
+  font-size: var(--icon-md);
+  transition: transform var(--motion-dur-base) var(--motion-ease-spring);
+}
+
+.nav-icon-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1;
+  letter-spacing: var(--tracking-wide);
+  /* 只过渡颜色：font-weight 过渡会让标签文字每帧重新排版/重排字形（可变字体之外还会硬跳），
+     激活态的加粗改为瞬时切换，视觉上更稳也更省 */
+  transition: color var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+.navbar .nav-icon::before {
+  content: '';
+  position: absolute;
+  left: calc(-1 * var(--space-2));
+  top: 50%;
+  width: 3px;
+  height: 22px;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--brand);
+  opacity: 0;
+  transform: translateY(-50%) scaleY(0);
+  transform-origin: center;
+  transition:
+    transform var(--motion-dur-base) var(--motion-ease-standard),
+    opacity var(--motion-dur-fast) var(--motion-ease-standard);
+  z-index: var(--z-raised);
+  pointer-events: none;
+}
+
+.navbar .nav-icon.is-active::before {
+  opacity: 1;
+  transform: translateY(-50%) scaleY(1);
+  background: linear-gradient(180deg, transparent, var(--brand), transparent);
+}
+
+.navbar .nav-icon.is-active {
+  --ibtn-bg: var(--surface-active);
+  --ibtn-fg: var(--brand);
+  --ibtn-hover-bg: var(--surface-active);
+  --ibtn-hover-fg: var(--brand);
+  /* 原来这里跑 activeGlow（box-shadow 无限循环）：导航栏在聊天页常驻，等于每秒 60 次
+     在 44×44 的圆角块上重绘两层模糊阴影，弱 GPU 上会持续占用合成线程。
+     激活态本身已经由「品牌色图标 + surface-active 底 + 左侧指示条」三重表达，
+     阴影只需静态给出层次，故改为定值，动画删除。 */
+  box-shadow: var(--elev-brand), inset 0 1px 0 var(--line-3d-light);
+}
+
+.navbar .nav-icon.is-active .nav-icon-label {
+  font-weight: var(--weight-semibold);
+}
+
+.navbar .nav-icon:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: var(--focus-offset);
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) {
+  .navbar .nav-icon:hover:not(.is-active):not(.is-disabled) {
+    --ibtn-hover-bg: var(--surface-hover);
+    --ibtn-hover-fg: var(--fg);
+  }
+
+  .navbar .nav-icon:hover:not(.is-active):not(.is-disabled) .nav-icon-stack i {
+    transform: translateY(-1px) scale(1.08);
+  }
+}
+
+.nav-badge {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: var(--z-raised);
+  pointer-events: none;
+}
+
+.nav-badge :deep(.ui-badge-dot) {
+  background: var(--status-danger);
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+
+.navbar .nav-icon.is-disabled {
+  opacity: var(--opacity-ghost);
+  cursor: not-allowed;
+}
+
+.navbar .nav-icon.is-disabled .nav-badge {
+  display: none;
+}
+
+/* 网页端客户端下载入口 */
+.navbar .nav-icon.nav-download {
+  --ibtn-bg: var(--brand-soft);
+  --ibtn-fg: var(--brand);
+  --ibtn-hover-bg: color-mix(in srgb, var(--brand-fill) 18%, transparent);
+  --ibtn-hover-fg: var(--brand-hover);
+  box-shadow: inset 0 0 0 var(--border-width) var(--brand-line);
+}
+
+.nav-user-wrap {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding-top: var(--space-2);
+}
+
+.nav-user {
+  transition: transform var(--motion-dur-base) var(--motion-ease-spring);
+}
+
+@media (hover: hover) {
+  .nav-user:hover {
+    transform: scale(1.06);
+  }
+}
+
+.nav-user:active {
+  transform: scale(var(--press-scale, 0.97));
+}
+
+.nav-user-initial {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--brand);
+}
+
+.nav-user-fallback {
+  font-size: var(--text-lg);
+  color: var(--brand);
+  opacity: 0.75;
+}
+
+.nav-update-dot {
+  position: absolute;
+  top: 4px;
+  right: -2px;
+  z-index: var(--z-raised);
+  pointer-events: none;
+}
+
+.nav-update-dot :deep(.ui-badge-dot) {
+  background: var(--status-danger);
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+
+/* 窄屏底部导航栏
+   性能：通栏常驻表面，去玻璃改不透明 --surface-0（窄屏下它就是页面最底层的底色），
+   不再常驻一块通栏模糊层。可读性实测（--fg 图标/标签 = --text-sidebar on --bg-app）：
+   contrast 10.0:1 / default 6.1:1 / graphite 10.6:1 / midnight 10.0:1 / sage 6.6:1 / sand 7.1:1，
+   全部 ≥AA 小字 4.5:1，不依赖背景模糊也不会出现「字糊在底色上」。 */
+.navbar.narrow {
+  width: 100%;
+  height: 58px;
+  flex-direction: row;
+  padding: 0 var(--space-3);
+  gap: var(--space-2);
+  order: 99;
+  background: var(--surface-0);
+  border-right: none;
+  border-top: var(--border-width) solid var(--line-hairline);
+  box-shadow: none;
+}
+
+.navbar.narrow .nav-logo {
+  display: none;
+}
+
+.navbar.narrow .nav-icon.is-active {
+  box-shadow: none;
+}
+
+.navbar.narrow .nav-icon.is-active::before {
+  display: none;
+}
+
+.navbar.narrow .nav-user-wrap {
+  margin-top: 0;
+  margin-left: auto;
+  padding-top: 0;
+}
+
+.navbar.narrow .nav-update-dot {
+  top: -2px;
+}
+
+.navbar.fx-off .nav-icon.is-active,
+.navbar.fx-off .motion-pulse {
+  animation-play-state: paused;
+}

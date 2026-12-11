@@ -1,0 +1,96 @@
+/* ChatHeader — 极简会话顶栏
+   性能：本元素是「常驻 + 通栏」表面，原来的 --surface-glass + backdrop-filter(14px)
+   等于在聊天页常驻一块全宽模糊层，滚动时 backdrop 一变化就要重新采样整条 56px 带；
+   chat-header 的底色其实就是 --gradient-app 的起点色，所以直接用不透明的 --surface-0
+   完全看不出接缝，去模糊后正文（--fg）对比度反而更高。
+   主题范围：default / contrast / sage / sand / midnight / graphite + custom 主题均走
+   --bg-app 派生，不需要额外覆盖。可读性实测（--fg on --bg-app）：
+   contrast 19.0:1 / default 12.2:1 / sage 11.1:1 / sand 11.3:1 / graphite 14.2:1 / midnight 15.2:1。 */
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 var(--space-4) 0 var(--space-5);
+  background: var(--surface-0);
+  border-bottom: var(--border-width) solid var(--line-hairline);
+  position: relative;
+  z-index: var(--z-header);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.back-icon {
+  margin-right: var(--space-2);
+  flex-shrink: 0;
+}
+
+.user-info {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+  border-radius: var(--radius-xl);
+  cursor: pointer;
+  transition: background-color var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+@media (hover: hover) {
+  .user-info:not(.is-static):hover {
+    background: var(--surface-hover);
+  }
+}
+
+.user-info.is-static {
+  cursor: default;
+}
+
+.user-info h3 {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 关注 / 已关注按钮：通过 --ibtn-* 变量钩子覆写，零特异性陷阱 */
+.chat-header .header-watch-btn.ui-icon-btn {
+  flex-shrink: 0;
+  --ibtn-size: var(--control-h-sm);
+  --ibtn-icon: var(--icon-sm);
+  --ibtn-radius: var(--radius-pill);
+  --ibtn-bg: var(--brand-soft);
+  --ibtn-fg: var(--brand);
+  --ibtn-hover-bg: var(--brand-fill);
+  --ibtn-hover-fg: var(--on-brand);
+}
+
+.chat-mention-badge {
+  margin-left: var(--space-1);
+}
+
+.exited-badge {
+  margin-left: var(--space-2);
+}
+
+.blocked-badge {
+  margin-left: var(--space-1);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}

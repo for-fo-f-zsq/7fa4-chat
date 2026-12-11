@@ -1,0 +1,21 @@
+/* UiPopover — 锚点浮层样式；只消费 tokens/motion 语义令牌。 */
+.ui-popover {
+  display: inline-flex;
+}
+
+.ui-popover__panel {
+  position: fixed;
+  z-index: var(--z-popover);
+  min-width: var(--menu-w-min);
+  max-width: min(var(--popover-w-max), calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: var(--space-1);
+  background: var(--surface-raised);
+  border: var(--border-width) solid var(--line-hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--elev-pop);
+  color: var(--fg);
+  font-size: var(--text-md);
+  line-height: var(--leading-snug);
+}

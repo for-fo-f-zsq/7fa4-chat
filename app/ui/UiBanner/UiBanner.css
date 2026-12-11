@@ -1,0 +1,109 @@
+/* UiBanner — 横幅提示原语；保证 6 主题下状态墨色对比度。 */
+.ui-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-base);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.ui-banner--info {
+  background: var(--brand-soft);
+  border-color: var(--brand-line);
+  color: var(--brand);
+}
+
+.ui-banner--success {
+  background: var(--status-success-soft);
+  border-color: var(--status-success-border);
+  color: var(--status-success-ink);
+}
+
+.ui-banner--warning {
+  background: var(--status-warning-soft);
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-ink);
+}
+
+.ui-banner--danger {
+  background: var(--status-danger-soft);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-ink);
+}
+
+.ui-banner--notice {
+  background: var(--status-notice-soft);
+  border-color: var(--status-notice-border);
+  color: var(--status-notice-ink);
+}
+
+.ui-banner-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  font-size: var(--icon-md);
+}
+
+.ui-banner-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.ui-banner-title {
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.ui-banner-desc {
+  color: var(--fg-muted);
+}
+
+.ui-banner-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: var(--icon-sm);
+  line-height: 1;
+  cursor: pointer;
+  opacity: var(--opacity-muted);
+  transition:
+    background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    opacity var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
+}
+
+.ui-banner-close:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) {
+  .ui-banner-close:hover {
+    background: var(--surface-hover);
+    opacity: 1;
+  }
+}
+
+.ui-banner-close:active {
+  transform: scale(var(--press-scale, 0.97));
+}

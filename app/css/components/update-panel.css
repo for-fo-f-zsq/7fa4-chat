@@ -1,0 +1,136 @@
+﻿/* 版本更新页 — 外框由 PanelShell 承载，更新日志渲染由 ChangelogViewer 承载。 */
+.update-view-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.update-status-card {
+  flex-shrink: 0;
+}
+
+.update-status-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.update-status-row:last-child {
+  margin-bottom: 0;
+}
+
+.update-status-row .label {
+  flex-shrink: 0;
+  min-width: 56px;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.update-status-row .value {
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.update-status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  word-break: break-word;
+  transition: color var(--motion-dur-base) var(--motion-ease-standard);
+}
+
+.update-status-text.status-idle,
+.update-status-text.status-checking {
+  color: var(--fg-muted);
+}
+
+.update-status-text.status-available {
+  color: var(--status-warning-ink);
+}
+
+.update-status-text.status-latest,
+.update-status-text.status-downloaded {
+  color: var(--status-success-ink);
+}
+
+.update-status-text.status-downloading {
+  color: var(--brand);
+}
+
+.update-status-text.status-error {
+  color: var(--status-danger-ink);
+}
+
+.update-refresh-btn {
+  margin-left: auto;
+}
+
+.update-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.update-progress-bar {
+  flex: 1;
+  min-width: 0;
+}
+
+.update-progress-text {
+  flex: none;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.update-apk-hint {
+  margin-top: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.update-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow: hidden;
+  background: var(--surface-card);
+  border: var(--border-width) solid var(--line-hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--elev-1);
+}
+
+.update-log .changelog-header {
+  flex-shrink: 0;
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  color: var(--fg);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  border-bottom: var(--border-width) solid var(--line-subtle);
+}
+
+.update-log-scroll {
+  flex: 1;
+  min-height: 0;
+  margin-top: 2px;
+  padding-right: var(--space-1);
+  overflow-y: auto;
+}

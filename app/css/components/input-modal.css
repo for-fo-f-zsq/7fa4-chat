@@ -1,0 +1,10 @@
+/* 轻量文本输入弹窗（外框/输入/按钮由 UiModal / UiInput / UiButton 承载） */
+.inputModal-popup-inner {
+  min-width: 0;
+}
+
+.inputModal-title {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}

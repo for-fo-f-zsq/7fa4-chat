@@ -180,4 +180,33 @@ contextBridge.exposeInMainWorld('api', {
   // --- 屏幕右下角强制站点通知窗（桌面端，由主进程定位到屏幕工作区右下角） ---
   syncSiteNotice: (payload) => ipcRenderer.send('site-notice-sync', payload),
   onSiteNoticeAction: (callback) => subscribeIpc('site-notice-action', callback),
+
+  // ============================================================
+  // 工具平台 v2（5.0.0 前端依赖）：P0 阶段先给安全空实现，防止工具中心/开发者页崩溃；
+  // P3 里程碑接入真正的 Electron 工具平台实现（对应 4.0.3 tool-windows.js 改造）。
+  // ============================================================
+  listBackgroundTools: () => Promise.resolve([]),
+  stopBackgroundTool: () => Promise.resolve({}),
+  updateTool: () => Promise.resolve({ updated: false }),
+  updateAllTools: () => Promise.resolve({ updated: [], failed: [] }),
+  importLocalTool: () => Promise.resolve({ imported: false }),
+  submitTool: () => Promise.resolve({ submitted: false }),
+  myToolSubmissions: () => Promise.resolve([]),
+  updateRemoteTool: () => Promise.resolve({ updated: false }),
+  setToolWindowTitle: () => {},
+  setToolWindowDirty: () => {},
+  confirmToolWindowClose: () => Promise.resolve({ allow: true }),
+  toolStorageGet: () => Promise.resolve(null),
+  toolStorageSet: () => Promise.resolve({}),
+  toolStorageRemove: () => Promise.resolve({ deleted: false }),
+  toolStorageClear: () => Promise.resolve({}),
+  toolGetUsersSnapshot: () => Promise.resolve({ revision: 0, list: [], order: [] }),
+  toolGrantPermissions: () => Promise.resolve({}),
+  toolLog: () => {},
+  onToolAction: () => () => {},
+  onToolCloseRequested: () => () => {},
+  onToolsBackgroundChanged: () => () => {},
 });
+
+// 5.x 基座标记：渲染层用它区分「Electron 桌面壳」（有 window.api 原生能力）与网页版。
+contextBridge.exposeInMainWorld('__7FA4_ELECTRON__', true);

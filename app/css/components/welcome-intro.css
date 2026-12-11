@@ -1,0 +1,192 @@
+/* 首次打开的应用介绍 — 步进点由 StepDots.vue 承载。 */
+.welcome-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-top);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-0);
+  background-image: radial-gradient(880px 440px at 50% -10%, var(--brand-soft), transparent 72%);
+}
+
+/* 桌面主窗有 32px 自绘标题栏：首次介绍也从标题栏下沿开始，别把标题栏盖住。 */
+html.has-titlebar .welcome-overlay {
+  top: 32px;
+}
+
+.ui-btn.welcome-skip {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-5);
+  z-index: var(--z-raised);
+  opacity: var(--opacity-muted);
+  transition: opacity var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+@media (hover: hover) {
+  .ui-btn.welcome-skip:hover {
+    opacity: 1;
+  }
+}
+
+.welcome-body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-6) var(--space-6) var(--space-5);
+}
+
+.welcome-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 560px;
+  text-align: center;
+}
+
+/* 功能分类标签（消息 / 通知 / 工具）：介绍页按功能归类，一眼看出这一页讲什么。 */
+.welcome-tag {
+  margin: 0 0 var(--space-2);
+  padding: 2px 10px;
+  color: var(--brand);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  background: var(--brand-soft);
+  border: var(--border-width) solid var(--brand-line);
+  border-radius: var(--radius-pill);
+}
+
+.welcome-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+  margin-bottom: var(--space-5);
+  color: var(--brand);
+  font-size: 34px;
+  background: var(--brand-soft);
+  border: var(--border-width) solid var(--brand-line);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--elev-2);
+}
+
+.welcome-icon--app {
+  width: 128px;
+  height: 128px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.welcome-icon--final {
+  color: var(--status-success-ink);
+  background: var(--status-success-soft);
+  border-color: var(--status-success-border);
+}
+
+.welcome-logo {
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+}
+
+.welcome-page h1 {
+  margin: 0 0 var(--space-3);
+  color: var(--fg);
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.welcome-desc {
+  max-width: 460px;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  line-height: 1.7;
+}
+
+.welcome-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 440px;
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  text-align: left;
+  list-style: none;
+}
+
+.welcome-points li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--fg);
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+  background: var(--surface-1);
+  border: var(--border-width) solid var(--line-hairline);
+  border-radius: var(--radius-md);
+}
+
+.welcome-points li::before {
+  flex-shrink: 0;
+  color: var(--brand);
+  content: '✦';
+}
+
+.welcome-hint {
+  margin: var(--space-4) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.welcome-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+.welcome-dots-wrap {
+  flex: 1;
+}
+
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+@media (max-width: 560px) {
+  .welcome-page h1 {
+    font-size: var(--text-2xl);
+  }
+
+  .welcome-nav {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .welcome-dots-wrap {
+    display: flex;
+    justify-content: center;
+  }
+
+  .welcome-actions {
+    justify-content: stretch;
+  }
+}

@@ -1,0 +1,86 @@
+/* PanelShell — 通用面板外壳（设置 / 工具 / 关于等页面共用）
+   视觉预算审计（本次流畅度优化）：本文件本来就没有 backdrop-filter / filter / box-shadow
+   动画，唯一的「大面积」是 --gradient-panel 线性渐变底色；它是静态背景，滚动容器的背景层
+   不随内容滚动逐帧重绘，所以保留（换纯色会削掉所有面板的层次感，收益几乎为零）。 */
+.panel-shell {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  /* 内层滚动容器：到边缘时不再把滚动链传给外层 shell，避免一屏到底后整页跟着抖 */
+  overscroll-behavior: contain;
+  background: var(--gradient-panel);
+  padding: var(--space-5) var(--space-6);
+}
+
+.panel-shell--fixed {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-shell__inner {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.panel-shell__inner--fixed {
+  flex: 1;
+  min-height: 0;
+}
+
+.panel-shell__header {
+  flex-shrink: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-width) solid var(--line-hairline);
+}
+
+.panel-shell__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.panel-shell__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.panel-shell__icon {
+  color: var(--brand);
+}
+
+.panel-shell__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.panel-shell__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.panel-shell__body--fixed {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 600px) {
+  .panel-shell {
+    padding: var(--space-3) var(--space-4);
+  }
+}

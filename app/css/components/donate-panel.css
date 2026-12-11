@@ -1,0 +1,31 @@
+/* 赞助页 — 外框由 PanelShell 承载，二维码/赞助表格由 DonateQrBox / SponsorTable 承载。 */
+.donate-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+@media (max-width: 860px) {
+  .donate-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.donate-qr-card {
+  text-align: center;
+}
+
+.donate-card-icon {
+  width: 18px;
+  color: var(--brand);
+  text-align: center;
+}
+
+.donate-desc {
+  max-width: 340px;
+  margin: 0 auto;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  line-height: 1.7;
+}

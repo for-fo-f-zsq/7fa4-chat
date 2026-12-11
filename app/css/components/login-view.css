@@ -1,0 +1,201 @@
+/* LoginView — 现代极简玻璃拟态登录页 */
+
+.login-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--gradient-panel);
+}
+
+/* 氛围光晕背景 */
+.login-root::before {
+  content: '';
+  position: absolute;
+  top: -30%;
+  left: -30%;
+  width: 160%;
+  height: 160%;
+  background:
+    radial-gradient(ellipse at 25% 30%, var(--brand-glow), transparent 55%),
+    radial-gradient(ellipse at 75% 70%, var(--brand-glow), transparent 55%);
+  pointer-events: none;
+  z-index: var(--z-base);
+  opacity: 0.65;
+  animation: ambientDrift var(--motion-loop-drift) var(--motion-ease-standard) infinite alternate;
+}
+
+.login-root::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(2px 2px at 20% 30%, var(--brand-gradient), transparent),
+    radial-gradient(2px 2px at 40% 70%, var(--brand-gradient), transparent),
+    radial-gradient(2px 2px at 60% 40%, var(--brand-gradient), transparent),
+    radial-gradient(2px 2px at 80% 60%, var(--brand-gradient), transparent),
+    radial-gradient(1.5px 1.5px at 10% 80%, var(--brand-gradient), transparent),
+    radial-gradient(1.5px 1.5px at 90% 20%, var(--brand-gradient), transparent);
+  pointer-events: none;
+  z-index: var(--z-base);
+  opacity: 0.28;
+  animation: ambientDrift var(--motion-loop-drift) var(--motion-ease-standard) infinite alternate;
+}
+
+html.fx-lite .login-root::before,
+html.fx-lite .login-root::after {
+  animation: none;
+  opacity: 0.2;
+}
+
+.container {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex: 1;
+  width: 100%;
+  padding: var(--space-5);
+}
+
+/* 登录卡片 */
+.box {
+  position: relative;
+  z-index: var(--z-raised);
+  width: 348px;
+  max-width: 100%;
+  padding: var(--space-8) var(--space-6) var(--space-6);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: var(--border-width) solid var(--line-hairline);
+  border-radius: var(--radius-3xl);
+  box-shadow: var(--elev-3);
+  overflow: hidden;
+  animation: popIn var(--motion-spring-dur) var(--motion-ease-out-expo) both;
+  transition:
+    background-color var(--motion-dur-emph) var(--motion-ease-standard),
+    border-color var(--motion-dur-emph) var(--motion-ease-standard),
+    box-shadow var(--motion-dur-emph) var(--motion-ease-standard);
+}
+
+.logo {
+  text-align: center;
+  margin-bottom: var(--space-4);
+  animation: brandFade var(--motion-dur-slow) var(--motion-ease-out-expo) both;
+  animation-delay: var(--motion-stagger);
+}
+
+.logo-icon {
+  width: 64px;
+  height: 64px;
+  padding: var(--space-2);
+  border-radius: var(--radius-2xl);
+  background: var(--surface-raised);
+  border: var(--border-width) solid var(--line-hairline);
+  box-shadow: var(--elev-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--motion-dur-base) var(--motion-ease-spring);
+}
+
+.logo-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (hover: hover) {
+  .logo-icon:hover {
+    transform: scale(1.06) rotate(-3deg);
+  }
+}
+
+.box h2 {
+  text-align: center;
+  margin-bottom: var(--space-6);
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-2xl);
+  letter-spacing: var(--tracking-tight);
+  animation: brandRise var(--motion-dur-slow) var(--motion-ease-out-expo) both;
+  animation-delay: calc(var(--motion-stagger) * 2);
+}
+
+/* 输入区 */
+.login-input {
+  margin-bottom: var(--space-3);
+  animation: fadeInUp var(--motion-dur-slow) var(--motion-ease-out-expo) both;
+}
+
+.login-input:nth-of-type(1) {
+  animation-delay: calc(var(--motion-stagger) * 3);
+}
+
+.login-input:nth-of-type(2) {
+  animation-delay: calc(var(--motion-stagger) * 4);
+}
+
+/* 保持登录 / API 地址 */
+.remember-me {
+  margin-top: var(--space-3);
+  animation: fadeInUp var(--motion-dur-slow) var(--motion-ease-out-expo) both;
+  animation-delay: calc(var(--motion-stagger) * 5);
+}
+
+.api-url-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-3);
+  animation: fadeInUp var(--motion-dur-slow) var(--motion-ease-out-expo) both;
+  animation-delay: calc(var(--motion-stagger) * 5);
+}
+
+.api-url-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+}
+
+.api-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.api-url-dropdown {
+  width: 136px;
+}
+
+/* 登录按钮与错误条 */
+.login-btn {
+  margin-top: var(--space-5);
+  animation: fadeInUp var(--motion-dur-slow) var(--motion-ease-out-expo) both;
+  animation-delay: calc(var(--motion-stagger) * 6);
+}
+
+.login-error {
+  margin-top: var(--space-3);
+  animation: shake var(--motion-dur-emph) var(--motion-ease-standard) both;
+}
+
+/* 返回按钮（游客模式回到主界面） */
+.btn-guest {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: var(--z-raised);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-root::before,
+  .login-root::after {
+    animation: none;
+  }
+}

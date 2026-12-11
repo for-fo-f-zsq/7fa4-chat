@@ -1,0 +1,34 @@
+/* 转发消息弹窗内容 — 列表行由 patterns.css .p-list-row 承载。 */
+.forward-search {
+  margin-bottom: var(--space-3);
+}
+
+.forward-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.forward-item {
+  font-size: var(--text-sm);
+}
+
+.forward-item.active {
+  color: var(--brand);
+  font-weight: var(--weight-medium);
+  background: var(--brand-soft);
+}
+
+.forward-item-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.forward-item-check {
+  flex-shrink: 0;
+  color: var(--brand);
+  font-size: var(--icon-xs);
+}

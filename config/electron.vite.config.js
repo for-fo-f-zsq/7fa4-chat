@@ -83,28 +83,30 @@ export default defineConfig({
     }
   },
   renderer: {
-    root: resolve('src/renderer'),
-    publicDir: resolve('src/renderer/public'),
+    // 5.0.0 前端布局：入口 HTML 在仓库根、源码在 app/、静态资源在 public/
+    root: resolve('.'),
+    publicDir: resolve('public'),
     plugins: [vue(), devApiProxyPlugin()],
-    // Web/Android 适配层 getVersion 使用（Electron 端走 app.getVersion，不依赖此 define）
+    // 5.0.0 前端用 define 常量区分构建目标：Electron 版与旧 Tauri 桌面版同为“原生壳”，不是网页版
     define: {
-      __APP_VERSION__: JSON.stringify(pkg.version)
+      __APP_VERSION__: JSON.stringify(pkg.version),
+      __7FA4_WEB_BUILD__: JSON.stringify(false)
     },
     build: {
-      outDir: resolve('out/renderer'), // 绝对路径：避免相对 root 解析产生 src/renderer/out 垃圾目录
+      outDir: resolve('out/renderer'), // 绝对路径：避免相对 root 解析产生垃圾目录
+      target: 'chrome120',
       minify: true,
       rollupOptions: {
         input: {
-          index: resolve('src/renderer/index.html'),
-          'timer-float': resolve('src/renderer/timer-float.html'),
-          'site-notice': resolve('src/renderer/site-notice.html'),
-          'tool-window': resolve('src/renderer/tool-window.html')
+          index: resolve('index.html'),
+          'site-notice': resolve('site-notice.html'),
+          'tool-window': resolve('tool-window.html')
         }
       }
     },
     resolve: {
       alias: {
-        '@': resolve('src/renderer/src')
+        '@': resolve('app')
       }
     },
     server: {
