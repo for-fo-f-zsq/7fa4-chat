@@ -47,11 +47,26 @@ import { getUsername, usersJson } from './users.js'
 import { parsePoll, pollPlainText } from './poll.js'
 
 export function renderMarkdown(text) {
-  return renderLuoguMarkdown(text)
+  return sanitizeMediaHtml(renderLuoguMarkdown(text))
 }
 
 export function renderMarkdownPreview(text) {
   return renderLuoguPreview(text)
+}
+
+/**
+ * 把 Markdown 里指向内网/环回的 <img> 降级成纯链接，避免「发一条消息就让所有人去访问内网」。
+ * 正文里贴外链图片（公网）仍然照常渲染。
+ */
+function sanitizeMediaHtml(html) {
+  if (!html || html.indexOf('<img') === -1) return html
+  return html.replace(/<img\b[^>]*>/gi, (tag) => {
+    const m = tag.match(/\bsrc="([^"]*)"/i)
+    if (!m) return tag
+    const src = m[1].replace(/&amp;/g, '&')
+    if (isAllowedMediaUrl(src)) return tag
+    return `<a class="chat-link-blocked" href="${esc(src)}" rel="noreferrer noopener nofollow" target="_blank">${esc(src)}</a>`
+  })
 }
 
 export function isSingleEmoji(text) {

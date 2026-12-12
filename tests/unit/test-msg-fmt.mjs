@@ -101,6 +101,9 @@ const j = (o) => JSON.stringify(o).replace(/"/g, '&quot;')
   chk('安全：192.168.x 图片不当 src 加载', !/src="http:\/\/192\.168\./.test(internal2), internal2.slice(0, 160))
   const meta = u.parseContent('![x](http://169.254.169.254/latest/meta-data)', 1)
   chk('安全：169.254.x 图片不当 src 加载', !/src="http:\/\/169\.254\./.test(meta), meta.slice(0, 160))
+  // 混排文本里的 Markdown 图片同样过滤
+  const mixedInternal = u.parseContent('看这个 ![x](http://10.0.0.5/a.png)', 1)
+  chk('安全：图文混排的内网图片不当 src 加载', !/src="http:\/\/10\.0\.0\.5/.test(mixedInternal), mixedInternal.slice(0, 200))
 }
 
 // 发送口径：fmt 字段透传

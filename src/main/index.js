@@ -1963,18 +1963,6 @@ function isPrivateHostSimple(hostname) {
     return false;
 }
 
-function isAllowedRemoteFileUrl(rawUrl) {
-    let parsed;
-    try {
-        parsed = new URL(String(rawUrl || '').trim());
-    } catch {
-        return false;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    if (isPrivateHostSimple(parsed.hostname)) return false;
-    return true;
-}
-
 function isPrivateAddress(addr) {
     if (!addr) return true;
     if (isPrivateHostSimple(addr)) return true;
