@@ -1221,7 +1221,7 @@ try {
     usersPage: 1,
     usersQuery: '',
     watchesFilter: '',
-    msgType: 'Group',
+    msgType: 'All',
     msgTarget: '',
     msgQuery: ''
   };
@@ -2068,6 +2068,7 @@ try {
   // ===== 消息 =====
   function renderMessages(v) {
     var typeSel = el('select', { 'aria-label': '消息类型' }, [
+      el('option', { value: 'All', text: '全部消息', selected: state.msgType === 'All' }),
       el('option', { value: 'Group', text: '群消息', selected: state.msgType === 'Group' }),
       el('option', { value: 'User', text: '私聊消息', selected: state.msgType === 'User' })
     ]);

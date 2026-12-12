@@ -476,17 +476,19 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
 
     // ===== 消息 =====
     if (p === '/messages' && method === 'GET') {
-      const type = String(url.searchParams.get('type') || 'Group')
+      const type = String(url.searchParams.get('type') || 'All')
       const target = parseId(url.searchParams.get('target'))
       const q = String(url.searchParams.get('q') || '').trim()
       const limit = Math.min(200, Math.max(5, parseId(url.searchParams.get('limit')) || 50))
-      const conditions = ['receiver_type = ?']
-      const args = [type === 'User' ? 'User' : 'Group']
+      const conditions = []
+      const args = []
+      if (type === 'Group' || type === 'User') { conditions.push('receiver_type = ?'); args.push(type) }
       if (target) { conditions.push('receiver_id = ?'); args.push(target) }
       if (q) { conditions.push('content LIKE ?'); args.push(`%${q}%`) }
+      const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
       const rows = db.prepare(`
         SELECT c.*, u.username FROM chats c LEFT JOIN users u ON u.id = c.sender_id
-        WHERE ${conditions.join(' AND ')} ORDER BY send_time DESC, id DESC LIMIT ?
+        ${where} ORDER BY send_time DESC, id DESC LIMIT ?
       `).all(...args, limit)
       return sendJson(res, 200, { success: true, messages: rows })
     }
