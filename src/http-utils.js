@@ -79,14 +79,15 @@ export function safeJoin(baseDir, fileName) {
   return target
 }
 
-export function listToolPackages(packagesDir) {
+export function listToolPackages(packagesDir, { includeDisabled = false } = {}) {
   const indexPath = path.join(packagesDir, 'catalog.json')
   if (fs.existsSync(indexPath)) {
     try {
       const data = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
-      if (Array.isArray(data)) return data
-      if (Array.isArray(data.items)) return data.items
-      if (Array.isArray(data.tools)) return data.tools
+      const raw = Array.isArray(data)
+        ? data
+        : (Array.isArray(data.items) ? data.items : (Array.isArray(data.tools) ? data.tools : []))
+      return includeDisabled ? raw : raw.filter((t) => t && t.enabled !== false)
     } catch {}
   }
   return []

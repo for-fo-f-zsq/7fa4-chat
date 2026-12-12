@@ -594,6 +594,11 @@ export function createChatServer(customConfig = {}) {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
       const p = url.pathname
 
+      if (p === '/' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const target = cfg.rootRedirect || 'https://jx.7fa4.cn:8888/7fa4-chat'
+        res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' })
+        return res.end()
+      }
       if (p === '/healthz' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, serverId: cfg.serverId })
       }

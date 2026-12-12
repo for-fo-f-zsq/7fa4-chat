@@ -30,6 +30,7 @@ export function loadConfig() {
     sessionTtlSec: envInt('SESSION_TTL_SEC', 30 * 24 * 3600),
     cookieName: process.env.COOKIE_NAME || 'login',
     secureCookie: process.env.SECURE_COOKIE === '1',
+    rootRedirect: (process.env.ROOT_REDIRECT || 'https://jx.7fa4.cn:8888/7fa4-chat').trim(),
     caps: ['files', 'users'],
   }
 }

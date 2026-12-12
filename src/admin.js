@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hashForStorage, clientHashPassword, verifyPassword, generateSessionToken, sha256Hex } from './auth.js'
-import { readJsonBody, sendJson, sendText, sanitizeFilename } from './http-utils.js'
+import { readBodyBuffer, readJsonBody, sendJson, sendText, sanitizeFilename, listToolPackages, safeJoin } from './http-utils.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PAGE_PATH = path.join(HERE, 'admin.html')
@@ -554,6 +554,178 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       db.prepare('DELETE FROM notices WHERE id = ?').run(nid)
       log(actor, 'notice.delete', `notice:${nid}`, '删除公告')
       return sendJson(res, 200, { success: true })
+    }
+
+    // ===== 工具商店管理 =====
+    const TOOL_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
+    const MAX_TOOL_ZIP_BYTES = 64 * 1024 * 1024
+    const catalogPath = path.join(cfg.packagesDir, 'catalog.json')
+
+    function writeCatalog(items) {
+      fs.mkdirSync(cfg.packagesDir, { recursive: true })
+      const tmp = catalogPath + '.tmp-' + Date.now()
+      fs.writeFileSync(tmp, JSON.stringify({ items, updatedAt: nowSec() }, null, 2), 'utf8')
+      fs.renameSync(tmp, catalogPath)
+    }
+
+    function enrichTool(t) {
+      const fileName = sanitizeFilename(t.packageFile || `${t.id}.zip`)
+      const pkgPath = safeJoin(cfg.packagesDir, fileName)
+      let fileExists = false
+      let diskSize = 0
+      if (pkgPath && fs.existsSync(pkgPath)) {
+        try {
+          const st = fs.statSync(pkgPath)
+          if (st.isFile()) { fileExists = true; diskSize = st.size }
+        } catch {}
+      }
+      return {
+        ...t,
+        enabled: t.enabled !== false,
+        packageFile: fileName,
+        fileExists,
+        diskSize,
+      }
+    }
+
+    if (p === '/tools' && method === 'GET') {
+      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true }).map(enrichTool)
+      return sendJson(res, 200, { success: true, tools: items })
+    }
+
+    if (p === '/tools' && method === 'POST') {
+      const body = await readJsonBody(req)
+      const id = String(body.id || '').trim()
+      if (!TOOL_ID_RE.test(id)) {
+        return sendJson(res, 400, { success: false, error: '工具 ID 仅允许字母、数字、下划线和连字符（1~64 位）' })
+      }
+      const name = String(body.name || id).trim()
+      const version = String(body.version || '1.0.0').trim()
+      const description = String(body.description || '').trim()
+      const category = String(body.category || '通用').trim()
+      const rawPkg = String(body.packageFile || `${id}-${version}.zip`).trim()
+      const packageFile = sanitizeFilename(rawPkg)
+      const enabled = body.enabled !== false
+      const permissions = Array.isArray(body.permissions)
+        ? body.permissions.map((x) => String(x || '').trim()).filter(Boolean)
+        : String(body.permissions || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean)
+
+      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
+      const idx = items.findIndex((t) => t && t.id === id)
+      const prev = idx >= 0 ? items[idx] : {}
+      const entry = {
+        ...prev,
+        id,
+        name,
+        version,
+        description,
+        category,
+        packageFile,
+        enabled,
+        permissions,
+        updatedAt: nowSec(),
+      }
+      if (idx >= 0) items[idx] = entry
+      else items.push(entry)
+      writeCatalog(items)
+      log(actor, 'tool.save', `tool:${id}`, `${name} v${version} (${enabled ? '启用' : '停用'})`)
+      return sendJson(res, 200, { success: true, tool: enrichTool(entry) })
+    }
+
+    if (p === '/tools/upload' && method === 'POST') {
+      const id = String(url.searchParams.get('id') || '').trim()
+      if (!TOOL_ID_RE.test(id)) {
+        return sendJson(res, 400, { success: false, error: '工具 ID 不合法（仅允许字母、数字、_、-）' })
+      }
+      const version = String(url.searchParams.get('version') || '1.0.0').trim().replace(/[^a-zA-Z0-9._-]/g, '') || '1.0.0'
+      const name = String(url.searchParams.get('name') || id).trim()
+      const description = String(url.searchParams.get('description') || '').trim()
+      const category = String(url.searchParams.get('category') || '通用').trim()
+      const buf = await readBodyBuffer(req, MAX_TOOL_ZIP_BYTES)
+      if (!buf.length) return sendJson(res, 400, { success: false, error: '上传文件为空' })
+      if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+        return sendJson(res, 400, { success: false, error: '仅支持上传 .zip 工具包' })
+      }
+      const fileName = sanitizeFilename(`${id}-${version}.zip`)
+      const targetPath = safeJoin(cfg.packagesDir, fileName)
+      if (!targetPath) return sendJson(res, 400, { success: false, error: '文件名非法' })
+      fs.mkdirSync(cfg.packagesDir, { recursive: true })
+      fs.writeFileSync(targetPath, buf)
+      const sha256 = sha256Hex(buf)
+
+      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
+      const idx = items.findIndex((t) => t && t.id === id)
+      const prev = idx >= 0 ? items[idx] : {}
+      const entry = {
+        ...prev,
+        id,
+        name: name || prev.name || id,
+        version,
+        description: description || prev.description || '',
+        category: category || prev.category || '通用',
+        packageFile: fileName,
+        size: buf.length,
+        sha256,
+        enabled: prev.enabled !== false,
+        permissions: Array.isArray(prev.permissions) ? prev.permissions : [],
+        updatedAt: nowSec(),
+      }
+      if (idx >= 0) items[idx] = entry
+      else items.push(entry)
+      writeCatalog(items)
+      log(actor, 'tool.upload', `tool:${id}`, `上传 ${fileName} (${buf.length} bytes)`)
+      return sendJson(res, 200, { success: true, tool: enrichTool(entry) })
+    }
+
+    const toolToggle = p.match(/^\/tools\/([a-zA-Z0-9_-]+)\/toggle$/)
+    if (toolToggle && method === 'POST') {
+      const id = toolToggle[1]
+      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
+      const idx = items.findIndex((t) => t && t.id === id)
+      if (idx < 0) return sendJson(res, 404, { success: false, error: '工具不存在' })
+      items[idx].enabled = items[idx].enabled === false
+      items[idx].updatedAt = nowSec()
+      writeCatalog(items)
+      log(actor, 'tool.toggle', `tool:${id}`, items[idx].enabled ? '启用工具' : '停用工具')
+      return sendJson(res, 200, { success: true, tool: enrichTool(items[idx]) })
+    }
+
+    const toolDelete = p.match(/^\/tools\/([a-zA-Z0-9_-]+)\/delete$/)
+    if (toolDelete && method === 'POST') {
+      const id = toolDelete[1]
+      const body = await readJsonBody(req).catch(() => ({}))
+      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
+      const idx = items.findIndex((t) => t && t.id === id)
+      if (idx < 0) return sendJson(res, 404, { success: false, error: '工具不存在' })
+      const removed = items.splice(idx, 1)[0]
+      writeCatalog(items)
+      if (body && body.removeFile && removed.packageFile) {
+        const pkgPath = safeJoin(cfg.packagesDir, sanitizeFilename(removed.packageFile))
+        try { if (pkgPath) fs.unlinkSync(pkgPath) } catch {}
+      }
+      log(actor, 'tool.delete', `tool:${id}`, `删除工具 ${removed.name || id}${body && body.removeFile ? '（含包文件）' : ''}`)
+      return sendJson(res, 200, { success: true })
+    }
+
+    // ===== 系统配置（只读） =====
+    if (p === '/config' && method === 'GET') {
+      return sendJson(res, 200, {
+        success: true,
+        config: {
+          serverId: cfg.serverId,
+          serverName: cfg.serverName,
+          host: cfg.host,
+          port: cfg.port,
+          tokenCount: cfg.tokenCount,
+          timeLimit: cfg.timeLimit,
+          lengthLimit: cfg.lengthLimit,
+          fileLimit: cfg.fileLimit,
+          sessionTtlSec: cfg.sessionTtlSec,
+          secureCookie: !!cfg.secureCookie,
+          rootRedirect: cfg.rootRedirect || '',
+          caps: cfg.caps || [],
+        },
+      })
     }
 
     // ===== 审计日志 =====
