@@ -160,9 +160,6 @@ export function createChatServer(customConfig = {}) {
       ? db.prepare('SELECT * FROM users WHERE id = ?').get(Number(q))
       : db.prepare('SELECT * FROM users WHERE username = ?').get(q)
     if (!target) return sendJson(res, 200, { success: false, err: { message: '用户不存在' } })
-    if (Number(target.id) === Number(user.id)) {
-      return sendJson(res, 200, { success: false, err: { message: '不能关注自己' } })
-    }
     setWatch(db, user.id, target.id, true)
     return sendJson(res, 200, { success: true })
   }
@@ -184,12 +181,10 @@ export function createChatServer(customConfig = {}) {
 
   function handleChatInfo(req, res, user) {
     const allUsers = db.prepare('SELECT * FROM users ORDER BY id ASC').all()
-    const friends = allUsers
-      .filter((u) => u.id !== user.id)
-      .map((u) => ({
-        ...formatUser(u),
-        ...watchFlags(db, user.id, u.id),
-      }))
+    const friends = allUsers.map((u) => ({
+      ...formatUser(u),
+      ...watchFlags(db, user.id, u.id),
+    }))
     const tok = computeTokenState(user.id)
     return sendJson(res, 200, {
       success: true,

@@ -59,10 +59,14 @@ try {
   assert.equal(usersResp.users[0].username, 'alice')
   assert.equal(info.limit.token_count, 100)
   assert.equal(info.limit.file_limit, 10 * 1024 * 1024)
-  assert.equal(info.friends.length, 1)
-  assert.equal(info.friends[0].username, 'bob')
-  assert.equal(info.friends[0].watchee, false)
-  assert.equal(info.friends[0].watcher, false)
+  // 默认包含自己（恒为 true/true）以及其他用户
+  assert.equal(info.friends.length, 2)
+  const selfFriend = info.friends.find((f) => f.username === 'alice')
+  const bobFriend = info.friends.find((f) => f.username === 'bob')
+  assert.equal(selfFriend.watchee, true)
+  assert.equal(selfFriend.watcher, true)
+  assert.equal(bobFriend.watchee, false)
+  assert.equal(bobFriend.watcher, false)
   // 默认关注自己：查看自己恒为 true/true（隐式，不落库）
   assert.equal(usersResp.users[0].watchee, true)
   assert.equal(usersResp.users[0].watcher, true)
