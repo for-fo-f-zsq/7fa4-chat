@@ -30,6 +30,14 @@ node scripts/manage-users.mjs add <username> <password> [nickname] [isAdmin:0|1]
 node scripts/manage-users.mjs list
 ```
 
+## 管理后台
+
+浏览器打开 `https://<域名>/admin`，用 `is_admin=1` 的账号登录（登录态与聊天客户端共用 `sessions` 表）。
+
+- 覆盖：账号（改字段、重置密码、禁言、设/撤管理员、新建、删除）、关注关系（增删、补齐全员互关）、群与成员、消息检索与删除、文件删除、公告、审计日志。
+- 所有写操作写入 `admin_logs`；非管理员访问 `/api/admin/*` 一律 401/403。
+- 关注关系表 `watches(watcher_id, watchee_id)` 即客户端 `watchee`/`watcher` 的来源：`watchee` = 我关注了对方，`watcher` = 对方关注了我。首个部署或新用户会自动补成互关，管理员可用后台「关注」页删边收紧。
+
 ## 备份与恢复
 
 停止服务后备份整个 `data/` 目录（含 `chat.db` 与 `uploads/`），恢复时原样放回并启动 `7fa4-chat-server.service`。

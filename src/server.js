@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { loadConfig } from './config.js'
-import { openDatabase, formatUser, formatChatRow, ensureDefaultGroup } from './db.js'
+import { openDatabase, formatUser, formatChatRow, ensureDefaultGroup, ensureWatches, watchFlags, setWatch, ensureWatchForUser } from './db.js'
+import { createAdmin } from './admin.js'
 import { generateSessionToken, parseCookies, sha256Hex, verifyPassword } from './auth.js'
 import {
   contentDispositionAttachment,
@@ -21,6 +22,7 @@ export function createChatServer(customConfig = {}) {
   const cfg = { ...loadConfig(), ...customConfig }
   const db = openDatabase(cfg)
   ensureDefaultGroup(db)
+  ensureWatches(db)
 
   function nowSec() {
     return Math.floor(Date.now() / 1000)
@@ -151,19 +153,35 @@ export function createChatServer(customConfig = {}) {
     return sendJson(res, 200, { success: true }, { 'Set-Cookie': makeCookie('', 0) })
   }
 
-  function handleChatUsers(req, res) {
-    const rows = db.prepare('SELECT * FROM users ORDER BY id ASC').all()
-    const users = rows.map((u) => formatUser(u))
+  function handleAddFriend(req, res, user, body) {
+    const q = String(body?.q ?? '').trim()
+    if (!q) return sendJson(res, 200, { success: false, err: { message: '缺少目标用户' } })
+    const target = /^\d+$/.test(q)
+      ? db.prepare('SELECT * FROM users WHERE id = ?').get(Number(q))
+      : db.prepare('SELECT * FROM users WHERE username = ?').get(q)
+    if (!target) return sendJson(res, 200, { success: false, err: { message: '用户不存在' } })
+    if (Number(target.id) === Number(user.id)) {
+      return sendJson(res, 200, { success: false, err: { message: '不能关注自己' } })
+    }
+    setWatch(db, user.id, target.id, true)
+    return sendJson(res, 200, { success: true })
+  }
+
+  const admin = createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensureWatchForUser })
+
+  function handleChatUsers(req, res, viewer) {    const rows = db.prepare('SELECT * FROM users ORDER BY id ASC').all()
+    const users = rows.map((u) => ({ ...formatUser(u), ...watchFlags(db, viewer?.id, u.id) }))
     return sendJson(res, 200, { success: true, users })
   }
 
   function handleChatInfo(req, res, user) {
     const allUsers = db.prepare('SELECT * FROM users ORDER BY id ASC').all()
-    const friends = allUsers.map((u) => ({
-      ...formatUser(u),
-      watchee: true,
-      watcher: true,
-    }))
+    const friends = allUsers
+      .filter((u) => u.id !== user.id)
+      .map((u) => ({
+        ...formatUser(u),
+        ...watchFlags(db, user.id, u.id),
+      }))
     const tok = computeTokenState(user.id)
     return sendJson(res, 200, {
       success: true,
@@ -583,6 +601,13 @@ export function createChatServer(customConfig = {}) {
         const body = await readJsonBody(req)
         return handleLogin(req, res, body)
       }
+      // 管理后台：页面与 /api/admin/* 自带鉴权（要求登录用户 is_admin）
+      if ((p === '/admin' || p === '/admin/') && req.method === 'GET') {
+        return admin.handlePage(req, res)
+      }
+      if (p.startsWith('/api/admin/')) {
+        return admin.handleApi(req, res, url)
+      }
       if (p === '/logout' && (req.method === 'GET' || req.method === 'POST')) {
         return handleLogout(req, res)
       }
@@ -607,7 +632,12 @@ export function createChatServer(customConfig = {}) {
       }
 
       if (p === '/chat/info' && req.method === 'GET') return handleChatInfo(req, res, user)
-      if (p === '/chat/users' && req.method === 'GET') return handleChatUsers(req, res)
+      if (p === '/chat/users' && req.method === 'GET') return handleChatUsers(req, res, user)
+      // 加关注：客户端 `POST /user/:uid/friend/json`，body.q 是目标用户的 uid 或用户名
+      if (/^\/user\/\d+\/friend\/json$/.test(p) && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        return handleAddFriend(req, res, user, body)
+      }
       if (p === '/chat/chat' && req.method === 'GET') return handleChatGet(req, res, user, url)
       if (p === '/chat/chat' && req.method === 'POST') {
         const body = await readJsonBody(req)

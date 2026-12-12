@@ -59,7 +59,10 @@ try {
   assert.equal(usersResp.users[0].username, 'alice')
   assert.equal(info.limit.token_count, 100)
   assert.equal(info.limit.file_limit, 10 * 1024 * 1024)
-  assert.equal(info.friends.length, 2)
+  assert.equal(info.friends.length, 1)
+  assert.equal(info.friends[0].username, 'bob')
+  assert.equal(info.friends[0].watchee, false)
+  assert.equal(info.friends[0].watcher, false)
   assert.equal(info.groups.length, 1)
 
   // 5) 发消息 + 拉消息 + target-times
@@ -104,6 +107,112 @@ try {
   const cat = await (await fetch(`${base}/api/tools/catalog`)).json()
   assert.equal(cat.success, true)
   assert.deepEqual(cat.items, [])
+
+  // 8) 管理后台：鉴权边界
+  assert.equal((await fetch(`${base}/api/admin/me`)).status, 401)
+  const bobLogin = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'bob', password: clientHashPassword('pass2') }),
+  })
+  const bobCookie = bobLogin.headers.get('set-cookie').split(';')[0]
+  assert.equal((await fetch(`${base}/api/admin/me`, { headers: { Cookie: bobCookie } })).status, 403)
+  assert.equal((await fetch(`${base}/api/admin/stats`, { headers: { Cookie: bobCookie } })).status, 403)
+  const badPw = await fetch(`${base}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: 'wrong-password' }),
+  })
+  assert.equal(badPw.status, 401)
+
+  // 9) 管理后台：登录与读接口
+  const admLogin = await fetch(`${base}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: 'pass1' }),
+  })
+  assert.equal(admLogin.status, 200)
+  const adm = admLogin.headers.get('set-cookie').split(';')[0]
+  const ah = { Cookie: adm, 'Content-Type': 'application/json' }
+  const me = await (await fetch(`${base}/api/admin/me`, { headers: ah })).json()
+  assert.equal(me.user.username, 'alice')
+  const stats = await (await fetch(`${base}/api/admin/stats`, { headers: ah })).json()
+  assert.equal(stats.stats.users, 2)
+  assert.equal(stats.stats.groups, 1)
+  const page = await (await fetch(`${base}/api/admin/users?page=1&limit=10`, { headers: ah })).json()
+  assert.equal(page.total, 2)
+
+  // 10) 管理后台：建用户 + 关注边增删 + 用户详情
+  const created = await (await fetch(`${base}/api/admin/users`, {
+    method: 'POST',
+    headers: ah,
+    body: JSON.stringify({ username: 'carol', password: 'carol123', nickname: 'Carol' }),
+  })).json()
+  assert.equal(created.success, true)
+  const carol = created.id
+  // 新建用户会与现有用户补成互关：carol↔alice、carol↔bob 共 4 条
+  const seeded = await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()
+  assert.equal(seeded.edges.length, 4)
+  const addEdge = await (await fetch(`${base}/api/admin/watches`, {
+    method: 'POST',
+    headers: ah,
+    body: JSON.stringify({ watcher: u1, watchee: carol, enabled: true }),
+  })).json()
+  assert.equal(addEdge.success, true)
+  const edges = await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()
+  assert.equal(edges.edges.length, 4)
+  assert.ok(edges.edges.some((e) => e.watcher_id === u1 && e.watchee_id === carol && e.watchee_name === 'carol'))
+  const carolChat = await (await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'carol', password: clientHashPassword('carol123') }),
+  })).json()
+  assert.equal(carolChat.error_code, 1)
+  const dropEdge = await (await fetch(`${base}/api/admin/watches`, {
+    method: 'POST',
+    headers: ah,
+    body: JSON.stringify({ watcher: u1, watchee: carol, enabled: false }),
+  })).json()
+  assert.equal(dropEdge.success, true)
+  assert.equal((await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()).edges.length, 3)
+  const detail = await (await fetch(`${base}/api/admin/users/${carol}`, { headers: ah })).json()
+  assert.equal(detail.user.username, 'carol')
+
+  // 11) 管理后台：封禁 / 重置密码 / 删除 / 审计
+  const ban = await (await fetch(`${base}/api/admin/users/${carol}/ban`, {
+    method: 'POST', headers: ah, body: JSON.stringify({ until: Math.floor(Date.now() / 1000) + 3600 }),
+  })).json()
+  assert.equal(ban.success, true)
+  assert.equal((await (await fetch(`${base}/api/admin/users/${carol}`, { headers: ah })).json()).user.banned, true)
+  const pwd = await (await fetch(`${base}/api/admin/users/${carol}/password`, {
+    method: 'POST', headers: ah, body: JSON.stringify({ password: 'carol456' }),
+  })).json()
+  assert.equal(pwd.success, true)
+  const newLogin = await (await fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'carol', password: clientHashPassword('carol456') }),
+  })).json()
+  assert.equal(newLogin.error_code, 1)
+  const oldLogin = await (await fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'carol', password: clientHashPassword('carol123') }),
+  })).json()
+  assert.notEqual(oldLogin.error_code, 1)
+  const del = await (await fetch(`${base}/api/admin/users/${carol}/delete`, {
+    method: 'POST', headers: ah, body: JSON.stringify({ purge: true }),
+  })).json()
+  assert.equal(del.success, true)
+  assert.equal((await (await fetch(`${base}/api/admin/users?page=1&limit=10`, { headers: ah })).json()).total, 2)
+  const logs = await (await fetch(`${base}/api/admin/logs?limit=50`, { headers: ah })).json()
+  const actions = logs.logs.map((l) => l.action)
+  for (const a of ['user.create', 'watch.add', 'watch.remove', 'user.ban', 'user.password', 'user.delete']) {
+    assert.ok(actions.includes(a), `审计缺少 ${a}`)
+  }
+
+  // 12) 畸形请求体不应打挂服务
+  const broken = await fetch(`${base}/api/admin/users`, { method: 'POST', headers: ah, body: '{"username":' })
+  assert.equal(broken.status, 400)
+  assert.equal((await fetch(`${base}/healthz`)).status, 200)
 
   console.log('ALL 7fa4-chat-server smoke tests PASSED')
 } finally {

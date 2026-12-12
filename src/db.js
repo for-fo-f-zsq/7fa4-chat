@@ -87,6 +87,25 @@ export function openDatabase(cfg) {
     CREATE INDEX IF NOT EXISTS idx_sessions_user
       ON sessions(user_id);
 
+    CREATE TABLE IF NOT EXISTS watches (
+      watcher_id INTEGER NOT NULL,
+      watchee_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (watcher_id, watchee_id),
+      FOREIGN KEY (watcher_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (watchee_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id INTEGER NOT NULL,
+      actor_name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS notices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
@@ -163,4 +182,55 @@ export function ensureDefaultGroup(db) {
     addMember.run(gid, u.id, u.is_admin ? 2 : 0)
   }
   return gid
+}
+
+/**
+ * 关注关系：watcher_id 关注 watchee_id。
+ * 客户端语义：`watchee` = 我关注了对方，`watcher` = 对方关注了我（互关才允许私聊）。
+ * 默认全互关，保持老行为；管理员可在后台关掉任意一条边。
+ */
+export function ensureWatches(db) {
+  const count = db.prepare('SELECT COUNT(*) AS n FROM watches').get()
+  if (Number(count?.n || 0) > 0) return
+  seedAllWatches(db)
+}
+
+export function seedAllWatches(db) {
+  const now = Math.floor(Date.now() / 1000)
+  const users = db.prepare('SELECT id FROM users ORDER BY id ASC').all()
+  const insert = db.prepare('INSERT OR IGNORE INTO watches (watcher_id, watchee_id, created_at) VALUES (?, ?, ?)')
+  for (const a of users) {
+    for (const b of users) {
+      if (a.id === b.id) continue
+      insert.run(a.id, b.id, now)
+    }
+  }
+}
+
+/** 新用户入场时与所有人互相关注（等价于既有部署的默认行为）。 */
+export function ensureWatchForUser(db, userId) {
+  const now = Math.floor(Date.now() / 1000)
+  const others = db.prepare('SELECT id FROM users WHERE id <> ?').all(userId)
+  const insert = db.prepare('INSERT OR IGNORE INTO watches (watcher_id, watchee_id, created_at) VALUES (?, ?, ?)')
+  for (const o of others) {
+    insert.run(userId, o.id, now)
+    insert.run(o.id, userId, now)
+  }
+}
+
+export function setWatch(db, watcherId, watcheeId, enabled) {
+  if (enabled) {
+    db.prepare('INSERT OR IGNORE INTO watches (watcher_id, watchee_id, created_at) VALUES (?, ?, ?)')
+      .run(watcherId, watcheeId, Math.floor(Date.now() / 1000))
+  } else {
+    db.prepare('DELETE FROM watches WHERE watcher_id = ? AND watchee_id = ?').run(watcherId, watcheeId)
+  }
+}
+
+/** 返回 { watchee, watcher } 两个布尔量，供 /chat/info 与 /chat/users 按查看者展开。 */
+export function watchFlags(db, viewerId, targetId) {
+  if (!viewerId || !targetId || viewerId === targetId) return { watchee: false, watcher: false }
+  const watched = !!db.prepare('SELECT 1 FROM watches WHERE watcher_id = ? AND watchee_id = ?').get(viewerId, targetId)
+  const watching = !!db.prepare('SELECT 1 FROM watches WHERE watcher_id = ? AND watchee_id = ?').get(targetId, viewerId)
+  return { watchee: watched, watcher: watching }
 }

@@ -1,4 +1,4 @@
-// HTTP 请求/响应与简单文件工具（零依赖）
+﻿// HTTP 请求/响应与简单文件工具（零依赖）
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -50,7 +50,7 @@ export function readBodyBuffer(req, maxBytes) {
 
 export async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   const buf = await readBodyBuffer(req, maxBytes)
-  const raw = buf.toString('utf8').trim()
+  const raw = buf.toString('utf8').replace(/^﻿/, '').trim()
   if (!raw) return {}
   const ct = String(req.headers['content-type'] || '').toLowerCase()
   if (ct.includes('application/x-www-form-urlencoded') || (!raw.startsWith('{') && !raw.startsWith('[') && raw.includes('='))) {

@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex,nofollow" />
+<title>7FA4 Chat 管理后台</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0e14;
+    --panel: #121722;
+    --panel-2: #161d2b;
+    --line: #232c3d;
+    --ink: #e6ecf5;
+    --ink-2: #9aa7bd;
+    --ink-3: #64718a;
+    --accent: #4da3ff;
+    --danger: #ff6b6b;
+    --ok: #3ddc97;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { border-color: #35507a; }
+  button.primary { background: #1b4f8a; border-color: #2f6aa8; }
+  button.danger { background: #4a1b22; border-color: #7a2b34; color: #ffd7d7; }
+  button.ghost { background: transparent; }
+  input, select, textarea {
+    background: #0d121b; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: #35507a; }
+  .hidden { display: none !important; }
+
+  #login { max-width: 340px; margin: 12vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px; }
+  #login h1 { margin: 0 0 4px; font-size: 19px; }
+  #login p { margin: 0 0 20px; color: var(--ink-3); font-size: 12.5px; }
+  #login label { display: block; font-size: 12.5px; color: var(--ink-2); margin: 12px 0 6px; }
+  #login input { width: 100%; }
+  #login button { width: 100%; margin-top: 18px; }
+
+  header {
+    display: flex; align-items: center; gap: 18px; padding: 12px 22px;
+    border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5;
+  }
+  header .brand { font-weight: 650; letter-spacing: .3px; }
+  header nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  header nav button { border-color: transparent; background: transparent; color: var(--ink-2); padding: 5px 11px; }
+  header nav button.active { background: #1a2434; color: var(--ink); border-color: var(--line); }
+  header .who { margin-left: auto; color: var(--ink-3); font-size: 12.5px; display: flex; align-items: center; gap: 10px; }
+
+  main { padding: 20px 22px 60px; max-width: 1280px; }
+  h2 { font-size: 15px; margin: 0 0 14px; color: var(--ink); font-weight: 600; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .toolbar .spacer { flex: 1; }
+  .grid { display: grid; gap: 12px; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card .k { color: var(--ink-3); font-size: 12px; }
+  .card .v { font-size: 22px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 11px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
+  th { background: #0f1520; color: var(--ink-2); font-weight: 600; font-size: 12px; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: #131a26; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--ink-3); font-size: 12px; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11.5px; border: 1px solid var(--line); color: var(--ink-2); }
+  .tag.admin { border-color: #2f6aa8; color: #9ccbff; }
+  .tag.banned { border-color: #7a2b34; color: #ffb3b3; }
+
+  #detail { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw); background: var(--panel);
+    border-left: 1px solid var(--line); box-shadow: -20px 0 40px rgba(0,0,0,.35); overflow: auto; padding: 20px; z-index: 20; }
+  #detail h3 { margin: 0 0 4px; font-size: 16px; }
+  #detail .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; }
+  #detail .fields label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
+  #detail .fields label.wide { grid-column: 1 / -1; }
+  #detail section { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  #detail section h4 { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+  .list .item { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; }
+  .list .item:hover { background: #131a26; }
+  .list .item .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  pre.msg { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--ink-2); }
+  #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #1b2433; border: 1px solid var(--line);
+    padding: 9px 16px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .18s; pointer-events: none; z-index: 40; }
+  #toast.show { opacity: 1; }
+  #toast.err { border-color: #7a2b34; color: #ffc9c9; }
+</style>
+</head>
+<body>
+
+<div id="login" class="hidden">
+  <h1>7FA4 Chat 管理后台</h1>
+  <p>仅管理员可登录，会话与聊天客户端共用。</p>
+  <form id="loginForm">
+    <label>用户名</label>
+    <input id="lgUser" autocomplete="username" required />
+    <label>密码</label>
+    <input id="lgPass" type="password" autocomplete="current-password" required />
+    <button class="primary" type="submit">登录</button>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <span class="brand">7FA4 Chat · 管理后台</span>
+    <nav id="tabs">
+      <button data-tab="stats" class="active">概览</button>
+      <button data-tab="users">用户</button>
+      <button data-tab="watches">关注</button>
+      <button data-tab="groups">群</button>
+      <button data-tab="messages">消息</button>
+      <button data-tab="files">文件</button>
+      <button data-tab="notices">公告</button>
+      <button data-tab="logs">审计</button>
+    </nav>
+    <span class="who"><span id="who"></span><button class="ghost" id="logout">退出</button></span>
+  </header>
+  <main id="view"></main>
+</div>
+
+<div id="detail" class="hidden"></div>
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var state = { me: null, tab: 'stats', usersPage: 1, usersQuery: '', detailId: null };
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      if (k === 'text') node.textContent = attrs[k];
+      else if (k === 'html') node.innerHTML = attrs[k];
+      else if (k.slice(0, 2) === 'on') node.addEventListener(k.slice(2), attrs[k]);
+      else if (attrs[k] !== null && attrs[k] !== undefined) node.setAttribute(k, attrs[k]);
+    }
+    (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+    return node;
+  }
+  function fmtTime(sec) {
+    if (!sec) return '—';
+    var d = new Date(sec * 1000);
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    var u = ['KB', 'MB', 'GB'], i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return n.toFixed(n >= 10 ? 1 : 2) + ' ' + u[i];
+  }
+  var toastTimer = null;
+  function toast(text, isErr) {
+    var t = $('#toast');
+    t.textContent = text;
+    t.className = 'show' + (isErr ? ' err' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = ''; }, 2600);
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    var init = { method: opts.method || 'GET', credentials: 'same-origin', headers: {} };
+    if (opts.body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch('/api/admin' + path, init).then(function (res) {
+      if (res.status === 401) { showLogin(); throw new Error('未登录'); }
+      return res.json().catch(function () { return { success: false, error: 'HTTP ' + res.status }; });
+    }).then(function (data) {
+      if (!data.success) throw new Error(data.error || '请求失败');
+      return data;
+    });
+  }
+
+  function showLogin() {
+    $('#app').classList.add('hidden');
+    $('#detail').classList.add('hidden');
+    $('#login').classList.remove('hidden');
+  }
+  function showApp() {
+    $('#login').classList.add('hidden');
+    $('#app').classList.remove('hidden');
+  }
+
+  // ===== 登录 =====
+  $('#loginForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    api('/login', { method: 'POST', body: { username: $('#lgUser').value.trim(), password: $('#lgPass').value } })
+      .then(function () { boot(); })
+      .catch(function (err) { toast(err.message, true); });
+  });
+  $('#logout').addEventListener('click', function () {
+    api('/logout', { method: 'POST' }).catch(function () {}).then(showLogin);
+  });
+
+  // ===== 分页 =====
+  function render() {
+    var v = $('#view');
+    v.innerHTML = '';
+    ({ stats: renderStats, users: renderUsers, watches: renderWatches, groups: renderGroups,
+       messages: renderMessages, files: renderFiles, notices: renderNotices, logs: renderLogs })[state.tab](v);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
+    btn.addEventListener('click', function () {
+      state.tab = btn.dataset.tab;
+      Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('active', b === btn); });
+      $('#detail').classList.add('hidden');
+      render();
+    });
+  });
+
+  function renderStats(v) {
+    api('/stats').then(function (d) {
+      var s = d.stats;
+      var items = [
+        ['用户', s.users], ['管理员', s.admins], ['禁言中', s.banned],
+        ['群', s.groups], ['消息', s.messages], ['近 24h 消息', s.messages24h],
+        ['文件', s.files], ['文件体积', fmtSize(s.filesSize)], ['关注边', s.watches],
+        ['在线会话', s.sessions], ['公告', s.notices]
+      ];
+      var wrap = el('div', { class: 'grid cards' });
+      items.forEach(function (it) {
+        wrap.appendChild(el('div', { class: 'card' }, [
+          el('div', { class: 'k', text: it[0] }),
+          el('div', { class: 'v', text: String(it[1]) })
+        ]));
+      });
+      v.appendChild(wrap);
+      v.appendChild(el('p', { class: 'muted', text: '服务端 ' + d.serverName + '（' + d.serverId + '）· 数据目录见部署配置' }));
+    }).catch(function (err) { v.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  // ===== 用户 =====
+  function renderUsers(v) {
+    var bar = el('div', { class: 'toolbar' });
+    var q = el('input', { placeholder: '搜索用户名 / 昵称 / 姓名 / ID', value: state.usersQuery, style: 'width:260px' });
+    q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { state.usersQuery = q.value.trim(); state.usersPage = 1; render(); } });
+    bar.appendChild(q);
+    bar.appendChild(el('button', { text: '搜索', onclick: function () { state.usersQuery = q.value.trim(); state.usersPage = 1; render(); } }));
+    bar.appendChild(el('span', { class: 'spacer' }));
+    bar.appendChild(el('button', { class: 'primary', text: '新建用户', onclick: openCreateUser }));
+    v.appendChild(bar);
+
+    api('/users?q=' + encodeURIComponent(state.usersQuery) + '&page=' + state.usersPage + '&limit=50').then(function (d) {
+      var table = el('table');
+      var thead = el('tr', null, [
+        el('th', { text: 'ID' }), el('th', { text: '用户名' }), el('th', { text: '昵称' }), el('th', { text: '姓名' }),
+        el('th', { text: '状态' }), el('th', { class: 'num', text: '消息' }), el('th', { class: 'num', text: '文件' }),
+        el('th', { class: 'num', text: '关注/粉丝' }), el('th', { class: 'num', text: '群' }), el('th', { text: '注册' }), el('th', { text: '' })
+      ]);
+      table.appendChild(el('thead', null, [thead]));
+      var tbody = el('tbody');
+      d.users.forEach(function (u) {
+        var tags = [];
+        if (u.is_admin) tags.push(el('span', { class: 'tag admin', text: '管理员' }));
+        if (u.banned) tags.push(el('span', { class: 'tag banned', text: '禁言至 ' + fmtTime(u.ban_chat_time) }));
+        if (!tags.length) tags.push(el('span', { class: 'muted', text: '正常' }));
+        var status = el('td');
+        tags.forEach(function (t) { status.appendChild(t); status.appendChild(document.createTextNode(' ')); });
+        tbody.appendChild(el('tr', null, [
+          el('td', { class: 'num', text: String(u.id) }),
+          el('td', { text: u.username }),
+          el('td', { text: u.nickname || '—' }),
+          el('td', { text: u.real_name || '—' }),
+          status,
+          el('td', { class: 'num', text: String(u.sent) }),
+          el('td', { class: 'num', text: String(u.files) }),
+          el('td', { class: 'num', text: u.watching + ' / ' + u.watched_by }),
+          el('td', { class: 'num', text: String(u.groups) }),
+          el('td', { class: 'muted', text: fmtTime(u.created_at) }),
+          el('td', null, [el('button', { class: 'ghost', text: '管理', onclick: function () { openUser(u.id); } })])
+        ]));
+      });
+      table.appendChild(tbody);
+      v.appendChild(table);
+      var pages = Math.max(1, Math.ceil(d.total / d.limit));
+      var pager = el('div', { class: 'toolbar', style: 'margin-top:12px' });
+      pager.appendChild(el('button', { text: '上一页', onclick: function () { if (state.usersPage > 1) { state.usersPage--; render(); } } }));
+      pager.appendChild(el('span', { class: 'muted', text: '第 ' + d.page + ' / ' + pages + ' 页 · 共 ' + d.total + ' 人' }));
+      pager.appendChild(el('button', { text: '下一页', onclick: function () { if (state.usersPage < pages) { state.usersPage++; render(); } } }));
+      v.appendChild(pager);
+    }).catch(function (err) { v.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  function openCreateUser() {
+    var box = $('#detail');
+    box.classList.remove('hidden');
+    box.innerHTML = '';
+    box.appendChild(el('h3', { text: '新建用户' }));
+    var form = el('form', { class: 'grid' });
+    var fields = [
+      ['username', '用户名'], ['password', '密码'], ['nickname', '昵称'], ['real_name', '姓名'],
+      ['email', '邮箱'], ['school', '学校'], ['grade_class', '班级'], ['graduate_year', '届'], ['seat', '座位']
+    ];
+    var inputs = {};
+    fields.forEach(function (f) {
+      var input = el('input', f[0] === 'password' ? { type: 'password' } : {});
+      inputs[f[0]] = input;
+      form.appendChild(el('label', { style: 'display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--ink-2)' }, [document.createTextNode(f[1]), input]));
+    });
+    var isAdmin = el('input', { type: 'checkbox' });
+    form.appendChild(el('label', { style: 'display:flex;gap:8px;align-items:center;font-size:12.5px' }, [isAdmin, document.createTextNode('设为管理员')]));
+    var row = el('div', { class: 'row' });
+    row.appendChild(el('button', { class: 'primary', type: 'submit', text: '创建' }));
+    row.appendChild(el('button', { class: 'ghost', type: 'button', text: '关闭', onclick: function () { box.classList.add('hidden'); } }));
+    form.appendChild(row);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var body = {};
+      fields.forEach(function (f) { body[f[0]] = inputs[f[0]].value.trim(); });
+      body.is_admin = isAdmin.checked;
+      api('/users', { method: 'POST', body: body }).then(function () { toast('已创建'); box.classList.add('hidden'); render(); })
+        .catch(function (err) { toast(err.message, true); });
+    });
+    box.appendChild(form);
+  }
+
+  function openUser(id) {
+    state.detailId = id;
+    var box = $('#detail');
+    box.classList.remove('hidden');
+    box.innerHTML = '<p class="muted">加载中…</p>';
+    api('/users/' + id).then(function (d) {
+      var u = d.user;
+      box.innerHTML = '';
+      box.appendChild(el('h3', { text: u.username + ' · #' + u.id }));
+      box.appendChild(el('div', { class: 'muted', text: '注册 ' + fmtTime(u.created_at) + ' · 消息 ' + u.sent + ' · 文件 ' + u.files + '（' + fmtSize(u.files_size) + '）· 会话 ' + u.sessions }));
+      var closeBtn = el('button', { class: 'ghost', text: '关闭', style: 'position:absolute;right:14px;top:14px', onclick: function () { box.classList.add('hidden'); } });
+      box.appendChild(closeBtn);
+
+      var form = el('form', { class: 'fields' });
+      var inputs = {};
+      function field(name, label, value, wide) {
+        var input = el('input', { value: value === null || value === undefined ? '' : String(value) });
+        inputs[name] = input;
+        form.appendChild(el('label', { class: wide ? 'wide' : '' }, [document.createTextNode(label), input]));
+      }
+      field('username', '用户名', u.username);
+      field('nickname', '昵称', u.nickname);
+      field('real_name', '姓名', u.real_name);
+      field('email', '邮箱', u.email);
+      field('school', '学校', u.school);
+      field('grade_class', '班级', u.grade_class);
+      field('graduate_year', '届', u.graduate_year);
+      field('seat', '座位', u.seat);
+      box.appendChild(form);
+      box.appendChild(el('div', { class: 'row' }, [
+        el('button', { class: 'primary', text: '保存资料', onclick: function () {
+          var body = {};
+          Object.keys(inputs).forEach(function (k) { body[k] = inputs[k].value.trim(); });
+          body.graduate_year = Number(body.graduate_year) || 0;
+          api('/users/' + id, { method: 'POST', body: body }).then(function () { toast('已保存'); render(); }).catch(function (err) { toast(err.message, true); });
+        } }),
+        el('button', { text: u.is_admin ? '取消管理员' : '设为管理员', onclick: function () {
+          api('/users/' + id, { method: 'POST', body: { is_admin: !u.is_admin } }).then(function () { toast('已更新'); openUser(id); render(); }).catch(function (err) { toast(err.message, true); });
+        } }),
+        el('button', { text: '重置密码', onclick: function () { resetPassword(id); } }),
+        el('button', { class: u.banned ? '' : 'danger', text: u.banned ? '解除禁言' : '禁言 1 天', onclick: function () {
+          var until = u.banned ? 0 : Math.floor(Date.now() / 1000) + 86400;
+          api('/users/' + id + '/ban', { method: 'POST', body: { until: until } }).then(function () { toast(u.banned ? '已解除' : '已禁言'); openUser(id); render(); }).catch(function (err) { toast(err.message, true); });
+        } }),
+        el('button', { class: 'danger', text: '删除用户', onclick: function () { deleteUser(id, u.username); } })
+      ]));
+
+      box.appendChild(section('关注（我关注的人）', d.watching, function (w) {
+        var item = el('div', { class: 'item' }, [
+          el('span', { class: 'grow', text: '#' + w.id + ' ' + (w.username || '') }),
+          el('button', { class: 'ghost', text: '取关', onclick: function () {
+            api('/watches', { method: 'POST', body: { watcher: id, watchee: w.id, enabled: false } }).then(function () { toast('已取关'); openUser(id); }).catch(function (err) { toast(err.message, true); });
+          } })
+        ]);
+        return item;
+      }, true));
+      box.appendChild(section('粉丝（关注我的人）', d.watchedBy, function (w) {
+        return el('div', { class: 'item' }, [
+          el('span', { class: 'grow', text: '#' + w.id + ' ' + (w.username || '') }),
+          el('button', { class: 'ghost', text: '移除', onclick: function () {
+            api('/watches', { method: 'POST', body: { watcher: w.id, watchee: id, enabled: false } }).then(function () { toast('已移除'); openUser(id); }).catch(function (err) { toast(err.message, true); });
+          } })
+        ]);
+      }, true));
+      var addWatchRow = el('div', { class: 'row' });
+      var targetInput = el('input', { placeholder: '对方用户 ID', style: 'width:140px' });
+      addWatchRow.appendChild(targetInput);
+      addWatchRow.appendChild(el('button', { text: '让 TA 关注此人', onclick: function () {
+        var t = Number(targetInput.value);
+        if (!t) return toast('请输入用户 ID', true);
+        api('/watches', { method: 'POST', body: { watcher: id, watchee: t, enabled: true } }).then(function () { toast('已添加'); openUser(id); }).catch(function (err) { toast(err.message, true); });
+      } }));
+      box.appendChild(addWatchRow);
+
+      box.appendChild(section('所在群', d.groups, function (g) {
+        return el('div', { class: 'item' }, [el('span', { class: 'grow', text: '#' + g.id + ' ' + g.title + '（' + g.type + '）' })]);
+      }));
+      box.appendChild(section('私聊对象 Top', d.peers, function (p) {
+        return el('div', { class: 'item' }, [el('span', { class: 'grow', text: '#' + p.peer_id + ' · ' + p.n + ' 条' })]);
+      }));
+      box.appendChild(section('最近消息', d.messages, function (m) {
+        return el('div', { class: 'item' }, [
+          el('span', { class: 'grow', text: fmtTime(m.send_time) + ' → ' + m.receiver_type + ':' + m.receiver_id }),
+          el('button', { class: 'ghost', text: '删除', onclick: function () {
+            api('/messages/' + m.id + '/delete', { method: 'POST' }).then(function () { toast('已删除'); openUser(id); }).catch(function (err) { toast(err.message, true); });
+          } })
+        ]);
+      }));
+    }).catch(function (err) { box.innerHTML = ''; box.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  function section(title, items, renderItem, nested) {
+    var s = el('section');
+    s.appendChild(el('h4', { text: title }));
+    var list = el('div', { class: 'list' });
+    if (!items || !items.length) list.appendChild(el('p', { class: 'muted', text: '无' }));
+    else items.forEach(function (it) { list.appendChild(renderItem(it)); });
+    s.appendChild(list);
+    return s;
+  }
+
+  function resetPassword(id) {
+    var pwd = prompt('输入新密码（至少 6 位）');
+    if (!pwd) return;
+    api('/users/' + id + '/password', { method: 'POST', body: { password: pwd } })
+      .then(function () { toast('密码已重置，该用户所有会话已失效'); })
+      .catch(function (err) { toast(err.message, true); });
+  }
+
+  function deleteUser(id, username) {
+    if (!confirm('删除用户 ' + username + ' ？其群成员与关注关系会一并清理。')) return;
+    var purge = confirm('是否同时删除 TA 发送的消息与上传的文件？\n确定 = 清空；取消 = 保留。');
+    api('/users/' + id + '/delete', { method: 'POST', body: { purge: purge } })
+      .then(function () { toast('已删除'); $('#detail').classList.add('hidden'); render(); })
+      .catch(function (err) { toast(err.message, true); });
+  }
+
+  // ===== 关注 =====
+  function renderWatches(v) {
+    var bar = el('div', { class: 'toolbar' });
+    var uidInput = el('input', { placeholder: '按用户 ID 过滤（空 = 全部）', style: 'width:240px' });
+    bar.appendChild(uidInput);
+    bar.appendChild(el('button', { text: '筛选', onclick: function () { loadWatches(v, uidInput.value.trim()); } }));
+    bar.appendChild(el('span', { class: 'spacer' }));
+    bar.appendChild(el('button', { text: '补齐全员互关', onclick: function () {
+      if (!confirm('把缺失的关注边补成「所有人互相关注」？')) return;
+      api('/watches/seed', { method: 'POST' }).then(function (d) { toast('补齐 ' + d.added + ' 条'); render(); }).catch(function (err) { toast(err.message, true); });
+    } }));
+    v.appendChild(bar);
+    var addRow = el('div', { class: 'toolbar' });
+    var watcherInput = el('input', { placeholder: '关注者 ID', style: 'width:120px' });
+    var watcheeInput = el('input', { placeholder: '被关注者 ID', style: 'width:130px' });
+    addRow.appendChild(watcherInput); addRow.appendChild(el('span', { class: 'muted', text: '关注' })); addRow.appendChild(watcheeInput);
+    addRow.appendChild(el('button', { class: 'primary', text: '添加', onclick: function () {
+      api('/watches', { method: 'POST', body: { watcher: Number(watcherInput.value), watchee: Number(watcheeInput.value), enabled: true } })
+        .then(function () { toast('已添加'); loadWatches(v, uidInput.value.trim()); })
+        .catch(function (err) { toast(err.message, true); });
+    } }));
+    v.appendChild(addRow);
+    loadWatches(v, '');
+  }
+
+  function loadWatches(v, userId) {
+    api('/watches' + (userId ? '?userId=' + encodeURIComponent(userId) : '')).then(function (d) {
+      var table = el('table');
+      table.appendChild(el('thead', null, [el('tr', null, [
+        el('th', { text: '关注者' }), el('th', { text: '被关注者' }), el('th', { text: '建立时间' }), el('th')
+      ])]));
+      var tbody = el('tbody');
+      d.edges.forEach(function (e) {
+        tbody.appendChild(el('tr', null, [
+          el('td', { text: '#' + e.watcher_id + ' ' + (e.watcher_name || '') }),
+          el('td', { text: '#' + e.watchee_id + ' ' + (e.watchee_name || '') }),
+          el('td', { class: 'muted', text: fmtTime(e.created_at) }),
+          el('td', null, [el('button', { class: 'danger', text: '删除', onclick: function () {
+            api('/watches', { method: 'POST', body: { watcher: e.watcher_id, watchee: e.watchee_id, enabled: false } })
+              .then(function () { toast('已删除'); loadWatches(v, userId); })
+              .catch(function (err) { toast(err.message, true); });
+          } })])
+        ]));
+      });
+      table.appendChild(tbody);
+      var old = v.querySelector('table');
+      if (old) old.remove();
+      v.appendChild(table);
+      v.appendChild(el('p', { class: 'muted', text: '共 ' + d.edges.length + ' 条 · 双向都存在才算互关，客户端私聊要求对方也关注你' }));
+    }).catch(function (err) { toast(err.message, true); });
+  }
+
+  // ===== 群 =====
+  function renderGroups(v) {
+    var bar = el('div', { class: 'toolbar' });
+    var titleInput = el('input', { placeholder: '新群名称', style: 'width:200px' });
+    bar.appendChild(titleInput);
+    bar.appendChild(el('button', { class: 'primary', text: '新建群', onclick: function () {
+      api('/groups', { method: 'POST', body: { title: titleInput.value.trim() || '新群' } })
+        .then(function () { toast('已创建'); render(); }).catch(function (err) { toast(err.message, true); });
+    } }));
+    v.appendChild(bar);
+    api('/groups').then(function (d) {
+      var table = el('table');
+      table.appendChild(el('thead', null, [el('tr', null, [
+        el('th', { text: 'ID' }), el('th', { text: '名称' }), el('th', { class: 'num', text: '成员' }), el('th', { class: 'num', text: '消息' }),
+        el('th', { text: '全员禁言' }), el('th', { text: '创建' }), el('th')
+      ])]));
+      var tbody = el('tbody');
+      d.groups.forEach(function (g) {
+        tbody.appendChild(el('tr', null, [
+          el('td', { class: 'num', text: '#' + g.id }),
+          el('td', { text: g.title }),
+          el('td', { class: 'num', text: String(g.members) }),
+          el('td', { class: 'num', text: String(g.messages) }),
+          el('td', { text: g.mute ? '是' : '否' }),
+          el('td', { class: 'muted', text: fmtTime(g.created_at) }),
+          el('td', null, [el('button', { class: 'ghost', text: '管理', onclick: function () { openGroup(g.id); } })])
+        ]));
+      });
+      table.appendChild(tbody);
+      v.appendChild(table);
+    }).catch(function (err) { v.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  function openGroup(gid) {
+    var box = $('#detail');
+    box.classList.remove('hidden');
+    box.innerHTML = '<p class="muted">加载中…</p>';
+    api('/groups/' + gid).then(function (d) {
+      box.innerHTML = '';
+      box.appendChild(el('button', { class: 'ghost', text: '关闭', style: 'position:absolute;right:14px;top:14px', onclick: function () { box.classList.add('hidden'); } }));
+      box.appendChild(el('h3', { text: d.group.title + ' · #' + d.group.id }));
+      var titleInput = el('input', { value: d.group.title, style: 'width:100%' });
+      var muteBox = el('input', { type: 'checkbox' });
+      muteBox.checked = !!d.group.mute;
+      box.appendChild(el('div', { class: 'fields' }, [
+        el('label', { class: 'wide' }, [document.createTextNode('群名称'), titleInput]),
+        el('label', null, [document.createTextNode('全员禁言'), muteBox])
+      ]));
+      box.appendChild(el('div', { class: 'row' }, [
+        el('button', { class: 'primary', text: '保存', onclick: function () {
+          api('/groups/' + gid, { method: 'POST', body: { title: titleInput.value.trim(), mute: muteBox.checked } })
+            .then(function () { toast('已保存'); render(); }).catch(function (err) { toast(err.message, true); });
+        } }),
+        el('button', { class: 'danger', text: '解散群', onclick: function () {
+          if (!confirm('解散 ' + d.group.title + '？历史消息保留，成员关系清空。')) return;
+          api('/groups/' + gid + '/delete', { method: 'POST' }).then(function () { toast('已解散'); box.classList.add('hidden'); render(); }).catch(function (err) { toast(err.message, true); });
+        } })
+      ]));
+      var addRow = el('div', { class: 'row' });
+      var memberInput = el('input', { placeholder: '用户 ID', style: 'width:130px' });
+      var roleSel = el('select');
+      [['0', '成员'], ['1', '管理员'], ['2', '群主']].forEach(function (r) { roleSel.appendChild(el('option', { value: r[0], text: r[1] })); });
+      addRow.appendChild(memberInput); addRow.appendChild(roleSel);
+      addRow.appendChild(el('button', { text: '添加/更新成员', onclick: function () {
+        api('/groups/' + gid + '/members', { method: 'POST', body: { userId: Number(memberInput.value), role: Number(roleSel.value) } })
+          .then(function () { toast('已更新'); openGroup(gid); }).catch(function (err) { toast(err.message, true); });
+      } }));
+      box.appendChild(addRow);
+      box.appendChild(section('成员', d.members, function (m) {
+        return el('div', { class: 'item' }, [
+          el('span', { class: 'grow', text: '#' + m.user_id + ' ' + (m.username || '') + ' · ' + (m.type === 'Owner' ? '群主' : m.type === 'Administrator' ? '管理员' : '成员') }),
+          el('button', { class: 'danger', text: '移除', onclick: function () {
+            api('/groups/' + gid + '/members', { method: 'POST', body: { userId: m.user_id, remove: true } })
+              .then(function () { toast('已移除'); openGroup(gid); }).catch(function (err) { toast(err.message, true); });
+          } })
+        ]);
+      }));
+    }).catch(function (err) { box.innerHTML = ''; box.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  // ===== 消息 =====
+  function renderMessages(v) {
+    var bar = el('div', { class: 'toolbar' });
+    var typeSel = el('select');
+    typeSel.appendChild(el('option', { value: 'Group', text: '群消息' }));
+    typeSel.appendChild(el('option', { value: 'User', text: '私聊消息' }));
+    var targetInput = el('input', { placeholder: '会话 ID（群 ID 或用户 ID）', style: 'width:200px' });
+    var qInput = el('input', { placeholder: '内容关键词', style: 'width:200px' });
+    bar.appendChild(typeSel); bar.appendChild(targetInput); bar.appendChild(qInput);
+    bar.appendChild(el('button', { text: '查询', onclick: function () { loadMessages(v, typeSel.value, targetInput.value.trim(), qInput.value.trim()); } }));
+    bar.appendChild(el('span', { class: 'spacer' }));
+    bar.appendChild(el('button', { class: 'danger', text: '清空该会话', onclick: function () {
+      var t = Number(targetInput.value);
+      if (!t) return toast('先填会话 ID', true);
+      if (!confirm('清空 ' + typeSel.value + ':' + t + ' 的全部消息？不可恢复。')) return;
+      api('/messages/purge', { method: 'POST', body: { type: typeSel.value, target: t } })
+        .then(function (d) { toast('已删除 ' + d.deleted + ' 条'); loadMessages(v, typeSel.value, String(t), qInput.value.trim()); })
+        .catch(function (err) { toast(err.message, true); });
+    } }));
+    v.appendChild(bar);
+    loadMessages(v, 'Group', '', '');
+  }
+
+  function loadMessages(v, type, target, q) {
+    var qs = '/messages?type=' + encodeURIComponent(type) + (target ? '&target=' + encodeURIComponent(target) : '') + (q ? '&q=' + encodeURIComponent(q) : '') + '&limit=100';
+    api(qs).then(function (d) {
+      var table = el('table');
+      table.appendChild(el('thead', null, [el('tr', null, [
+        el('th', { text: 'ID' }), el('th', { text: '发送者' }), el('th', { text: '接收' }), el('th', { text: '时间' }), el('th', { text: '内容' }), el('th')
+      ])]));
+      var tbody = el('tbody');
+      d.messages.forEach(function (m) {
+        tbody.appendChild(el('tr', null, [
+          el('td', { class: 'num', text: String(m.id) }),
+          el('td', { text: (m.username || '#' + m.sender_id) }),
+          el('td', { text: m.receiver_type + ':' + m.receiver_id }),
+          el('td', { class: 'muted', text: fmtTime(m.send_time) }),
+          el('td', null, [el('pre', { class: 'msg', text: String(m.content || '').slice(0, 300) })]),
+          el('td', null, [el('button', { class: 'danger', text: '删除', onclick: function () {
+            api('/messages/' + m.id + '/delete', { method: 'POST' }).then(function () { toast('已删除'); loadMessages(v, type, target, q); }).catch(function (err) { toast(err.message, true); });
+          } })])
+        ]));
+      });
+      table.appendChild(tbody);
+      var old = v.querySelector('table');
+      if (old) old.remove();
+      v.appendChild(table);
+      v.appendChild(el('p', { class: 'muted', text: '最近 ' + d.messages.length + ' 条' }));
+    }).catch(function (err) { toast(err.message, true); });
+  }
+
+  // ===== 文件 =====
+  function renderFiles(v) {
+    api('/files?limit=200').then(function (d) {
+      var table = el('table');
+      table.appendChild(el('thead', null, [el('tr', null, [
+        el('th', { text: '文件' }), el('th', { class: 'num', text: '大小' }), el('th', { text: '上传者' }), el('th', { text: '会话' }), el('th', { text: '时间' }), el('th')
+      ])]));
+      var tbody = el('tbody');
+      d.files.forEach(function (f) {
+        tbody.appendChild(el('tr', null, [
+          el('td', { text: f.name }),
+          el('td', { class: 'num', text: fmtSize(f.size) }),
+          el('td', { text: f.username || '#' + f.uploader_id }),
+          el('td', { class: 'muted', text: f.receiver_type + ':' + f.receiver_id }),
+          el('td', { class: 'muted', text: fmtTime(f.created_at) }),
+          el('td', null, [el('button', { class: 'danger', text: '删除', onclick: function () {
+            if (!confirm('删除文件 ' + f.name + '？记录与磁盘副本都会删除。')) return;
+            api('/files/' + f.id + '/delete', { method: 'POST' }).then(function () { toast('已删除'); render(); }).catch(function (err) { toast(err.message, true); });
+          } })])
+        ]));
+      });
+      table.appendChild(tbody);
+      v.appendChild(table);
+      v.appendChild(el('p', { class: 'muted', text: '最近 ' + d.files.length + ' 个文件' }));
+    }).catch(function (err) { v.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  // ===== 公告 =====
+  function renderNotices(v) {
+    var form = el('div', { class: 'grid', style: 'max-width:640px' });
+    var titleInput = el('input', { placeholder: '标题' });
+    var contentInput = el('textarea', { rows: '4', placeholder: '正文' });
+    form.appendChild(titleInput); form.appendChild(contentInput);
+    form.appendChild(el('button', { class: 'primary', text: '发布公告', onclick: function () {
+      api('/notices', { method: 'POST', body: { title: titleInput.value.trim(), content: contentInput.value.trim() } })
+        .then(function () { toast('已发布'); render(); }).catch(function (err) { toast(err.message, true); });
+    } }));
+    v.appendChild(form);
+    api('/notices').then(function (d) {
+      var table = el('table');
+      table.appendChild(el('thead', null, [el('tr', null, [el('th', { text: 'ID' }), el('th', { text: '标题' }), el('th', { text: '时间' }), el('th')])]));
+      var tbody = el('tbody');
+      d.notices.forEach(function (n) {
+        tbody.appendChild(el('tr', null, [
+          el('td', { class: 'num', text: String(n.id) }),
+          el('td', { text: n.title }),
+          el('td', { class: 'muted', text: fmtTime(n.created_at) }),
+          el('td', null, [el('button', { class: 'danger', text: '删除', onclick: function () {
+            api('/notices/' + n.id + '/delete', { method: 'POST' }).then(function () { toast('已删除'); render(); }).catch(function (err) { toast(err.message, true); });
+          } })])
+        ]));
+      });
+      table.appendChild(tbody);
+      v.appendChild(table);
+    }).catch(function (err) { v.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  // ===== 审计 =====
+  function renderLogs(v) {
+    api('/logs?limit=300').then(function (d) {
+      var table = el('table');
+      table.appendChild(el('thead', null, [el('tr', null, [
+        el('th', { text: '时间' }), el('th', { text: '操作者' }), el('th', { text: '动作' }), el('th', { text: '对象' }), el('th', { text: '详情' })
+      ])]));
+      var tbody = el('tbody');
+      d.logs.forEach(function (l) {
+        tbody.appendChild(el('tr', null, [
+          el('td', { class: 'muted', text: fmtTime(l.created_at) }),
+          el('td', { text: l.actor_name }),
+          el('td', { text: l.action }),
+          el('td', { class: 'muted', text: l.target }),
+          el('td', null, [el('pre', { class: 'msg', text: l.detail })])
+        ]));
+      });
+      table.appendChild(tbody);
+      v.appendChild(table);
+      v.appendChild(el('p', { class: 'muted', text: '最近 ' + d.logs.length + ' 条' }));
+    }).catch(function (err) { v.appendChild(el('p', { class: 'muted', text: err.message })); });
+  }
+
+  function boot() {
+    api('/me').then(function (d) {
+      state.me = d.user;
+      $('#who').textContent = d.user.username + '（' + d.serverName + '）';
+      showApp();
+      render();
+    }).catch(function () { showLogin(); });
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
