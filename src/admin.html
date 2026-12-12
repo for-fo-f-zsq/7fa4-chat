@@ -2086,26 +2086,10 @@ try {
       el('button', { type: 'button', text: '查询', onclick: run }),
       el('span', { class: 'spacer' }),
       el('button', { type: 'button', class: 'danger', onclick: function () {
-        if (typeSel.value === 'All') {
-          typeSel.focus();
-          return toast('请先选择「群消息」或「私聊消息」再清空会话', true);
-        }
-        var t = Number(targetInput.value);
-        if (!t) {
-          targetInput.focus();
-          return toast('请先填写会话 ID（群 ID 或用户 ID）', true);
-        }
-        openConfirm({
-          title: '清空会话消息',
-          message: '即将永久删除 ' + (typeSel.value === 'Group' ? '群消息' : '私聊消息') + ' ' + typeSel.value + ':' + t + ' 的全部历史消息，操作不可恢复。',
-          okText: '确认清空',
-          danger: true
-        }).then(function (r) {
-          if (!r) return;
-          api('/messages/purge', { method: 'POST', body: { type: typeSel.value, target: t } })
-            .then(function (d) { toast('已清空 ' + d.deleted + ' 条消息'); run(); })
-            .catch(function (err) { toast(err.message, true); });
-        });
+        var t = Number(targetInput.value) || undefined;
+        api('/messages/purge', { method: 'POST', body: { type: typeSel.value, target: t } })
+          .then(function (d) { toast('已清空 ' + d.deleted + ' 条消息'); run(); })
+          .catch(function (err) { toast(err.message, true); });
       } }, [icon('trash'), el('span', { text: '清空会话' })])
     ]));
     var slot = el('div');

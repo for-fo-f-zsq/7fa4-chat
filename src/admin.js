@@ -502,12 +502,26 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     }
 
     if (p === '/messages/purge' && method === 'POST') {
-      const body = await readJsonBody(req)
-      const type = body.type === 'User' ? 'User' : 'Group'
+      const body = await readJsonBody(req).catch(() => ({}))
+      const rawType = String(body.type || 'All')
       const target = parseId(body.target)
-      if (!target) return sendJson(res, 400, { success: false, error: '缺少 target' })
-      const info = db.prepare('DELETE FROM chats WHERE receiver_type = ? AND receiver_id = ?').run(type, target)
-      log(actor, 'message.purge', `${type.toLowerCase()}:${target}`, `清空会话消息 ${info.changes} 条`)
+      let info
+      if (rawType === 'All' && !target) {
+        info = db.prepare('DELETE FROM chats').run()
+        log(actor, 'message.purge', 'all', `清空全站消息 ${info.changes} 条`)
+      } else if (rawType === 'All' && target) {
+        info = db.prepare('DELETE FROM chats WHERE receiver_id = ?').run(target)
+        log(actor, 'message.purge', `all:${target}`, `清空目标 ${target} 消息 ${info.changes} 条`)
+      } else {
+        const type = rawType === 'User' ? 'User' : 'Group'
+        if (target) {
+          info = db.prepare('DELETE FROM chats WHERE receiver_type = ? AND receiver_id = ?').run(type, target)
+          log(actor, 'message.purge', `${type.toLowerCase()}:${target}`, `清空会话消息 ${info.changes} 条`)
+        } else {
+          info = db.prepare('DELETE FROM chats WHERE receiver_type = ?').run(type)
+          log(actor, 'message.purge', `${type.toLowerCase()}:all`, `清空全部${type === 'User' ? '私聊' : '群'}消息 ${info.changes} 条`)
+        }
+      }
       return sendJson(res, 200, { success: true, deleted: Number(info.changes || 0) })
     }
 
