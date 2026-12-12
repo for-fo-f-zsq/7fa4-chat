@@ -169,8 +169,16 @@ export function createChatServer(customConfig = {}) {
 
   const admin = createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensureWatchForUser })
 
-  function handleChatUsers(req, res, viewer) {    const rows = db.prepare('SELECT * FROM users ORDER BY id ASC').all()
-    const users = rows.map((u) => ({ ...formatUser(u), ...watchFlags(db, viewer?.id, u.id) }))
+  function handleChatUsers(req, res, viewer) {
+    const rows = db.prepare('SELECT * FROM users ORDER BY id ASC').all()
+    const users = rows.map((u) => {
+      const f = formatUser(u)
+      delete f.email
+      delete f.phone
+      delete f.id_card
+      delete f.dorm
+      return { ...f, ...watchFlags(db, viewer?.id, u.id) }
+    })
     return sendJson(res, 200, { success: true, users })
   }
 
@@ -282,7 +290,7 @@ export function createChatServer(customConfig = {}) {
     }
     try {
       const parsed = JSON.parse(content)
-      if (parsed && parsed.type === 'file' && parsed.url && !parsed.data) {
+      if (parsed && parsed.type === 'file' && parsed.url && !String(parsed.data || '').trim()) {
         if (typeof parsed.url !== 'string' || !/^\/api\/files\/[a-f0-9]{32}$/.test(parsed.url)) {
           return sendJson(res, 200, {
             success: false,
