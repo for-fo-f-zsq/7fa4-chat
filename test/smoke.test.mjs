@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createChatServer } from '../src/server.js'
+import { clientHashPassword, hashForStorage } from '../src/auth.js'
+import { ensureDefaultGroup } from '../src/db.js'
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), '7fa4-server-test-'))
+const { server, db, cfg } = createChatServer({
+  port: 0,
+  host: '127.0.0.1',
+  dataDir: tmpDir,
+  dbPath: path.join(tmpDir, 'chat.db'),
+  uploadsDir: path.join(tmpDir, 'uploads'),
+  packagesDir: path.join(tmpDir, 'packages'),
+  secureCookie: false,
+})
+
+const now = Math.floor(Date.now() / 1000)
+const u1 = Number(db.prepare('INSERT INTO users (username, password_hash, nickname, real_name, is_admin, created_at) VALUES (?, ?, ?, ?, 1, ?)')
+  .run('alice', hashForStorage(clientHashPassword('pass1')), 'Alice', 'Alice', now).lastInsertRowid)
+const u2 = Number(db.prepare('INSERT INTO users (username, password_hash, nickname, real_name, is_admin, created_at) VALUES (?, ?, ?, ?, 0, ?)')
+  .run('bob', hashForStorage(clientHashPassword('pass2')), 'Bob', 'Bob', now).lastInsertRowid)
+const gid = ensureDefaultGroup(db)
+db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, type, mute) VALUES (?, ?, 2, 0)').run(gid, u1)
+db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, type, mute) VALUES (?, ?, 0, 0)').run(gid, u2)
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const base = `http://127.0.0.1:${server.address().port}`
+
+try {
+  // 1) healthz
+  const h = await (await fetch(`${base}/healthz`)).json()
+  assert.equal(h.ok, true)
+  assert.equal(h.serverId, 'forfof-chat')
+
+  // 2) 未登录访问 /chat/info → 401
+  assert.equal((await fetch(`${base}/chat/info`)).status, 401)
+
+  // 3) 登录
+  const loginRes = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: clientHashPassword('pass1') }),
+  })
+  const loginJson = await loginRes.json()
+  assert.equal(loginJson.error_code, 1)
+  const cookie = loginRes.headers.get('set-cookie').split(';')[0]
+
+  // 4) /chat/info 返回 server / caps / limit / friends / groups
+  const info = await (await fetch(`${base}/chat/info`, { headers: { Cookie: cookie } })).json()
+  assert.equal(info.success, true)
+  assert.equal(info.server.id, 'forfof-chat')
+  assert.deepEqual(info.caps, ['files', 'users'])
+  const usersResp = await (await fetch(`${base}/chat/users`, { headers: { Cookie: cookie } })).json()
+  assert.equal(usersResp.success, true)
+  assert.equal(usersResp.users.length, 2)
+  assert.equal(usersResp.users[0].username, 'alice')
+  assert.equal(info.limit.token_count, 100)
+  assert.equal(info.limit.file_limit, 10 * 1024 * 1024)
+  assert.equal(info.friends.length, 2)
+  assert.equal(info.groups.length, 1)
+
+  // 5) 发消息 + 拉消息 + target-times
+  const sendJson = await (await fetch(`${base}/chat/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ type: 'group', target_id: gid, content: JSON.stringify({ type: 'text', content: 'hello tc' }) }),
+  })).json()
+  assert.equal(sendJson.success, true)
+  assert.equal(sendJson.remain_token_count, 99)
+
+  const listJson = await (await fetch(`${base}/chat/chat?type=group&target_id=${gid}&take=10`, { headers: { Cookie: cookie } })).json()
+  assert.equal(listJson.success, true)
+  assert.equal(listJson.chats.length, 1)
+
+  const tt = await (await fetch(`${base}/chat/target-times`, { headers: { Cookie: cookie } })).json()
+  assert.equal(tt.success, true)
+  assert.ok(tt.groups[String(gid)] > 0)
+
+  // 6) 上传与下载文件
+  const payload = Buffer.from('binary-test-12345')
+  const upJson = await (await fetch(`${base}/api/files`, {
+    method: 'POST',
+    headers: {
+      Cookie: cookie,
+      'Content-Type': 'text/plain',
+      'X-Target-Type': 'group',
+      'X-Target-Id': String(gid),
+      'X-File-Name': encodeURIComponent('测试.txt'),
+    },
+    body: payload,
+  })).json()
+  assert.equal(upJson.success, true)
+  assert.equal(upJson.size, payload.length)
+  assert.match(upJson.url, /^\/api\/files\/[a-f0-9]{32}$/)
+
+  const dlRes = await fetch(`${base}${upJson.url}`, { headers: { Cookie: cookie } })
+  assert.equal(dlRes.status, 200)
+  assert.deepEqual(Buffer.from(await dlRes.arrayBuffer()), payload)
+
+  // 7) 工具商店目录
+  const cat = await (await fetch(`${base}/api/tools/catalog`)).json()
+  assert.equal(cat.success, true)
+  assert.deepEqual(cat.items, [])
+
+  console.log('ALL 7fa4-chat-server smoke tests PASSED')
+} finally {
+  server.close()
+  db.close()
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+}

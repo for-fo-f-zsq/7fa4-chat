@@ -1,0 +1,15 @@
+{
+  "name": "7fa4-chat-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/smoke.test.mjs",
+    "user:add": "node scripts/manage-users.mjs add",
+    "user:list": "node scripts/manage-users.mjs list"
+  }
+}

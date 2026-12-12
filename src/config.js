@@ -1,0 +1,35 @@
+// 7fa4-chat-server 运行配置（环境变量可覆盖默认值）
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+function envInt(name, fallback) {
+  const n = Number(process.env[name])
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
+}
+
+export function loadConfig() {
+  const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data')
+  return {
+    root: ROOT,
+    host: process.env.HOST || '127.0.0.1',
+    port: envInt('PORT', 8090),
+    serverId: (process.env.SERVER_ID || 'forfof-chat').trim(),
+    serverName: (process.env.SERVER_NAME || 'Forfof Chat').trim(),
+    publicOrigin: (process.env.PUBLIC_ORIGIN || '').replace(/\/+$/, ''),
+    dataDir,
+    dbPath: process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(dataDir, 'chat.db'),
+    uploadsDir: process.env.UPLOADS_DIR ? path.resolve(process.env.UPLOADS_DIR) : path.join(dataDir, 'uploads'),
+    packagesDir: process.env.PACKAGES_DIR ? path.resolve(process.env.PACKAGES_DIR) : path.join(dataDir, 'packages'),
+    // 对齐 oj_web 滑动窗口口径：60s 内最多 100 token
+    tokenCount: envInt('TOKEN_COUNT', 100),
+    timeLimit: envInt('TIME_LIMIT', 60),
+    lengthLimit: envInt('LENGTH_LIMIT', 102400),
+    fileLimit: envInt('FILE_LIMIT', 10 * 1024 * 1024),
+    sessionTtlSec: envInt('SESSION_TTL_SEC', 30 * 24 * 3600),
+    cookieName: process.env.COOKIE_NAME || 'login',
+    secureCookie: process.env.SECURE_COOKIE === '1',
+    caps: ['files', 'users'],
+  }
+}
