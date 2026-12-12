@@ -1,9 +1,12 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, dialog, session, clipboard, safeStorage, protocol, net, shell, Notification, powerMonitor } = require('electron');
+﻿const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, dialog, session, clipboard, safeStorage, protocol, net, shell, Notification, powerMonitor } = require('electron');
 const fs = require('fs').promises;
+const fsSync = require('fs');
 const fsCb = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const nodeNet = require('net');
+const dns = require('dns').promises;
 const express = require('express');
 const { pathToFileURL } = require('url');
 let autoUpdater;
@@ -21,6 +24,16 @@ protocol.registerSchemesAsPrivileged([
 const { createProxyMiddleware } = require('http-proxy-middleware');
 const { UserStore, migrateLegacy, importLegacyData } = require('./storage');
 const { ToolWindowManager } = require('./tool-windows');
+const { registerToolPlatform } = require('./tool-platform');
+const {
+    DEFAULT_OJ_URL,
+    OFFICIAL_SERVER_ID,
+    normalizeServerUrl,
+    resolveProxyTargetBase,
+    deriveServerIdFromUrl,
+    resolveDbFilename,
+} = require('./server-profile');
+let toolPlatform = null;
 
 let mainWindow;
 // 独立工具窗口管理器：提前用 let 声明（null 占位），isAllowedSender 在模块顶层就引用它也不会有 TDZ 问题
@@ -107,9 +120,22 @@ function isMainAppSender(event) {
     return isAllowedSender(event, 'main');
 }
 
-function handleAllowedIpc(channel, targets, handler) {
+async function checkToolPermissionForEvent(event, permission) {
+    if (!permission || !toolWindowManager || !toolWindowManager.isToolWebContents(event.sender)) return null;
+    const toolId = toolWindowManager.getToolIdForSender(event.sender);
+    if (!toolId || !toolPlatform || !(await toolPlatform.hasToolPermission(toolId, permission))) {
+        return { success: false, code: 'permission_denied', error: `缺少权限：${permission}` };
+    }
+    return null;
+}
+
+function handleAllowedIpc(channel, targets, handler, requiredPermission = '') {
     ipcMain.handle(channel, async (event, ...args) => {
         if (!isAllowedSender(event, targets)) return { success: false, error: '未授权的调用来源' };
+        if (requiredPermission) {
+            const denied = await checkToolPermissionForEvent(event, requiredPermission);
+            if (denied) return denied;
+        }
         return handler(event, ...args);
     });
 }
@@ -254,6 +280,22 @@ function disposeEngine() {
 
 // 渲染端唯一 RPC 入口（preload 侧把 {channel,payload} 原样转来）。
 // 返回统一信封：成功 {ok:true,data}，失败 {ok:false,error:{code,message}}；preload 再展开成 resolve/reject。
+/** 主进程侧登录态探测：存在未过期的 OJ 会话 cookie 即视为已登录。
+ *  用于引擎 forceFull 重启的边界检查（P2）：引擎内 forceFull 分支跳过 running 保护，
+ *  若主进程不拦，登出后 restartEngine({forceFull:true}) 会让引擎在无会话下进入 running。 */
+async function hasActiveLoginCookie() {
+    try {
+        const base = resolveProxyTargetBase(currentApiUrl || DEFAULT_OJ_URL);
+        if (!base) return false;
+        const cookies = await session.defaultSession.cookies.get({ url: base });
+        if (!Array.isArray(cookies) || cookies.length === 0) return false;
+        const nowSec = Date.now() / 1000;
+        return cookies.some((cookie) => !cookie.expires || cookie.expires <= 0 || cookie.expires > nowSec);
+    } catch {
+        return false;
+    }
+}
+
 ipcMain.handle('engine:rpc', async (event, envelope) => {
     if (!isAllowedSender(event, 'main')) {
         return { ok: false, error: { code: 'unauthorized', message: '未授权的调用来源' } };
@@ -268,6 +310,10 @@ ipcMain.handle('engine:rpc', async (event, envelope) => {
         return { ok: false, error: { code: 'invalid_args', message: '缺少 RPC method' } };
     }
     const args = payload.args && typeof payload.args === 'object' ? payload.args : {};
+    // P2：forceFull 重启必须带登录态（引擎内 forceFull 分支不做 hasSessionCookie 检查）。
+    if (method === 'oj-start' && args.forceFull === true && !(await hasActiveLoginCookie())) {
+        return { ok: false, error: { code: 'not_logged_in', message: '当前未登录，无法强制重启引擎' } };
+    }
     try {
         const engine = await ensureEngineReady();
         if (!engine) {
@@ -313,7 +359,10 @@ let pendingRestart = false; // 托盘"重启"：flush 完成后 relaunch
 let flushPromise = null;
 let flushResolver = null;
 let isInstallingUpdate = false;
-let currentApiUrl = 'https://jx.7fa4.cn';
+let currentApiUrl = DEFAULT_OJ_URL;
+// 后端自报的 server.id，只用于展示/能力协商；库键始终用 origin 派生值（见 sync-server-id）。
+let reportedServerId = null;
+let currentServerId = OFFICIAL_SERVER_ID;
 let userStore = null; // SQLite 用户数据存储（whenReady 初始化）
 
 function getAppIconPath() {
@@ -484,34 +533,114 @@ function startServer(preferPort) {
         next();
     });
 
+    const proxyTargetBase = resolveProxyTargetBase(currentApiUrl);
     serverApp.use('/api', createProxyMiddleware({
-        target: currentApiUrl + ':8888/api',
+        target: proxyTargetBase + '/api',
         changeOrigin: true
     }));
     serverApp.use('/logout', createProxyMiddleware({
-        target: currentApiUrl + ':8888/logout',
+        target: proxyTargetBase + '/logout',
         changeOrigin: true
     }));
     serverApp.use('/chat', createProxyMiddleware({
-        target: currentApiUrl + ':8888/chat',
+        target: proxyTargetBase + '/chat',
         changeOrigin: true
     }));
     serverApp.use('/user', createProxyMiddleware({
-        target: currentApiUrl + ':8888/user',
+        target: proxyTargetBase + '/user',
         changeOrigin: true
     }));
     serverApp.use('/ranklist', createProxyMiddleware({
-        target: currentApiUrl + ':8888/ranklist',
+        target: proxyTargetBase + '/ranklist',
         changeOrigin: true
     }));
     serverApp.use('/notices', createProxyMiddleware({
-        target: currentApiUrl + ':8888/notices',
+        target: proxyTargetBase + '/notices',
         changeOrigin: true
     }));
     serverApp.use('/notice', createProxyMiddleware({
-        target: currentApiUrl + ':8888/notice',
+        target: proxyTargetBase + '/notice',
         changeOrigin: true
     }));
+
+    const IMAGE_PROXY_MAX_BYTES = 16 * 1024 * 1024;
+    const IMAGE_PROXY_TIMEOUT_MS = 20000;
+    const isPrivateIp = (ip) => {
+        if (!ip) return true;
+        let s = String(ip).trim().toLowerCase();
+        if (s.startsWith('::ffff:')) s = s.slice(7);
+        const ver = nodeNet.isIP(s);
+        if (ver === 4) {
+            const p = s.split('.').map(Number);
+            if (p[0] === 0 || p[0] === 10 || p[0] === 127) return true;
+            if (p[0] === 169 && p[1] === 254) return true;
+            if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
+            if (p[0] === 192 && p[1] === 168) return true;
+            if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true;
+            return false;
+        }
+        if (ver === 6) {
+            if (s === '::1' || s === '::') return true;
+            const first = parseInt(s.split(':')[0] || '0', 16);
+            if ((first & 0xfe00) === 0xfc00) return true;
+            if ((first & 0xffc0) === 0xfe80) return true;
+            return false;
+        }
+        return false;
+    };
+    const isPrivateTargetUrl = async (targetUrl) => {
+        const rawHost = (targetUrl.hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+        if (!rawHost || rawHost === 'localhost' || rawHost.endsWith('.local') || rawHost === '0.0.0.0' || rawHost === '::1') {
+            return true;
+        }
+        if (nodeNet.isIP(rawHost)) return isPrivateIp(rawHost);
+        try {
+            const addrs = await dns.lookup(rawHost, { all: true });
+            if (Array.isArray(addrs) && addrs.some((a) => isPrivateIp(a.address))) return true;
+        } catch { /* DNS failure will fail at fetch */ }
+        return false;
+    };
+    serverApp.get('/image-proxy', async (req, res) => {
+        const raw = typeof req.query.url === 'string' ? req.query.url : '';
+        if (!raw) return res.status(400).type('text/plain').send('missing url');
+        let target;
+        try { target = new URL(raw); } catch {
+            return res.status(400).type('text/plain').send('bad url');
+        }
+        if ((target.protocol !== 'http:' && target.protocol !== 'https:') || await isPrivateTargetUrl(target)) {
+            return res.status(403).type('text/plain').send('forbidden target');
+        }
+        try {
+            const headers = { Accept: 'image/*,*/*;q=0.8' };
+            if (session.defaultSession) {
+                const cookies = await session.defaultSession.cookies.get({ url: target.href }).catch(() => []);
+                if (cookies && cookies.length > 0) {
+                    headers.Cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+                }
+            }
+            const upstream = await net.fetch(target.href, {
+                headers,
+                signal: AbortSignal.timeout(IMAGE_PROXY_TIMEOUT_MS)
+            });
+            const cl = Number(upstream.headers.get('content-length') || 0);
+            if (cl > IMAGE_PROXY_MAX_BYTES) {
+                return res.status(413).type('text/plain').send('image too large');
+            }
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            if (buf.length > IMAGE_PROXY_MAX_BYTES) {
+                return res.status(413).type('text/plain').send('image too large');
+            }
+            res.status(upstream.status);
+            for (const h of ['content-type', 'cache-control', 'etag', 'last-modified']) {
+                const v = upstream.headers.get(h);
+                if (v) res.setHeader(h, v);
+            }
+            res.setHeader('content-length', String(buf.length));
+            return res.send(buf);
+        } catch {
+            return res.status(502).type('text/plain').send('upstream error');
+        }
+    });
 
     const rendererDir = app.isPackaged
         ? path.join(__dirname, '../renderer')
@@ -652,7 +781,8 @@ function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1100,
         height: 830,
-        frame: false,
+        frame: true,
+        autoHideMenuBar: true,
         show: !startHidden,
         icon: iconPath,
         // 无边框窗默认白底：加载/缩放/resize 时会先画一层白再画内容（深色主题下尤其刺眼），
@@ -671,8 +801,24 @@ function createWindow() {
             // 现在恢复默认：窗口不可见时粒子/动效真正停下、轮询降频到 10s，回到前台立刻补一轮。
         }
     });
-    if (process.platform === 'win32' && iconPath && typeof mainWindow.setIcon === 'function') {
-        try { mainWindow.setIcon(iconPath); } catch {}
+    mainWindow.setMenuBarVisibility(false);
+    if (process.platform === 'win32' && iconPath) {
+        try {
+            const winIcon = nativeImage.createFromPath(iconPath);
+            if (!winIcon.isEmpty() && typeof mainWindow.setIcon === 'function') {
+                mainWindow.setIcon(winIcon);
+            }
+        } catch {}
+        if (typeof mainWindow.setAppDetails === 'function') {
+            try {
+                mainWindow.setAppDetails({
+                    appId: 'com.7fa4.chat',
+                    appIconPath: iconPath,
+                    appIconIndex: 0,
+                    relaunchDisplayName: '7FA4 Chat'
+                });
+            } catch {}
+        }
     }
 
     // 统一应用级页面缩放快捷键：Ctrl/Cmd + = / + 放大，Ctrl/Cmd + - 缩小，Ctrl/Cmd + 0 复位
@@ -844,26 +990,35 @@ if (!gotTheLock) {
             // 版本号以 installed.json 为准（版本目录不可变，升级只改 installed.json 指向）；防路径穿越
             protocol.handle('tool', async (request) => {
                 try {
+                    if (!toolPlatform) return new Response('Service Unavailable', { status: 503 });
                     const url = new URL(request.url);
-                    // tool:// 是标准 scheme：id 落在 hostname（会被小写化，安装时已限制小写），其余在 pathname
                     const id = url.hostname;
                     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-                    const installed = await readInstalledMeta(id);
+                    const installed = await toolPlatform.readInstalledMeta(id);
                     if (!installed) return new Response('Not Found', { status: 404 });
-                    const entry = rel || pickToolEntry(installed);
-                    if (!entry) return new Response('Not Found', { status: 404 });
-                    const root = toolVersionDir(id, installed.version);
+                    const entry = rel || toolPlatform.pickToolEntry(installed);
+                    if (!entry || !toolPlatform.isSafeToolRelPath(entry)) return new Response('Not Found', { status: 404 });
+                    if (Array.isArray(installed.files) && installed.files.length > 0) {
+                        if (!installed.files.some((f) => f && f.path === entry)) {
+                            return new Response('Not Found', { status: 404 });
+                        }
+                    }
+                    const root = toolPlatform.toolVersionDir(id, installed.version);
                     const resolved = path.resolve(root, entry);
                     if (resolved !== root && !resolved.startsWith(root + path.sep)) {
                         return new Response('Forbidden', { status: 403 });
                     }
                     const response = await net.fetch(pathToFileURL(resolved).toString());
                     if (!response.ok) return response;
-                    // file:// 的 Response 可能不带 Content-Type，而 ES module / CSS 对 MIME 有强校验：
-                    // Vite 产物都是 <script type="module">，这里按扩展名补齐，避免模块加载被拒。
                     const headers = new Headers(response.headers);
-                    const mime = toolMimeType(resolved);
+                    const mime = toolPlatform.toolMimeType(resolved);
                     if (mime) headers.set('Content-Type', mime);
+                    headers.set('Cache-Control', 'no-cache');
+                    headers.set('X-Content-Type-Options', 'nosniff');
+                    if (mime && mime.startsWith('text/html')) {
+                        const manifest = toolPlatform.getToolManifestSync(id);
+                        headers.set('Content-Security-Policy', toolPlatform.buildToolCsp(manifest));
+                    }
                     return new Response(response.body, {
                         status: response.status,
                         statusText: response.statusText,
@@ -873,12 +1028,6 @@ if (!gotTheLock) {
                     return new Response('Not Found', { status: 404 });
                 }
             });
-            // 初始化 SQLite 用户数据存储
-            try {
-                userStore = new UserStore(path.join(app.getPath('userData'), 'data.db')).init();
-            } catch (e) {
-                console.error('[Store] SQLite 初始化失败:', e.message);
-            }
             const setting = await loadSettingFromFile();
             // 迁移旧版明文密码：磁盘上仍是明文时立即加密重写
             if (setting.loginPassword && !String(setting.loginPassword).startsWith(PWD_ENC_PREFIX)) {
@@ -887,12 +1036,23 @@ if (!gotTheLock) {
             if (setting.minimizeToTray !== undefined) minimizeToTray = setting.minimizeToTray;
             await applyLaunchAtStartup(setting.launchAtStartup !== false);
             if (setting.apiUrl) {
-                currentApiUrl = setting.apiUrl.replace(/^http:\/\//, 'https://').replace(/\/$/, '');
-                // 旧设置存的 http 地址升级为 https 并写回，保证渲染进程读到一致值
+                currentApiUrl = normalizeServerUrl(setting.apiUrl);
                 if (currentApiUrl !== setting.apiUrl) {
                     setting.apiUrl = currentApiUrl;
                     await saveSettingToFile(setting);
                 }
+            }
+            currentServerId = deriveServerIdFromUrl(currentApiUrl);
+            if (setting.serverId !== currentServerId) {
+                setting.serverId = currentServerId;
+                await saveSettingToFile(setting);
+            }
+            // 按 serverId 打开对应 SQLite 用户数据存储（7fa4-oj 继续使用老 data.db，零迁移）
+            try {
+                const dbFile = resolveDbFilename(currentServerId);
+                userStore = new UserStore(path.join(app.getPath('userData'), dbFile)).init();
+            } catch (e) {
+                console.error('[Store] SQLite 初始化失败:', e.message);
             }
             // 与设置面板默认值保持一致（面板默认勾选开启）
             autoUpdateEnabled = setting.autoUpdate !== false;
@@ -911,8 +1071,21 @@ if (!gotTheLock) {
                 getThemeSetting: () => ({
                     theme: (cachedSetting && cachedSetting.theme) || 'default',
                     customVars: (cachedSetting && cachedSetting.customVars) || null
-                })
+                }),
+                getToolManifest: (id) => (toolPlatform ? toolPlatform.getToolManifestSync(id) : null),
+                onBackgroundChanged: (ids) => {
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        try { mainWindow.webContents.send('tools-background-changed', { ids }); } catch {}
+                    }
+                }
             });
+
+            // 延迟启动已开启自启动的后台/悬浮工具，避免阻塞主窗口首屏渲染
+            setTimeout(() => {
+                if (toolPlatform && typeof toolPlatform.launchAutostartTools === 'function') {
+                    toolPlatform.launchAutostartTools().catch(() => {});
+                }
+            }, 1500);
 
             // 放行受信任页面（主窗）的摄像头/麦克风 media 权限请求（#20 macOS/Linux 摄像头取景）
             if (session.defaultSession) {
@@ -925,7 +1098,10 @@ if (!gotTheLock) {
                         return;
                     }
                     if ((isMain || isTool) && isAllowedAppNavigation(url)) {
-                        if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write' || permission === 'fullscreen') {
+                        // P1-11：剪贴板读取不再自动放行。工具必须走主进程 'clipboard-read-text'
+                        // （按 clipboard.read 逐方法校验）；主窗渲染层也没有 navigator.clipboard.readText
+                        // 调用方（粘贴走 paste 事件 / 主进程通道），因此这里直接拒绝。
+                        if (permission === 'clipboard-sanitized-write' || permission === 'fullscreen') {
                             callback(true);
                             return;
                         }
@@ -1096,9 +1272,41 @@ handleMainIpc('save-setting', async (event, data) => {
         await applyLaunchAtStartup(data.launchAtStartup !== false);
     }
     if (data && data.apiUrl !== undefined && data.apiUrl !== oldApiUrl) {
-        currentApiUrl = data.apiUrl.replace(/^http:\/\//, 'https://').replace(/\/$/, '');
-        stopServer().then(() => startServer(serverPort));
-        // API 网址变了，刷新自动更新源并立即重新检查
+        const nextApiUrl = normalizeServerUrl(data.apiUrl);
+        // apiUrl 变更时绝不能复用旧 setting.serverId（否则会错连旧 server 的 data.db）
+        const nextServerId = deriveServerIdFromUrl(nextApiUrl);
+        const serverChanged = nextServerId !== currentServerId;
+        currentApiUrl = nextApiUrl;
+        if (data.apiUrl !== nextApiUrl || data.serverId !== nextServerId) {
+            await saveSettingToFile({ ...data, apiUrl: nextApiUrl, serverId: nextServerId });
+        }
+        try {
+            await stopServer();
+            await startServer(serverPort);
+        } catch (e) {
+            console.error('[Server] 切换后端重启代理失败:', e && e.message);
+        }
+        if (serverChanged) {
+            usersDbPromise = null;
+            disposeEngine();
+            try { if (userStore && typeof userStore.close === 'function') userStore.close(); } catch {}
+            currentServerId = nextServerId;
+            try {
+                const dbFile = resolveDbFilename(currentServerId);
+                userStore = new UserStore(path.join(app.getPath('userData'), dbFile)).init();
+            } catch (e) {
+                console.error('[Store] 切换后端初始化 SQLite 失败:', e.message);
+                userStore = null;
+            }
+            engineLoadError = null;
+            await ensureEngineReady();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                try { mainWindow.webContents.reload(); } catch {}
+            }
+        } else if (engineInstance && typeof engineInstance.rpc === 'function') {
+            engineInstance.rpc('oj-reconnect', {}).catch(() => {});
+        }
+        // 自动更新源始终走官方 GitLab（jx），仅刷新检查
         applyUpdateFeedUrl();
         if (app.isPackaged && autoUpdater) {
             autoUpdater.checkForUpdates().catch(err => console.error('[Updater] API变更后检查更新失败:', err.message));
@@ -1135,7 +1343,7 @@ function showAndFocusMainWindow(chatType, targetId) {
     return { success: true };
 }
 
-handleMainIpc('notify', (e, payload) => {
+handleAllowedIpc('notify', ['main', 'tool'], (e, payload) => {
     if (cachedSetting && cachedSetting.notifDesktop === false) {
         return { success: true, skipped: true };
     }
@@ -1164,14 +1372,14 @@ handleMainIpc('notify', (e, payload) => {
     } catch (err) {
         return { success: false, error: String((err && err.message) || err) };
     }
-});
+}, 'notify');
 
 // ========== 屏幕右下角强制站点通知窗（file://renderer/site-notice.html） ==========
 const SITE_NOTICE_WIDTH = 380;
-const SITE_NOTICE_MIN_H = 120;
+const SITE_NOTICE_MIN_H = 100;
 const SITE_NOTICE_MAX_H = 440;
-const SITE_NOTICE_MARGIN = 16;
-let siteNoticeHeight = 168;
+const SITE_NOTICE_MARGIN = 12;
+let siteNoticeHeight = 140;
 let siteNoticeWin = null;
 let siteNoticeState = null;
 
@@ -1240,7 +1448,12 @@ function openOrUpdateSiteNoticeWindow(payload) {
     siteNoticeWin.on('closed', () => {
         siteNoticeWin = null;
     });
-    siteNoticeWin.loadFile(siteNoticePagePath());
+    if (!app.isPackaged && rendererEnvUrl) {
+        const base = rendererEnvUrl.replace(/\/+$/, '');
+        siteNoticeWin.loadURL(`${base}/site-notice.html`).catch(() => {});
+    } else {
+        siteNoticeWin.loadFile(siteNoticePagePath());
+    }
     siteNoticeWin.webContents.on('did-finish-load', () => {
         if (!siteNoticeWin || siteNoticeWin.isDestroyed()) return;
         if (!siteNoticeState) { closeSiteNoticeWindow(); return; }
@@ -1307,7 +1520,7 @@ handleAllowedIpc('tool-send-image', ['tool', 'main'], (event, payload) => {
     showAndFocusMainWindow();
     mainWindow.webContents.send('tool-send-image', payload);
     return { success: true };
-});
+}, 'chat.share');
 
 handleAllowedIpc('tool-users-req', ['tool', 'main'], async () => {
     const fallback = { users: {}, usersJson: {}, ranklistOrder: [] };
@@ -1329,7 +1542,7 @@ handleAllowedIpc('tool-users-req', ['tool', 'main'], async () => {
             resolve(fallback);
         }
     });
-});
+}, 'users.read');
 
 ipcMain.on('tool-users-res', (event, reqId, snapshot) => {
     if (!isAllowedSender(event, 'main')) return;
@@ -1358,11 +1571,18 @@ function senderBrowserWindow(event) {
 }
 
 handleAllowedIpc('clipboard-write-text', ['main', 'tool'], async (event, text) => {
-    clipboard.writeText(text);
+    clipboard.writeText(String(text ?? ''));
     return { success: true };
-});
+}, 'clipboard.write');
 
-  // --- 文件操作 (base64) ---
+// 剪贴板读取：工具桥 clipboardReadText 走这里（P1-11，逐方法校验 clipboard.read）。
+// 主窗口也允许（聊天输入框粘贴图片等场景复用），工具来源按 clipboard.read 授权判定。
+handleAllowedIpc('clipboard-read-text', ['main', 'tool'], async () => {
+    const text = clipboard.readText();
+    return { success: true, value: typeof text === 'string' ? text : '' };
+}, 'clipboard.read');
+
+// --- 文件操作 (base64) ---
 // 工具类「直接写回原文件」（Ctrl+S 覆盖已保存过的文件）的路径白名单：
 // 只有本进程曾通过保存/打开对话框返回给渲染层的路径才可直写，
 // 否则渲染层一旦被注入就能往任意路径落文件。
@@ -1398,7 +1618,7 @@ handleAllowedIpc('select-file', ['main', 'tool'], async (event) => {
             mime: mimeMap[ext] || 'application/octet-stream'
         };
     } catch (e) { return { success: false, error: e.message }; }
-});
+}, 'files.read');
 
 handleAllowedIpc('select-image', ['main', 'tool'], async (event) => {
     const parent = senderBrowserWindow(event);
@@ -1422,7 +1642,7 @@ handleAllowedIpc('select-image', ['main', 'tool'], async (event) => {
             mime: mimeMap[ext] || 'image/png'
         };
     } catch (e) { return { success: false, error: e.message }; }
-});
+}, 'files.read');
 
 // 拍照：调**系统相机应用**取图，不自建取景器（用户 2026-10-02 决策）。
 // Windows 11 / macOS 都自带相机且能出图；自己用 getUserMedia 画取景器要处理权限、
@@ -1593,6 +1813,294 @@ handleAllowedIpc('download-file', ['main', 'tool'], async (event, base64Data, su
         writableFilePaths.add(savePath); // 记入白名单，后续 Ctrl+S 可直接覆写
         return { success: true, path: savePath };
     } catch (e) { return { success: false, error: e.message }; }
+}, 'files.write');
+
+// 微信/QQ 风格：点击收到的文件直接下载到系统下载目录并用系统默认应用打开
+function filesCacheDir() {
+    const dir = path.join(app.getPath('userData'), 'files-cache', currentServerId || OFFICIAL_SERVER_ID);
+    fsSync.mkdirSync(dir, { recursive: true });
+    return dir;
+}
+
+const MIME_EXT_MAP = {
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/gif': '.gif',
+    'image/webp': '.webp',
+    'image/bmp': '.bmp',
+    'image/svg+xml': '.svg',
+    'image/avif': '.avif',
+    'audio/webm': '.webm',
+    'audio/ogg': '.ogg',
+    'audio/mpeg': '.mp3',
+    'audio/mp4': '.m4a',
+    'audio/wav': '.wav',
+    'application/pdf': '.pdf',
+    'application/zip': '.zip',
+    'text/plain': '.txt',
+};
+
+function inferCacheExt(name, mime) {
+    const ext = path.extname(name || '').slice(0, 16);
+    if (ext && /^\.[a-z0-9]{1,12}$/i.test(ext)) return ext.toLowerCase();
+    const key = String(mime || '').split(';')[0].trim().toLowerCase();
+    return MIME_EXT_MAP[key] || '';
+}
+
+handleMainIpc('file-cache-fetch', async (event, payload) => {
+    try {
+        const rawUrl = String((payload && payload.url) || '').trim();
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+            return { ok: false, error: '无效的文件 URL' };
+        }
+        const rawName = String((payload && payload.name) || '').replace(/[\\/:*?"<>|\r\n\0]/g, '_').trim();
+        const urlHash = crypto.createHash('sha256').update(rawUrl).digest('hex').slice(0, 24);
+        const reqMime = String((payload && payload.mime) || '').split(';')[0].trim().toLowerCase();
+        const cacheDir = filesCacheDir();
+        const hintedExt = inferCacheExt(rawName, reqMime);
+        const makeCacheName = (ext) => {
+            if (rawName && rawName !== 'file') {
+                const base = rawName.slice(0, 80);
+                return path.extname(base) ? `${urlHash}-${base}` : `${urlHash}-${base}${ext}`;
+            }
+            return `${urlHash}${ext}`;
+        };
+        const hintedPath = path.join(cacheDir, makeCacheName(hintedExt));
+        if (hintedExt && fsSync.existsSync(hintedPath)) {
+            const buf = await fs.readFile(hintedPath);
+            const mime = reqMime || 'application/octet-stream';
+            return { ok: true, path: hintedPath, cached: true, dataUrl: `data:${mime};base64,${buf.toString('base64')}` };
+        }
+        const ses = session.defaultSession;
+        const res = await ses.fetch(rawUrl, { method: 'GET' });
+        if (!res || !res.ok) {
+            return { ok: false, error: `HTTP ${res ? res.status : '?'}` };
+        }
+        const arr = await res.arrayBuffer();
+        const buf = Buffer.from(arr);
+        if (buf.length > 16 * 1024 * 1024) {
+            return { ok: false, error: '文件超过 16MB 缓存上限' };
+        }
+        const resMime = (res.headers && res.headers.get && (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()) || '';
+        const mime = resMime || reqMime || 'application/octet-stream';
+        const finalExt = inferCacheExt(rawName, mime);
+        const filePath = path.join(cacheDir, makeCacheName(finalExt));
+        await writeFileAtomic(filePath, buf);
+        return { ok: true, path: filePath, cached: false, dataUrl: `data:${mime};base64,${buf.toString('base64')}` };
+    } catch (e) {
+        return { ok: false, error: (e && e.message) || '缓存文件失败' };
+    }
+});
+
+handleMainIpc('show-item-in-folder', async (event, targetPath) => {
+    try {
+        const p = path.resolve(String(targetPath || ''));
+        const cacheRoot = path.resolve(app.getPath('userData'), 'files-cache');
+        const dlRoot = path.resolve(app.getPath('downloads'));
+        if (!p.startsWith(cacheRoot + path.sep) && !p.startsWith(dlRoot + path.sep)) {
+            return { success: false, error: '不允许打开该目录' };
+        }
+        if (!fsSync.existsSync(p)) {
+            return { success: false, error: '文件不存在' };
+        }
+        shell.showItemInFolder(p);
+        return { success: true };
+    } catch (e) {
+        return { success: false, error: (e && e.message) || '打开文件夹失败' };
+    }
+});
+
+const SAFE_OPEN_EXTS = new Set([
+    '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
+    '.txt', '.md', '.csv', '.json', '.xml', '.log',
+    '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.avif',
+    '.mp3', '.wav', '.m4a', '.ogg', '.webm', '.flac',
+    '.mp4', '.mov', '.mkv', '.avi',
+    '.zip', '.7z', '.rar', '.tar', '.gz',
+]);
+const MAX_REMOTE_FILE_BYTES = 32 * 1024 * 1024;
+
+// 远程文件（消息里只带 url 的附件）统一下载到 files-cache/<serverId>/，
+// 供「点击打开」「拖到桌面」两处复用；命中缓存直接返回路径。
+async function ensureCachedRemoteFile(rawUrl, suggestedName, mime) {
+    const urlStr = String(rawUrl || '').trim();
+    if (!urlStr || !(await isAllowedRemoteFileUrl(urlStr))) return { ok: false, error: '无效或不允许的文件地址' };
+    const rawName = String(suggestedName || 'file').replace(/[\\/:*?"<>|\r\n\0]/g, '_').trim();
+    const urlHash = crypto.createHash('sha256').update(urlStr).digest('hex').slice(0, 24);
+    const cacheDir = filesCacheDir();
+    const makePath = (ext) => {
+        if (rawName && rawName !== 'file') {
+            const base = rawName.slice(0, 80);
+            return path.join(cacheDir, path.extname(base) ? `${urlHash}-${base}` : `${urlHash}-${base}${ext}`);
+        }
+        return path.join(cacheDir, `${urlHash}${ext}`);
+    };
+    let ext = inferCacheExt(rawName, mime);
+    let filePath = makePath(ext);
+    if (!fsSync.existsSync(filePath)) {
+        const res = await session.defaultSession.fetch(urlStr, { method: 'GET' });
+        if (!res || !res.ok) return { ok: false, error: `获取文件失败（HTTP ${res ? res.status : '?'}）` };
+        const cl = Number(res.headers && res.headers.get && res.headers.get('content-length') || 0);
+        if (cl > MAX_REMOTE_FILE_BYTES) return { ok: false, error: '文件超过 32MB 上限' };
+        const resMime = (res.headers && res.headers.get && (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()) || '';
+        ext = inferCacheExt(rawName, resMime || mime);
+        filePath = makePath(ext);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > MAX_REMOTE_FILE_BYTES) return { ok: false, error: '文件超过 32MB 上限' };
+        await writeFileAtomic(filePath, buf);
+    }
+    return { ok: true, path: filePath };
+}
+
+function isPrivateHostSimple(hostname) {
+    const rawHost = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+    if (!rawHost || rawHost === 'localhost' || rawHost.endsWith('.local') || rawHost === '0.0.0.0' || rawHost === '::1') {
+        return true;
+    }
+    if (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(rawHost)) return true;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(rawHost)) return true;
+    return false;
+}
+
+function isAllowedRemoteFileUrl(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(String(rawUrl || '').trim());
+    } catch {
+        return false;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (isPrivateHostSimple(parsed.hostname)) return false;
+    return true;
+}
+
+function isPrivateAddress(addr) {
+    if (!addr) return true;
+    if (isPrivateHostSimple(addr)) return true;
+    const a = String(addr).toLowerCase();
+    if (a === '::1' || a === '::' || /^f[cd][0-9a-f]{2}:/i.test(a) || /^fe80:/i.test(a)) return true;
+    // IPv4-mapped IPv6（::ffff:127.0.0.1）按内嵌 IPv4 再判一次
+    const mapped = a.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+    if (mapped) return isPrivateHostSimple(mapped[1]);
+    return false;
+}
+
+// 公网才允许取；域名要先解析，任一 A/AAAA 落在内网/环回/链路本地即拒绝（防 DNS 指向内网）。
+async function isAllowedRemoteFileUrl(rawUrl) {
+    if (!isSafeRemoteFileUrl(rawUrl) && !/^https?:\/\//i.test(String(rawUrl || '').trim())) return false;
+    let host;
+    try {
+        host = new URL(String(rawUrl || '').trim()).hostname;
+    } catch {
+        return false;
+    }
+    if (!host) return false;
+    if (isPrivateHostSimple(host)) return false;
+    if (nodeNet.isIP(host)) return !isPrivateAddress(host);
+    try {
+        const addrs = await dns.lookup(host, { all: true });
+        if (!addrs.length) return false;
+        return addrs.every((it) => !isPrivateAddress(it.address));
+    } catch {
+        return false;
+    }
+}
+
+handleMainIpc('download-file-from-url', async (event, rawUrl, suggestedName, mime) => {
+    try {
+        const urlStr = String(rawUrl || '').trim();
+        if (!urlStr || !(await isAllowedRemoteFileUrl(urlStr))) return { success: false, error: '无效或不允许的文件地址' };
+        const safeName = String(suggestedName || 'download').replace(/[\\/:*?"<>|\r\n\0]/g, '_').trim() || 'download';
+        const resDlg = await dialog.showSaveDialog(mainWindow, { defaultPath: path.join(app.getPath('downloads'), safeName) });
+        if (resDlg.canceled || !resDlg.filePath) return { success: false, canceled: true };
+        const ses = session.defaultSession;
+        const res = await ses.fetch(urlStr, { method: 'GET' });
+        if (!res || !res.ok) return { success: false, error: `下载失败（HTTP ${res ? res.status : '?'}）` };
+        const cl = Number(res.headers && res.headers.get && res.headers.get('content-length') || 0);
+        if (cl > MAX_REMOTE_FILE_BYTES) return { success: false, error: '文件超过 32MB 下载上限' };
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > MAX_REMOTE_FILE_BYTES) return { success: false, error: '文件超过 32MB 下载上限' };
+        await writeFileAtomic(resDlg.filePath, buf);
+        return { success: true, path: resDlg.filePath };
+    } catch (e) {
+        return { success: false, error: (e && e.message) || '下载失败' };
+    }
+});
+
+handleMainIpc('open-file-from-url', async (event, rawUrl, suggestedName, mime) => {
+    try {
+        const urlStr = String(rawUrl || '').trim();
+        if (!urlStr || !(await isAllowedRemoteFileUrl(urlStr))) return { success: false, error: '无效或不允许的文件地址' };
+        const cached = await ensureCachedRemoteFile(urlStr, suggestedName, mime);
+        if (!cached.ok) return { success: false, error: cached.error };
+        const filePath = cached.path;
+        const finalExt = path.extname(filePath).toLowerCase();
+        if (!SAFE_OPEN_EXTS.has(finalExt)) {
+            shell.showItemInFolder(filePath);
+            return {
+                success: true,
+                path: filePath,
+                revealed: true,
+                message: '出于安全考虑，已定位到文件所在位置，请手动确认后打开',
+            };
+        }
+        const openErr = await shell.openPath(filePath);
+        if (openErr) return { success: false, error: openErr, path: filePath };
+        return { success: true, path: filePath };
+    } catch (e) {
+        return { success: false, error: (e && e.message) || '打开文件失败' };
+    }
+});
+
+handleMainIpc('cache-file-from-url', async (event, rawUrl, suggestedName, mime) => {
+    try {
+        const cached = await ensureCachedRemoteFile(String(rawUrl || '').trim(), suggestedName, mime);
+        return cached.ok ? { success: true, path: cached.path } : { success: false, error: cached.error };
+    } catch (e) {
+        return { success: false, error: (e && e.message) || '缓存文件失败' };
+    }
+});
+
+handleMainIpc('sync-server-id', async (event, reportedId) => {
+    try {
+        // 库键只由规范化 origin（含端口）决定，reportedId 仅作展示/能力协商，绝不再切库：
+        // 否则「启动按 URL 开一个库、登录后按 reportedId 再开一个库」会导致同一条消息被两库重复写入。
+        const reported = String(reportedId || '').trim();
+        if (reported) reportedServerId = reported;
+        return { success: true, serverId: currentServerId, reportedId: reportedServerId, switched: false };
+    } catch (e) {
+        return { success: false, error: (e && e.message) || '同步 serverId 失败' };
+    }
+});
+
+handleMainIpc('open-downloaded-file', async (event, base64Data, suggestedName) => {
+    try {
+        const downloadsDir = app.getPath('downloads');
+        await fs.mkdir(downloadsDir, { recursive: true });
+        const rawName = path.basename(String(suggestedName || 'download')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'download';
+        const parsed = path.parse(rawName);
+        const buf = Buffer.from(String(base64Data || ''), 'base64');
+        let targetPath = path.join(downloadsDir, rawName);
+        for (let idx = 1; idx < 100; idx++) {
+            try {
+                const st = await fs.stat(targetPath);
+                if (st.size === buf.length) {
+                    const existing = await fs.readFile(targetPath);
+                    if (existing.equals(buf)) break;
+                }
+                targetPath = path.join(downloadsDir, `${parsed.name} (${idx})${parsed.ext}`);
+            } catch {
+                break;
+            }
+        }
+        await fs.writeFile(targetPath, buf);
+        const openErr = await shell.openPath(targetPath);
+        if (openErr) return { success: false, path: targetPath, error: openErr };
+        return { success: true, path: targetPath };
+    } catch (e) {
+        return { success: false, error: e.message };
+    }
 });
 
 // 从 URL 下载（主进程侧抓取后再落盘）。
@@ -1612,19 +2120,31 @@ handleAllowedIpc('download-url', ['main', 'tool'], async (event, url, suggestedN
         writableFilePaths.add(savePath); // 记入白名单，后续 Ctrl+S 可直接覆写
         return { success: true, path: savePath, size: buf.length };
     } catch (e) { return { success: false, error: (e && e.message) || '下载失败' }; }
-});
+}, 'files.write');
 
 // 覆盖写入已保存过的文件（不弹对话框）。unsupported 表示路径不受信，
 // 渲染层据此回落到「另存为」对话框，而不是直接报失败。
+// 限额 32MiB（P1-1）：工具桥 saveFileTo 与下载链路共用同一上限，避免单条 IPC 塞进
+// 几百 MB 的 base64 把主进程内存打爆；超限返回结构化错误而不是 OOM。
+const SAVE_FILE_TO_MAX_BYTES = 32 * 1024 * 1024;
 handleAllowedIpc('save-file-to', ['main', 'tool'], async (event, filePath, base64Data) => {
     try {
         if (typeof filePath !== 'string' || !filePath) return { success: false, unsupported: true };
+        if (!path.isAbsolute(filePath)) return { success: false, unsupported: true };
         if (!writableFilePaths.has(filePath)) return { success: false, unsupported: true };
-        const buf = Buffer.from(String(base64Data || ''), 'base64');
+        if (typeof base64Data !== 'string' || !base64Data) return { success: false, error: '文件内容为空' };
+        // base64 长度上限按 4/3 膨胀率折算，先估算解码后大小，避免无谓解码。
+        if (Math.floor((base64Data.length / 4) * 3) > SAVE_FILE_TO_MAX_BYTES) {
+            return { success: false, error: '文件超过 32MiB 上限', code: 'file_too_large' };
+        }
+        const buf = Buffer.from(base64Data, 'base64');
+        if (buf.length > SAVE_FILE_TO_MAX_BYTES) {
+            return { success: false, error: '文件超过 32MiB 上限', code: 'file_too_large' };
+        }
         await fs.writeFile(filePath, buf);
-        return { success: true, path: filePath };
+        return { success: true, path: filePath, size: buf.length };
     } catch (e) { return { success: false, error: e.message }; }
-});
+}, 'files.write');
 
 // ========== #19 文件消息拖出保存 ==========
 const DRAG_TMP_TTL_MS = 10 * 60 * 1000;
@@ -1689,6 +2209,19 @@ function getDragIcon() {
 ipcMain.on('start-file-drag', (event, payload) => {
     if (!isAllowedSender(event, 'main')) return;
     if (!payload || typeof payload !== 'object') return;
+    const rawPath = typeof payload.path === 'string' ? payload.path : '';
+    if (rawPath) {
+        try {
+            const resolved = path.resolve(rawPath);
+            const cacheRoot = path.resolve(filesCacheDir());
+            if (resolved.startsWith(cacheRoot + path.sep) && fsCb.existsSync(resolved)) {
+                event.sender.startDrag({ file: resolved, icon: getDragIcon() });
+            }
+        } catch (err) {
+            console.warn('[Drag] 拖出缓存文件失败:', err && err.message);
+        }
+        return;
+    }
     const rawB64 = typeof payload.dataB64 === 'string' ? payload.dataB64 : '';
     if (!rawB64) return;
     const cleanB64 = rawB64.replace(/^data:[^;,]+;base64,/i, '');
@@ -1798,7 +2331,7 @@ body { width: ${WIDTH}px; padding: ${PAD}px; background: #ffffff; color: #1a1a2e
         if (exportWin && !exportWin.isDestroyed()) exportWin.destroy();
         if (tmpHtml) { try { await fs.unlink(tmpHtml); } catch {} }
     }
-});
+}, 'files.write');
 
 handleAllowedIpc('clipboard-write-image', ['main', 'tool'], async (event, base64Data) => {
     try {
@@ -1808,7 +2341,7 @@ handleAllowedIpc('clipboard-write-image', ['main', 'tool'], async (event, base64
         clipboard.writeImage(img);
         return { success: true };
     } catch (e) { return { success: false, error: e.message }; }
-});
+}, 'clipboard.write');
 
 handleAllowedIpc('open-external', ['main', 'tool'], (event, url) => {
     try {
@@ -1817,7 +2350,7 @@ handleAllowedIpc('open-external', ['main', 'tool'], (event, url) => {
     } catch { return { success: false }; }
     shell.openExternal(url);
     return { success: true };
-});
+}, 'shell.open');
 
 // ========== SQLite 用户数据存储（data.db，AES-256-GCM 加密） ==========
 // 取代旧的单文件 data/<uid>.7c：拆分 convos/messages/prefs/kv 四表 + 事务写入 + 加密
@@ -1889,10 +2422,12 @@ handleMainIpc('store-import-all', async (event, uid, data) => {
 // ========== GitLab 静态资源（项目 886） ==========
 // 自建后端已全部下线：客户端更新、更新日志、赞助名单全部改读公开的 GitLab 项目 886
 // （发布包只保留 latest/，赞助名单放在仓库 assets/sponsors.json）。
-// 9080 站点必须与「API 网址」设置一致：选 jx 就访问 jx.7fa4.cn:9080，选 in 就访问 in.7fa4.cn:9080，
-// 两套地址是分开的镜像，不能交叉混用。
+// 9080 站点：官方镜像（jx/in）跟随所选 API 网址；自建/第三方后端统一走 jx.7fa4.cn:9080
 function gitlabWebBase() {
-    return `${currentApiUrl.replace(/\/+$/, '')}:9080`;
+    const base = currentServerId === OFFICIAL_SERVER_ID
+        ? currentApiUrl
+        : DEFAULT_OJ_URL;
+    return `${base.replace(/\/+$/, '')}:9080`;
 }
 function gitlabApiBase() {
     return `${gitlabWebBase()}/api/v4/projects/886`;
@@ -1905,178 +2440,8 @@ function gitlabSponsorsFile() {
     return `${gitlabApiBase()}/repository/files/assets%2Fsponsors.json/raw?ref=master`;
 }
 
-// ========== 在线工具（tools）：GitLab 静态包下载 / 本地安装 / tool:// 入口 ==========
-// GitLab 仓库 886 的 tools/ 目录：tools/tools.json 是清单，tools/<id>/<version>/ 是不可变静态包。
-// 本地布局（spec §3）：userData/tools/<id>/<version>/... + userData/tools/<id>/installed.json，
-// installed.json = { version, installedAt, size, files:[{path,size,sha256}] }，记录当前生效版本。
-const TOOL_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;       // tool:// 的 hostname 会被小写化，工具 id 统一限制为小写
-const TOOL_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._-]*$/;
-const TOOL_SHA256_RE = /^[0-9a-f]{64}$/;
-const TOOL_ICON_RE = /^[a-z0-9][a-z0-9 _-]{0,63}$/i; // 展示用 Font Awesome class（如 "fas fa-calculator"）
-const TOOL_MANIFEST_TIMEOUT = 20000;              // 清单拉取超时 20s（spec §4）
-const TOOL_FILE_TIMEOUT = 60000;                  // 单个文件下载超时 60s
-
-// 工具包基址：generic package「TOOLS」的最新版目录
-//   https://<api-host>:9080/api/v4/projects/886/packages/generic/TOOLS/latest
-// 跟随「API 网址」设置（jx / in 两套镜像），复用上面的 gitlabWebBase()；
-// 包内布局与 dist-tools 一致：tools.json + <id>/<version>/...（发布时整包替换，不保留旧版本）。
-function toolsRawBase() {
-    return `${gitlabWebBase()}/api/v4/projects/886/packages/generic/TOOLS/latest`;
-}
-function toolsRoot() {
-    return path.join(app.getPath('userData'), 'tools');
-}
-function toolVersionDir(id, version) {
-    return path.join(toolsRoot(), String(id), String(version));
-}
-function toolInstalledFile(id) {
-    return path.join(toolsRoot(), String(id), 'installed.json');
-}
-
-// tool:// 响应的 MIME 表：file:// 的 Response 可能不带 Content-Type，
-// 而 <script type="module"> / CSS 对 MIME 有强校验（工具包是 Vite 产物，入口与资源都是 module）。
-const TOOL_MIME_TYPES = {
-    '.html': 'text/html; charset=utf-8',
-    '.htm': 'text/html; charset=utf-8',
-    '.js': 'text/javascript; charset=utf-8',
-    '.mjs': 'text/javascript; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.map': 'application/json; charset=utf-8',
-    '.txt': 'text/plain; charset=utf-8',
-    '.svg': 'image/svg+xml',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.ico': 'image/x-icon',
-    '.woff': 'font/woff',
-    '.woff2': 'font/woff2',
-    '.ttf': 'font/ttf',
-    '.otf': 'font/otf',
-    '.wasm': 'application/wasm',
-    '.mp3': 'audio/mpeg',
-    '.wav': 'audio/wav',
-    '.ogg': 'audio/ogg',
-    '.mp4': 'video/mp4',
-    '.webm': 'video/webm'
-};
-function toolMimeType(file) {
-    return TOOL_MIME_TYPES[path.extname(file).toLowerCase()] || '';
-}
-
-// 包内相对路径校验：拒绝绝对路径、盘符、空段、. 与 .. 段（防路径穿越第一道）
-function isSafeToolRelPath(p) {
-    if (typeof p !== 'string' || !p || p.includes('\0')) return false;
-    if (p.startsWith('/') || p.startsWith('\\')) return false;
-    if (/^[A-Za-z]:/.test(p)) return false;
-    const segs = p.split(/[\\/]+/);
-    return segs.every((s) => s && s !== '.' && s !== '..');
-}
-
-// 清单条目归一化：非法条目返回 null（整份清单里其它工具仍可用）；size 以 files 之和为准
-function normalizeToolMeta(tool) {
-    if (!tool || typeof tool !== 'object') return null;
-    const id = String(tool.id || '');
-    const version = String(tool.version || '');
-    if (!TOOL_ID_RE.test(id) || !TOOL_VERSION_RE.test(version)) return null;
-    const dir = `${id}/${version}`;
-    // dir 必须与 id/version 一致，避免清单把下载指向任意目录
-    if (tool.dir !== undefined && String(tool.dir) !== dir) return null;
-    const entry = tool.entry === undefined ? 'index.html' : String(tool.entry);
-    if (!isSafeToolRelPath(entry)) return null;
-    if (!Array.isArray(tool.files) || tool.files.length === 0) return null;
-    const seen = new Set();
-    const files = [];
-    for (const f of tool.files) {
-        if (!f || typeof f !== 'object') return null;
-        const rel = String(f.path || '');
-        if (!isSafeToolRelPath(rel) || seen.has(rel)) return null;
-        seen.add(rel);
-        const size = Number(f.size);
-        const sha256 = String(f.sha256 || '').toLowerCase();
-        if (!Number.isInteger(size) || size < 0) return null;
-        if (!TOOL_SHA256_RE.test(sha256)) return null;
-        files.push({ path: rel, size, sha256 });
-    }
-    if (!seen.has(entry)) return null; // 入口必须是包内文件
-    // 图标只是展示用的 Font Awesome class：只接受安全的 class 字符集，非法时回落到占位图标
-    const rawIcon = typeof tool.icon === 'string' ? tool.icon.trim() : '';
-    const icon = TOOL_ICON_RE.test(rawIcon) ? rawIcon : 'fas fa-puzzle-piece';
-    return {
-        id,
-        name: String(tool.name || id),
-        desc: String(tool.desc || ''),
-        icon,
-        version,
-        dir,
-        entry,
-        size: files.reduce((n, f) => n + f.size, 0),
-        minAppVersion: String(tool.minAppVersion || ''),
-        files
-    };
-}
-
-// 语义化版本比较（与 renderer utils.js 的 compareVersion 同逻辑）：返回 1 / 0 / -1
-function compareToolVersion(a, b) {
-    const pa = String(a || '').split('.').map(Number);
-    const pb = String(b || '').split('.').map(Number);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-        const x = pa[i] || 0;
-        const y = pb[i] || 0;
-        if (x !== y) return x > y ? 1 : -1;
-    }
-    return 0;
-}
-
-// installed.json 读取：不存在 / 损坏 / 版本号非法均视为未安装
-async function readInstalledMeta(id) {
-    if (!TOOL_ID_RE.test(String(id))) return null;
-    try {
-        const meta = JSON.parse(await fs.readFile(toolInstalledFile(id), 'utf8'));
-        if (!meta || typeof meta !== 'object') return null;
-        if (!TOOL_VERSION_RE.test(String(meta.version || ''))) return null;
-        return meta;
-    } catch {
-        return null;
-    }
-}
-
-// 入口推断：installed.json（spec 形状）不含 entry，优先 index.html，否则取第一个 html
-function pickToolEntry(installed, preferred) {
-    const files = Array.isArray(installed && installed.files)
-        ? installed.files.map((f) => String(f.path || ''))
-        : [];
-    if (preferred && isSafeToolRelPath(String(preferred)) && files.includes(String(preferred))) {
-        return String(preferred);
-    }
-    if (files.includes('index.html')) return 'index.html';
-    const html = files.find((p) => /\.html?$/i.test(p));
-    return html || null;
-}
-
-// 工具安装/卸载重试与互斥锁（#3 防止并发互删 .staging-* 与偶发 EIO/EBUSY/EPERM）
-const toolOpLocks = new Map();
+// ========== 在线工具平台 v2（src/main/tool-platform.js） ==========
 const RETRYABLE_FS_CODES = new Set(['EIO', 'EBUSY', 'EPERM', 'ENOTEMPTY']);
-
-async function withToolLock(id, fn) {
-    const key = String(id);
-    const prev = toolOpLocks.get(key) || Promise.resolve();
-    let release;
-    const next = new Promise((r) => { release = r; });
-    const tail = prev.then(() => next, () => next);
-    toolOpLocks.set(key, tail);
-    await prev.catch(() => {});
-    try {
-        return await fn();
-    } finally {
-        release();
-        if (toolOpLocks.get(key) === tail) {
-            toolOpLocks.delete(key);
-        }
-    }
-}
 
 async function retryFs(op, { retries = 5, baseDelayMs = 60 } = {}) {
     let lastErr;
@@ -2129,8 +2494,8 @@ async function writeFileSynced(dest, data) {
     });
 }
 
-// 原子写：同目录临时文件（fsync 落盘）+ 重试 rename，避免半截 installed.json 被读到
 async function writeFileAtomic(file, data) {
+    await mkdirWithRetry(path.dirname(file));
     const rand = crypto.randomBytes(4).toString('hex');
     const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${rand}`;
     await writeFileSynced(tmp, data);
@@ -2142,178 +2507,72 @@ async function writeFileAtomic(file, data) {
     }
 }
 
-// 拉取并校验远端工具清单（tools/tools.json）
-// 注意：GitLab generic package 的 ETag 是固定值（内容变了也不变），配合 must-revalidate
-// 会让 Electron 的 net.fetch 收到 304 后继续用旧缓存 → 必须带时间戳参数绕开缓存。
-async function fetchToolsManifest() {
-    const url = `${toolsRawBase()}/tools.json?t=${Date.now()}`;
-    try {
-        const res = await net.fetch(url, {
-            cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
-            signal: AbortSignal.timeout(TOOL_MANIFEST_TIMEOUT)
-        });
-        if (!res.ok) return { success: false, tools: [], error: `HTTP ${res.status}` };
-        const data = await res.json().catch(() => null);
-        if (!data || typeof data !== 'object' || !Array.isArray(data.tools)) {
-            return { success: false, tools: [], error: '工具清单格式异常' };
+async function requestToolUsersSnapshot() {
+    const fallback = { users: {}, usersJson: {}, ranklistOrder: [] };
+    if (!mainWindow || mainWindow.isDestroyed()) return fallback;
+    const reqId = typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+            pendingToolUsersReqs.delete(reqId);
+            resolve(fallback);
+        }, 5000);
+        pendingToolUsersReqs.set(reqId, { resolve, timer });
+        try {
+            mainWindow.webContents.send('tool-users-req', reqId);
+        } catch {
+            clearTimeout(timer);
+            pendingToolUsersReqs.delete(reqId);
+            resolve(fallback);
         }
-        const tools = [];
-        for (const item of data.tools) {
-            const meta = normalizeToolMeta(item);
-            if (meta) tools.push(meta);
-            else console.warn('[Tools] 忽略无效的清单条目:', item && item.id);
-        }
-        return { success: true, tools, updatedAt: String(data.updatedAt || '') };
-    } catch (e) {
-        console.warn('[tools-manifest] 获取清单失败:', e.message || e);
-        return { success: false, tools: [], error: e.message || '获取工具清单失败' };
-    }
+    });
 }
 
-// 安装 / 更新：逐文件下载并校验 size+sha256 → 全部落临时目录 → 原子替换版本目录 → 原子写 installed.json
-// 进度：{ id, phase:'download', index, count, path, received, total }（received 为累计字节数）
-async function installTool(sender, toolMeta) {
-    const meta = normalizeToolMeta(toolMeta);
-    if (!meta) return { success: false, error: '工具信息无效' };
-    // 防御：应用版本低于 minAppVersion 时服务端也不放行（UI 层已禁用按钮）
-    if (meta.minAppVersion && compareToolVersion(app.getVersion(), meta.minAppVersion) < 0) {
-        return { success: false, error: `请先更新应用（需要 v${meta.minAppVersion} 及以上）` };
-    }
-    return withToolLock(meta.id, async () => {
-        const idDir = path.join(toolsRoot(), meta.id);
-        const targetDir = toolVersionDir(meta.id, meta.version);
-        const stagingName = `.staging-${meta.version}-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-        const stagingDir = path.join(idDir, stagingName);
-        const sendProgress = (payload) => {
-            try {
-                if (sender && !sender.isDestroyed()) sender.send('tools-progress', payload);
-            } catch { /* 窗口已关闭：下载继续但不再推进度 */ }
-        };
-        const count = meta.files.length;
-        let received = 0;
+async function getOjIdentity() {
+    let uid = 0;
+    let username = '';
+    if (engineInstance && typeof engineInstance.snapshot === 'function') {
         try {
-            // 仅清理非当前安装的残留临时目录，单条失败容错跳过
-            await fs.readdir(idDir)
-                .then((names) => Promise.all(
-                    names
-                        .filter((name) => name.startsWith('.staging-') && name !== stagingName)
-                        .map((name) => rmWithRetry(path.join(idDir, name), { recursive: true, force: true }).catch(() => {}))
-                ))
-                .catch(() => {});
-            await mkdirWithRetry(stagingDir);
-            for (let i = 0; i < count; i++) {
-                const file = meta.files[i];
-                // 该实例的 generic 包不支持嵌套路径（file_name 不能含 `/`），
-                // 所以包内文件名是把「dir/file.path」里的 `/` 全部换成 `__` 的扁平名，
-                // 与 scripts/publish-tools.mjs 的映射规则必须保持一致。
-                const flatName = `${meta.dir}/${file.path}`.replaceAll('/', '__');
-                const fileUrl = `${toolsRawBase()}/${encodeURIComponent(flatName)}`;
-                const res = await net.fetch(fileUrl, { signal: AbortSignal.timeout(TOOL_FILE_TIMEOUT) });
-                if (!res.ok) throw new Error(`下载 ${file.path} 失败（HTTP ${res.status}）`);
-                const buf = Buffer.from(await res.arrayBuffer());
-                if (buf.length !== file.size) throw new Error(`文件大小校验失败：${file.path}`);
-                const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-                if (sha256 !== file.sha256) throw new Error(`SHA-256 校验失败：${file.path}`);
-                const dest = path.resolve(stagingDir, ...file.path.split('/'));
-                // 第二道防线：拼接后的落点必须仍在临时目录内
-                if (!dest.startsWith(stagingDir + path.sep)) throw new Error(`文件路径非法：${file.path}`);
-                await mkdirWithRetry(path.dirname(dest));
-                await writeFileSynced(dest, buf);
-                received += buf.length;
-                sendProgress({
-                    id: meta.id,
-                    phase: 'download',
-                    index: i + 1,
-                    count,
-                    path: file.path,
-                    received,
-                    total: meta.size
-                });
+            const snap = engineInstance.snapshot();
+            const self = snap && snap.self;
+            if (self) {
+                uid = Number(self.id != null ? self.id : self.uid) || 0;
+                username = String(self.nickname || self.username || '').trim();
             }
-            // 更新替换前先关闭已打开的该工具独立窗口，释放文件占用
-            if (toolWindowManager) toolWindowManager.close(meta.id);
-            // 临时目录 → 版本目录；installed.json 最后原子写入（写成功才算安装完成）
-            await rmWithRetry(targetDir, { recursive: true, force: true });
-            await renameWithRetry(stagingDir, targetDir);
-            const installed = {
-                version: meta.version,
-                installedAt: new Date().toISOString(),
-                size: meta.size,
-                files: meta.files.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 }))
-            };
-            await writeFileAtomic(toolInstalledFile(meta.id), JSON.stringify(installed, null, 2));
-            // 安装/更新成功后再清理旧版本目录：只留 upgraded 到的当前版本
-            try {
-                const entries = await fs.readdir(idDir, { withFileTypes: true });
-                await Promise.all(
-                    entries
-                        .filter((entry) => entry.isDirectory() && entry.name !== meta.version && entry.name !== stagingName)
-                        .map((entry) => rmWithRetry(path.join(idDir, entry.name), { recursive: true, force: true }).catch(() => {}))
-                );
-            } catch { /* 清理失败不影响本次安装结果，下次安装会再试 */ }
-            return { success: true };
-        } catch (e) {
-            // 失败清理半成品；不动旧版本目录与旧 installed.json
-            await rmWithRetry(stagingDir, { recursive: true, force: true }).catch(() => {});
-            return { success: false, error: e.message || '安装工具失败' };
-        }
-    });
-}
-
-// 已安装列表：{ [id]: { version, installedAt, size } }
-async function listInstalledTools() {
-    const installed = {};
-    let entries = [];
-    try {
-        entries = await fs.readdir(toolsRoot(), { withFileTypes: true });
-    } catch {
-        entries = []; // 首次使用：目录还不存在
+        } catch { /* ignore */ }
     }
-    for (const entry of entries) {
-        if (!entry.isDirectory() || !TOOL_ID_RE.test(entry.name)) continue;
-        const meta = await readInstalledMeta(entry.name);
-        if (!meta) continue;
-        installed[entry.name] = {
-            version: String(meta.version),
-            installedAt: String(meta.installedAt || ''),
-            size: Number(meta.size) || 0
-        };
+    if (!(uid > 0) && cachedSetting && Number(cachedSetting.uid) > 0) {
+        uid = Number(cachedSetting.uid);
     }
-    return { success: true, installed };
+    if (!username && cachedSetting && typeof cachedSetting.loginUsername === 'string') {
+        username = cachedSetting.loginUsername.trim();
+    }
+    return uid > 0 ? { uid, username } : null;
 }
 
-async function removeTool(id) {
-    const toolId = String(id || '');
-    if (!TOOL_ID_RE.test(toolId)) return { success: false, error: '工具 ID 无效' };
-    return withToolLock(toolId, async () => {
-        try {
-            if (toolWindowManager) toolWindowManager.close(toolId);
-            await rmWithRetry(path.join(toolsRoot(), toolId), { recursive: true, force: true });
-            return { success: true };
-        } catch (e) {
-            return { success: false, error: e.message || '卸载工具失败' };
-        }
-    });
-}
-
-// 入口 URL：tool://<id>/<entry>，由 tool:// 协议映射到当前已安装版本目录
-async function getToolEntryUrl(id, entry) {
-    if (!TOOL_ID_RE.test(String(id))) return { success: false, error: '工具 ID 无效' };
-    const installed = await readInstalledMeta(String(id));
-    if (!installed) return { success: false, error: '工具未安装' };
-    const entryPath = pickToolEntry(installed, entry);
-    if (!entryPath) return { success: false, error: '工具入口文件缺失' };
-    const encoded = entryPath.split('/').map(encodeURIComponent).join('/');
-    return { success: true, url: `tool://${String(id)}/${encoded}` };
-}
-
-// ========== 在线工具 IPC ==========
-handleMainIpc('tools-fetch-manifest', () => fetchToolsManifest());
-handleMainIpc('tools-install', (event, toolMeta) => installTool(event.sender, toolMeta));
-handleMainIpc('tools-list-installed', () => listInstalledTools());
-handleMainIpc('tools-remove', (event, id) => removeTool(id));
-handleMainIpc('tools-get-entry-url', (event, id, entry) => getToolEntryUrl(id, entry));
+toolPlatform = registerToolPlatform({
+    app,
+    ipcMain,
+    dialog,
+    session,
+    net,
+    handleAllowedIpc,
+    handleMainIpc,
+    isAllowedSender,
+    getToolWindowManager: () => toolWindowManager,
+    getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined),
+    getSettings: () => cachedSetting || {},
+    getCurrentApiUrl: () => currentApiUrl,
+    getServerId: () => currentServerId,
+    getOjIdentity,
+    writeFileAtomic,
+    rmWithRetry,
+    renameWithRetry,
+    mkdirWithRetry,
+    writeFileSynced,
+    requestUsersSnapshot: requestToolUsersSnapshot
+});
 
 // ========== 自动更新 ==========
 let updateDownloaded = false;
@@ -2547,12 +2806,18 @@ handleMainIpc('fetch-changelog', async () => {
     }
 });
 
-// ========== 赞助列表（GitLab 公开仓库 assets/sponsors.json） ==========
+// ========== 赞助列表（站点后台接口 :8888/7fa4-chat/api/sponsors） ==========
+function siteSponsorsUrl() {
+    const base = currentServerId === OFFICIAL_SERVER_ID
+        ? currentApiUrl
+        : DEFAULT_OJ_URL;
+    return `${base.replace(/\/+$/, '')}:8888/7fa4-chat/api/sponsors`;
+}
 handleMainIpc('fetch-sponsors', async () => {
     try {
-        const res = await net.fetch(`${gitlabSponsorsFile()}&t=${Date.now()}`, {
+        const res = await net.fetch(`${siteSponsorsUrl()}?t=${Date.now()}`, {
             cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+            headers: { Accept: 'application/json', 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
             signal: AbortSignal.timeout(10000)
         });
         if (!res.ok) return { success: false, list: [], error: `HTTP ${res.status}` };
@@ -2583,7 +2848,7 @@ handleMainIpc('export-data', async (event, data) => {
         await fs.writeFile(filePath, data, 'utf8');
         return { success: true, path: filePath };
     } catch (e) { return { success: false, error: e.message }; }
-});
+}, 'files.write');
 
 // 从文件导入数据（恢复）
 handleMainIpc('import-data', async () => {
@@ -2599,26 +2864,162 @@ handleMainIpc('import-data', async () => {
     } catch (e) { return { success: false, error: e.message }; }
 });
 
-// 获取本地缓存大小（userData/data 目录）
+// 获取本地缓存大小与分类占用（userData 目录）
 handleMainIpc('get-cache-size', async () => {
     try {
-        const dataDir = path.join(app.getPath('userData'), 'data');
-        let totalSize = 0;
-        async function calcDir(dir) {
-            const entries = await fs.readdir(dir, { withFileTypes: true });
-            for (const entry of entries) {
-                const fullPath = path.join(dir, entry.name);
-                if (entry.isDirectory()) await calcDir(fullPath);
-                else { const stat = await fs.stat(fullPath); totalSize += stat.size; }
+        const userDataDir = app.getPath('userData');
+        async function calcPathSize(targetPath) {
+            try {
+                const st = await fs.stat(targetPath);
+                if (!st.isDirectory()) return st.size;
+                let sum = 0;
+                const entries = await fs.readdir(targetPath, { withFileTypes: true });
+                for (const entry of entries) {
+                    sum += await calcPathSize(path.join(targetPath, entry.name));
+                }
+                return sum;
+            } catch {
+                return 0;
             }
         }
-        try { await calcDir(dataDir); } catch {}
-        // 加上 SQLite 数据文件（data.db 及 WAL/SHM）
-        for (const f of ['data.db', 'data.db-wal', 'data.db-shm']) {
-            try { totalSize += (await fs.stat(path.join(app.getPath('userData'), f))).size; } catch {}
-        }
-        return { success: true, size: totalSize };
+
+        const chatFiles = ['data', 'data.db', 'data.db-wal', 'data.db-shm'];
+        const toolPkgFiles = ['tools'];
+        const toolDataFiles = ['tools-data', 'tools-catalog-cache.json'];
+        const updateLogFiles = ['pending-updates', 'logs'];
+        const webCacheFiles = [
+            'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
+            'Local Storage', 'IndexedDB', 'Session Storage', 'Shared Dictionary',
+        ];
+        const knownSet = new Set([...chatFiles, ...toolPkgFiles, ...toolDataFiles, ...updateLogFiles, ...webCacheFiles]);
+
+        let chatSize = 0;
+        for (const f of chatFiles) chatSize += await calcPathSize(path.join(userDataDir, f));
+
+        let toolsPkgSize = 0;
+        for (const f of toolPkgFiles) toolsPkgSize += await calcPathSize(path.join(userDataDir, f));
+
+        let toolsDataSize = 0;
+        for (const f of toolDataFiles) toolsDataSize += await calcPathSize(path.join(userDataDir, f));
+
+        let updatesSize = 0;
+        for (const f of updateLogFiles) updatesSize += await calcPathSize(path.join(userDataDir, f));
+
+        let webCacheSize = 0;
+        for (const f of webCacheFiles) webCacheSize += await calcPathSize(path.join(userDataDir, f));
+
+        let otherSize = 0;
+        try {
+            const topEntries = await fs.readdir(userDataDir, { withFileTypes: true });
+            for (const entry of topEntries) {
+                if (knownSet.has(entry.name)) continue;
+                otherSize += await calcPathSize(path.join(userDataDir, entry.name));
+            }
+        } catch {}
+
+        const totalSize = chatSize + toolsPkgSize + toolsDataSize + updatesSize + webCacheSize + otherSize;
+        const categories = [
+            { key: 'chat', label: '聊天记录与数据库', size: chatSize, color: '#4f7cf7', clearable: true },
+            { key: 'tools-pkg', label: '已安装工具包', size: toolsPkgSize, color: '#22c55e', clearable: false },
+            { key: 'tools-data', label: '工具草稿缓存与插件数据', size: toolsDataSize, color: '#14b8a6', clearable: true },
+            { key: 'webcache', label: '界面与网页缓存', size: webCacheSize, color: '#8b5cf6', clearable: true },
+            { key: 'updates', label: '更新包与日志', size: updatesSize, color: '#f59e0b', clearable: true },
+            { key: 'other', label: '配置与状态文件', size: otherSize, color: '#94a3b8', clearable: false },
+        ];
+        return { success: true, size: chatSize, totalSize, categories };
     } catch (e) { return { success: false, error: e.message }; }
+});
+
+// 定向清理指定分类缓存
+handleMainIpc('clear-cache-categories', async (event, payload) => {
+    try {
+        const p = payload && typeof payload === 'object' ? payload : {};
+        const cats = Array.isArray(p.categories) ? p.categories.map((c) => String(c)) : [];
+        if (cats.length === 0) return { success: false, error: '未选择任何清理项' };
+        const userDataDir = app.getPath('userData');
+        const cleared = [];
+
+        async function removeUnlockedContents(dirPath) {
+            try {
+                const entries = await fs.readdir(dirPath, { withFileTypes: true });
+                for (const entry of entries) {
+                    const full = path.join(dirPath, entry.name);
+                    if (entry.isDirectory()) {
+                        await removeUnlockedContents(full);
+                        await fs.rmdir(full).catch(() => {});
+                    } else {
+                        await fs.unlink(full).catch(() => {});
+                    }
+                }
+            } catch {}
+        }
+
+        if (cats.includes('chat')) {
+            const numUid = p.uid != null && p.uid !== '' ? Number(p.uid) : NaN;
+            if (!Number.isFinite(numUid) || numUid <= 0) {
+                return { success: false, error: '清理聊天记录需要先登录账号' };
+            }
+            const dataDir = path.join(userDataDir, 'data');
+            await fs.rm(path.join(dataDir, `${numUid}.7c`), { force: true });
+            if (userStore) {
+                userStore.cleanAllMessages(numUid);
+                try {
+                    if (userStore.db) {
+                        userStore.db.prepare('DELETE FROM kv WHERE key=?').run(`engine-baselines:${numUid}`);
+                        userStore.db.prepare('DELETE FROM kv WHERE key=?').run(`engine:baselines:${numUid}`);
+                        userStore.db.pragma('wal_checkpoint(TRUNCATE)');
+                        userStore.db.exec('VACUUM');
+                    } else if (typeof userStore.setKV === 'function') {
+                        userStore.setKV(`engine-baselines:${numUid}`, '');
+                    }
+                } catch {}
+            }
+            if (engineInstance && engineInstance._internals && engineInstance._internals.state) {
+                const st = engineInstance._internals.state;
+                if (st.lastSendTimes) st.lastSendTimes.clear();
+                if (st.sameSecond) st.sameSecond.clear();
+                if (st.backfill) st.backfill.clear();
+            }
+            cleared.push('chat');
+        }
+
+        if (cats.includes('tools-data') || cats.includes('tools')) {
+            await removeUnlockedContents(path.join(userDataDir, 'tools-data'));
+            await fs.rm(path.join(userDataDir, 'tools-data'), { recursive: true, force: true }).catch(() => {});
+            await fs.rm(path.join(userDataDir, 'tools-catalog-cache.json'), { force: true }).catch(() => {});
+            cleared.push('tools-data');
+        }
+
+        if (cats.includes('webcache')) {
+            if (session.defaultSession) {
+                await session.defaultSession.clearCache().catch(() => {});
+                if (typeof session.defaultSession.clearCodeCaches === 'function') {
+                    await session.defaultSession.clearCodeCaches({}).catch(() => {});
+                }
+                if (typeof session.defaultSession.clearStorageData === 'function') {
+                    await session.defaultSession.clearStorageData({
+                        storages: ['cachestorage', 'shadercache', 'serviceworkers', 'websql'],
+                    }).catch(() => {});
+                }
+            }
+            for (const dirName of ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache']) {
+                await removeUnlockedContents(path.join(userDataDir, dirName));
+            }
+            cleared.push('webcache');
+        }
+
+        if (cats.includes('updates')) {
+            await removeUnlockedContents(path.join(userDataDir, 'pending-updates'));
+            await fs.rm(path.join(userDataDir, 'pending-updates'), { recursive: true, force: true }).catch(() => {});
+            await removeUnlockedContents(path.join(userDataDir, 'logs'));
+            await fs.rm(path.join(userDataDir, 'logs'), { recursive: true, force: true }).catch(() => {});
+            cleared.push('updates');
+        }
+
+        return { success: true, cleared };
+    } catch (e) {
+        return { success: false, error: e.message };
+    }
 });
 
 // 清理本地缓存（按登录用户隔离清理旧 .7c 与 SQLite 消息表，禁止未登录时误删全库）
@@ -2630,7 +3031,25 @@ handleMainIpc('clear-cache', async (event, uid) => {
         }
         const dataDir = path.join(app.getPath('userData'), 'data');
         await fs.rm(path.join(dataDir, `${numUid}.7c`), { force: true });
-        if (userStore) userStore.cleanAllMessages(numUid);
+        if (userStore) {
+            userStore.cleanAllMessages(numUid);
+            try {
+                if (userStore.db) {
+                    userStore.db.prepare('DELETE FROM kv WHERE key=?').run(`engine-baselines:${numUid}`);
+                    userStore.db.prepare('DELETE FROM kv WHERE key=?').run(`engine:baselines:${numUid}`);
+                    userStore.db.pragma('wal_checkpoint(TRUNCATE)');
+                    userStore.db.exec('VACUUM');
+                } else if (typeof userStore.setKV === 'function') {
+                    userStore.setKV(`engine-baselines:${numUid}`, '');
+                }
+            } catch {}
+        }
+        if (engineInstance && engineInstance._internals && engineInstance._internals.state) {
+            const st = engineInstance._internals.state;
+            if (st.lastSendTimes) st.lastSendTimes.clear();
+            if (st.sameSecond) st.sameSecond.clear();
+            if (st.backfill) st.backfill.clear();
+        }
         return { success: true };
     } catch (e) { return { success: false, error: e.message }; }
 });
@@ -2649,6 +3068,10 @@ function getUsersDbPath() {
 // 旧实现在 App.vue 首屏期间同步做一遍，属于启动期的串行重活。
 let usersDbPromise = null;
 handleMainIpc('load-users-db', async () => {
+    // users.7c 是官方 OJ 的 UID→姓名映射表；非官方后端必须返回空表，避免 UID 撞号张冠李戴
+    if (currentServerId !== OFFICIAL_SERVER_ID) {
+        return { success: true, data: {} };
+    }
     if (usersDbPromise) return usersDbPromise;
     usersDbPromise = (async () => {
         try {

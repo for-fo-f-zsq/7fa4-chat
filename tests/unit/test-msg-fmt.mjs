@@ -94,6 +94,13 @@ const j = (o) => JSON.stringify(o).replace(/"/g, '&quot;')
   chk('类型：图文混排 → Markdown 图片照常渲染', /<img[^>]+src="https:\/\/a\.com\/b\.png"/.test(mixed), mixed.slice(0, 200))
   const js = u.parseContent('![x](javascript:alert(1))', 1)
   chk('类型：javascript: 图片不当图片消息', !js.includes('src="javascript:'), js.slice(0, 150))
+  // 安全：内网/环回地址不得自动加载（否则消息能驱动客户端探测内网）
+  const internal = u.parseContent('![x](http://127.0.0.1:8090/healthz)', 1)
+  chk('安全：127.0.0.1 图片不当 src 加载', !/src="http:\/\/127\.0\.0\.1/.test(internal), internal.slice(0, 160))
+  const internal2 = u.parseContent('![x](http://192.168.1.1/a.png)', 1)
+  chk('安全：192.168.x 图片不当 src 加载', !/src="http:\/\/192\.168\./.test(internal2), internal2.slice(0, 160))
+  const meta = u.parseContent('![x](http://169.254.169.254/latest/meta-data)', 1)
+  chk('安全：169.254.x 图片不当 src 加载', !/src="http:\/\/169\.254\./.test(meta), meta.slice(0, 160))
 }
 
 // 发送口径：fmt 字段透传
