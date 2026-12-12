@@ -36,7 +36,7 @@ node scripts/manage-users.mjs list
 
 - 覆盖：账号（改字段、重置密码、禁言、设/撤管理员、新建、删除）、关注关系（增删、补齐全员互关）、群与成员、消息检索与删除、文件删除、公告、审计日志。
 - 所有写操作写入 `admin_logs`；非管理员访问 `/api/admin/*` 一律 401/403。
-- 关注关系表 `watches(watcher_id, watchee_id)` 即客户端 `watchee`/`watcher` 的来源：`watchee` = 我关注了对方，`watcher` = 对方关注了我。首个部署或新用户会自动补成互关，管理员可用后台「关注」页删边收紧。
+- 关注关系表 `watches(watcher_id, watchee_id)` 即客户端 `watchee`/`watcher` 的来源：`watchee` = 我关注了对方，`watcher` = 对方关注了我。**默认「关注自己」是隐式规则（查看自己恒为 true/true），不写库**；用户之间默认零关注，私聊需要对方先关注你（`watcher=true`）。管理员可在后台「关注」页显式加边，或点「补齐全员互关」一次性建全互关。
 
 ## 备份与恢复
 

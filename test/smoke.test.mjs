@@ -63,6 +63,9 @@ try {
   assert.equal(info.friends[0].username, 'bob')
   assert.equal(info.friends[0].watchee, false)
   assert.equal(info.friends[0].watcher, false)
+  // 默认关注自己：查看自己恒为 true/true（隐式，不落库）
+  assert.equal(usersResp.users[0].watchee, true)
+  assert.equal(usersResp.users[0].watcher, true)
   assert.equal(info.groups.length, 1)
 
   // 5) 发消息 + 拉消息 + target-times
@@ -150,9 +153,9 @@ try {
   })).json()
   assert.equal(created.success, true)
   const carol = created.id
-  // 新建用户会与现有用户补成互关：carol↔alice、carol↔bob 共 4 条
+  // 默认「自己关注自己」是隐式的，不落库：新建用户不产生任何关注边
   const seeded = await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()
-  assert.equal(seeded.edges.length, 4)
+  assert.equal(seeded.edges.length, 0)
   const addEdge = await (await fetch(`${base}/api/admin/watches`, {
     method: 'POST',
     headers: ah,
@@ -160,7 +163,7 @@ try {
   })).json()
   assert.equal(addEdge.success, true)
   const edges = await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()
-  assert.equal(edges.edges.length, 4)
+  assert.equal(edges.edges.length, 1)
   assert.ok(edges.edges.some((e) => e.watcher_id === u1 && e.watchee_id === carol && e.watchee_name === 'carol'))
   const carolChat = await (await fetch(`${base}/api/login`, {
     method: 'POST',
@@ -174,7 +177,7 @@ try {
     body: JSON.stringify({ watcher: u1, watchee: carol, enabled: false }),
   })).json()
   assert.equal(dropEdge.success, true)
-  assert.equal((await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()).edges.length, 3)
+  assert.equal((await (await fetch(`${base}/api/admin/watches`, { headers: ah })).json()).edges.length, 0)
   const detail = await (await fetch(`${base}/api/admin/users/${carol}`, { headers: ah })).json()
   assert.equal(detail.user.username, 'carol')
 

@@ -186,15 +186,19 @@ export function ensureDefaultGroup(db) {
 
 /**
  * 关注关系：watcher_id 关注 watchee_id。
- * 客户端语义：`watchee` = 我关注了对方，`watcher` = 对方关注了我（互关才允许私聊）。
- * 默认全互关，保持老行为；管理员可在后台关掉任意一条边。
+ * 客户端语义：`watchee` = 我关注了对方，`watcher` = 对方关注了我；
+ * 私聊发帖要求「对方关注了我」（watcher=true），见 useChatNavigation.js 的 inputDisabled。
+ * 默认策略：每个人「关注自己」是隐式的（watchFlags 直接返回 true/true），不落库、不改数据；
+ * 用户之间默认零关注，需要时再由用户或管理员显式加边。
  */
-export function ensureWatches(db) {
-  const count = db.prepare('SELECT COUNT(*) AS n FROM watches').get()
-  if (Number(count?.n || 0) > 0) return
-  seedAllWatches(db)
+export function ensureWatches() {
+  // 默认关注是隐式规则，启动时不写 watches 表。
 }
 
+/** 兼容旧调用点：新用户默认只关注自己（隐式），不写库。 */
+export function ensureWatchForUser() {}
+
+/** 管理员在后台显式点「补齐全员互关」时才使用：两两互相关注。 */
 export function seedAllWatches(db) {
   const now = Math.floor(Date.now() / 1000)
   const users = db.prepare('SELECT id FROM users ORDER BY id ASC').all()
@@ -204,17 +208,6 @@ export function seedAllWatches(db) {
       if (a.id === b.id) continue
       insert.run(a.id, b.id, now)
     }
-  }
-}
-
-/** 新用户入场时与所有人互相关注（等价于既有部署的默认行为）。 */
-export function ensureWatchForUser(db, userId) {
-  const now = Math.floor(Date.now() / 1000)
-  const others = db.prepare('SELECT id FROM users WHERE id <> ?').all(userId)
-  const insert = db.prepare('INSERT OR IGNORE INTO watches (watcher_id, watchee_id, created_at) VALUES (?, ?, ?)')
-  for (const o of others) {
-    insert.run(userId, o.id, now)
-    insert.run(o.id, userId, now)
   }
 }
 
@@ -229,7 +222,9 @@ export function setWatch(db, watcherId, watcheeId, enabled) {
 
 /** 返回 { watchee, watcher } 两个布尔量，供 /chat/info 与 /chat/users 按查看者展开。 */
 export function watchFlags(db, viewerId, targetId) {
-  if (!viewerId || !targetId || viewerId === targetId) return { watchee: false, watcher: false }
+  if (!viewerId || !targetId) return { watchee: false, watcher: false }
+  // 默认关注自己：查看自己恒为 true/true，属于隐式规则，不查库也不写库。
+  if (viewerId === targetId) return { watchee: true, watcher: true }
   const watched = !!db.prepare('SELECT 1 FROM watches WHERE watcher_id = ? AND watchee_id = ?').get(viewerId, targetId)
   const watching = !!db.prepare('SELECT 1 FROM watches WHERE watcher_id = ? AND watchee_id = ?').get(targetId, viewerId)
   return { watchee: watched, watcher: watching }
