@@ -262,6 +262,17 @@ export function createChatServer(customConfig = {}) {
         err: { message: `消息过长，上限 ${cfg.lengthLimit} 字节` },
       })
     }
+    try {
+      const parsed = JSON.parse(content)
+      if (parsed && parsed.type === 'file' && parsed.url && !parsed.data) {
+        if (typeof parsed.url !== 'string' || !/^\/api\/files\/[a-f0-9]{32}$/.test(parsed.url)) {
+          return sendJson(res, 200, {
+            success: false,
+            err: { message: '非法的文件地址：仅允许本站上传的文件' },
+          })
+        }
+      }
+    } catch {}
     const receiverType = type === 'group' ? 'Group' : (type === 'user' || type === 'send_user' ? 'User' : '')
     if (!receiverType) {
       return sendJson(res, 200, { success: false, err: { message: '无效的消息类型' } })
