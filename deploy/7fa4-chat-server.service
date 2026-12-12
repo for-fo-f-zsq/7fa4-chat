@@ -1,0 +1,19 @@
+[Unit]
+Description=7FA4 Chat Self-Hosted Backend
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/7fa4-chat-server
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8090
+Environment=SERVER_ID=forfof-chat
+Environment=SERVER_NAME=Forfof Chat
+Environment=SECURE_COOKIE=1
+ExecStart=/usr/bin/node /opt/7fa4-chat-server/src/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
