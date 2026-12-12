@@ -21,6 +21,7 @@ export function openDatabase(cfg) {
       nickname TEXT NOT NULL DEFAULT '',
       real_name TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
+      information TEXT NOT NULL DEFAULT '',
       school TEXT NOT NULL DEFAULT '',
       grade_class TEXT NOT NULL DEFAULT '',
       graduate_year INTEGER NOT NULL DEFAULT 0,
@@ -127,6 +128,11 @@ export function openDatabase(cfg) {
   } catch {
     // 已存在则忽略
   }
+  try {
+    db.exec("ALTER TABLE users ADD COLUMN information TEXT NOT NULL DEFAULT '';")
+  } catch {
+    // 已存在则忽略
+  }
 
   return db
 }
@@ -139,8 +145,8 @@ export function formatUser(row) {
     uid: row.username,
     email: row.email || '',
     nickname: row.nickname || row.username,
-    information: '',
-    real_name: row.real_name || row.nickname || row.username,
+    information: row.information || '',
+    real_name: row.real_name || '',
     pinyin: '',
     id_card: '',
     phone: '',

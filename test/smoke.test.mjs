@@ -72,6 +72,18 @@ try {
   assert.equal(usersResp.users[0].watcher, true)
   assert.equal(info.groups.length, 1)
 
+  // 4b) 修改个人资料（POST /user/:id/edit，支持 form-urlencoded）
+  const editBody = new URLSearchParams({ nickname: 'AliceNew', information: 'hello world', email: 'alice@example.com' })
+  const editResp = await (await fetch(`${base}/user/${info.user.id}/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie },
+    body: editBody.toString(),
+  })).json()
+  assert.equal(editResp.success, true)
+  assert.equal(editResp.user.nickname, 'AliceNew')
+  assert.equal(editResp.user.information, 'hello world')
+  assert.equal(editResp.user.email, 'alice@example.com')
+
   // 5) 发消息 + 拉消息 + target-times
   const sendJson = await (await fetch(`${base}/chat/chat`, {
     method: 'POST',

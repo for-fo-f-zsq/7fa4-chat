@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import { loadConfig } from './config.js'
 import { openDatabase, formatUser, formatChatRow, ensureDefaultGroup, ensureWatches, watchFlags, setWatch, ensureWatchForUser } from './db.js'
 import { createAdmin } from './admin.js'
-import { generateSessionToken, parseCookies, sha256Hex, verifyPassword } from './auth.js'
+import { generateSessionToken, hashForStorage, parseCookies, sha256Hex, verifyPassword } from './auth.js'
 import {
   contentDispositionAttachment,
   listToolPackages,
@@ -162,6 +162,72 @@ export function createChatServer(customConfig = {}) {
     if (!target) return sendJson(res, 200, { success: false, err: { message: '用户不存在' } })
     setWatch(db, user.id, target.id, true)
     return sendJson(res, 200, { success: true })
+  }
+
+  /** POST /user/:id/edit — 对齐 oj_web/modules/user.js 的个人资料修改接口（支持 JSON 与 form-urlencoded） */
+  function handleEditProfile(req, res, user, targetId, body) {
+    const tid = Number(targetId)
+    if (!Number.isFinite(tid) || tid <= 0) {
+      return sendJson(res, 400, { success: false, error: '无效的用户 ID' })
+    }
+    if (tid !== Number(user.id) && !user.is_admin) {
+      return sendJson(res, 403, { success: false, error: '您没有权限修改此用户的资料' })
+    }
+    const target = db.prepare('SELECT * FROM users WHERE id = ?').get(tid)
+    if (!target) return sendJson(res, 404, { success: false, error: '无此用户' })
+
+    const updates = []
+    const args = []
+
+    if (body && body.nickname !== undefined) {
+      const nick = String(body.nickname || '').trim()
+      if (nick.length > 15) return sendJson(res, 200, { success: false, error: '昵称长度不能超过 15 个字符' })
+      updates.push('nickname = ?')
+      args.push(nick)
+    }
+    if (body && body.information !== undefined) {
+      const info = String(body.information || '').trim()
+      if (info.length > 500) return sendJson(res, 200, { success: false, error: '个性签名长度不能超过 500 个字符' })
+      updates.push('information = ?')
+      args.push(info)
+    }
+    if (body && body.email !== undefined) {
+      const email = String(body.email || '').trim()
+      if (email.length > 120) return sendJson(res, 200, { success: false, error: '邮箱长度过长' })
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return sendJson(res, 200, { success: false, error: '邮箱格式不正确' })
+      }
+      updates.push('email = ?')
+      args.push(email)
+    }
+
+    let passwordChanged = false
+    const newPwd = body && body.new_password ? String(body.new_password) : ''
+    if (newPwd) {
+      const oldPwd = body && body.old_password ? String(body.old_password) : ''
+      if (!user.is_admin || tid === Number(user.id)) {
+        if (!oldPwd || !verifyPassword(oldPwd, target.password_hash)) {
+          return sendJson(res, 200, { success: false, error: '旧密码错误' })
+        }
+      }
+      updates.push('password_hash = ?')
+      args.push(hashForStorage(newPwd))
+      passwordChanged = true
+    }
+
+    if (updates.length) {
+      args.push(tid)
+      db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...args)
+    }
+    if (passwordChanged) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(tid)
+    }
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(tid)
+    return sendJson(res, 200, {
+      success: true,
+      passwordChanged,
+      user: formatUser(updated),
+    })
   }
 
   const admin = createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensureWatchForUser })
@@ -645,6 +711,12 @@ export function createChatServer(customConfig = {}) {
       if (/^\/user\/\d+\/friend\/json$/.test(p) && req.method === 'POST') {
         const body = await readJsonBody(req)
         return handleAddFriend(req, res, user, body)
+      }
+      // 修改个人资料（对齐 oj_web/modules/user.js `POST /user/:id/edit`）
+      const editMatch = p.match(/^\/user\/(\d+)\/edit$/)
+      if (editMatch && req.method === 'POST') {
+        const body = await readJsonBody(req)
+        return handleEditProfile(req, res, user, editMatch[1], body)
       }
       if (p === '/chat/chat' && req.method === 'GET') return handleChatGet(req, res, user, url)
       if (p === '/chat/chat' && req.method === 'POST') {
