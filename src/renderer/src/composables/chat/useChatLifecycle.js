@@ -1,6 +1,7 @@
 import { nextTick, onMounted, onUnmounted } from 'vue'
 import { store, updateConnStatus, flushConnStatusHistory } from '../../store.js'
 import { applyFontSize, ranklistOrder, usersJson } from '../../utils.js'
+import { loadUsersDb } from '../../utils/users.js'
 import { showToast } from '../useToast.js'
 import { ALLOWED_THEME_VARS, isValidThemeVarValue } from '../modals/useThemeEditor.js'
 import { engineInfo, engineSnapshot, isEngineMode } from '../../engine/bridge.js'
@@ -84,6 +85,8 @@ export function useChatLifecycle({
     if (apiUrlChanged) {
       polling.resetInfoTimestamp()
       polling.wakePoll()
+      // 切换后端后重新加载姓名库：官方后端才有 users.7c，自建后端必须立即清空旧数据
+      void loadUsersDb()
     }
   }
 

@@ -145,7 +145,11 @@ function login() {
 }
 
 function openApiSettings() {
-  const url = (apiUrl.value).replace(/\/$/, '') + ':8888'
+  const raw = String(apiUrl.value || '').replace(/\/+$/, '')
+  // 官方 OJ 站点在 :8888；自建后端站点与 API 同源，不能强加端口
+  const url = /^https?:\/\/(jx|in)\.7fa4\.cn$/i.test(raw)
+    ? `${raw.replace(/^http:\/\//i, 'https://')}:8888`
+    : raw
   window.api.openExternal(url)
 }
 

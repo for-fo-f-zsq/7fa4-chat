@@ -25,7 +25,13 @@ export function getNoticeOriginBase() {
   if (/^https?:\/\/(jx|in)\.7fa4\.cn$/i.test(raw)) {
     return `${raw.replace(/^http:\/\//i, 'https://')}:8888`
   }
-  return `${DEFAULT_API_URL.replace(/^http:\/\//i, 'https://')}:8888`
+  // 自建/第三方后端：公告里的站内链接必须解析到该后端自己的站点，不能回落官方站点
+  try {
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
+    return u.origin
+  } catch {
+    return `${DEFAULT_API_URL.replace(/^http:\/\//i, 'https://')}:8888`
+  }
 }
 
 export function openNoticeJumpUrl(jumpUrl) {
