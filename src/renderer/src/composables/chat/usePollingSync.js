@@ -440,7 +440,9 @@ export function usePollingSync({
       await ensureEngineStarted({ pollInterval: getSetting().pollInterval })
       if (!infoLoopRunning) { store.initializing = false; return }
       recordStage('等待服务端首轮数据')
-      const info = (prefetchedInfo && prefetchedInfo.success) ? prefetchedInfo : await waitEngineInfo()
+      const hasFullInfo = prefetchedInfo && prefetchedInfo.success &&
+        (Array.isArray(prefetchedInfo.friends) || Array.isArray(prefetchedInfo.groups))
+      const info = hasFullInfo ? prefetchedInfo : await waitEngineInfo()
       if (!infoLoopRunning) { store.initializing = false; return }
       if (info && info.success) {
         failCount = 0

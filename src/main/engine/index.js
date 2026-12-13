@@ -891,6 +891,9 @@ function createEngine(options = {}) {
     if (state.running && !forceFull) {
       state.pollInterval = poll;
       status.onStart();
+      if (state.infoRaw) {
+        hub.emit('oj-info', state.infoRaw);
+      }
       if (state.initialDone) {
         hub.emit('oj-initial-done', { ok: true, totalFetched: state.initialFetchCount });
       }

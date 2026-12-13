@@ -23,6 +23,10 @@ on:
         description: '只替换线上 v5.1.0 的安卓包（GitHub Release + GitLab generic 包，其余资产不动）'
         type: boolean
         default: false
+      replace_all_assets:
+        description: '全矩阵重建后覆盖线上 v5.1.0 的全部发行资产（GitHub Release + GitLab 包，不动 tag）'
+        type: boolean
+        default: false
 
 permissions:
   contents: read    # 默认只读；仅 release job 提升为 write
@@ -432,7 +436,7 @@ jobs:
   # 此处不再重复运行 build-tools（本工作流只发布应用本体与 Android 安装包）。
   release-github:
     needs: [preflight, test, build, build-android]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.replace_all_assets)
     permissions:
       contents: write
     concurrency:
@@ -477,8 +481,8 @@ jobs:
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
+          tag_name: v${{ needs.preflight.outputs.version }}
+          name: v${{ needs.preflight.outputs.version }}
           body_path: release-body.md
           draft: false
           prerelease: false
@@ -493,7 +497,7 @@ jobs:
 
   release-gitlab:
     needs: [preflight, test, build, build-android]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.replace_all_assets)
     concurrency:
       group: release-gitlab-${{ github.ref }}
       cancel-in-progress: false
