@@ -62,3 +62,6 @@ tmp-*
 # 站点本地静态托管的网页端同步产物（由 build:web --copy-to-site 生成，避免重复大文件入库）
 /site/public/web/
 
+
+# 本地打包产物
+/dist/

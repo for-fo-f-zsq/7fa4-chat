@@ -86,7 +86,7 @@ function failResult(message, code) {
  * @param {string} [options.baseUrl] 同源部署时留空；单测可传 'http://oj.test'
  * @param {Function} [options.getBaseUrl] 动态返回 baseUrl（如 Android 切换服务器）
  * @param {string} [options.scope] `/chat/target-times` 的 scope 参数（与旧网页版一致，可留空）
- * @param {boolean} [options.fullCrawl] 为 true 时启用桌面端全量首爬（3 类 take=100）并轮询全部会话
+ * @param {boolean|Function} [options.fullCrawl] 为 true（或返回 true 的函数，start 时解析）时启用桌面端全量首爬（3 类 take=100）并轮询全部会话
  */
 export function createWebEngine(options = {}) {
   const fetchImpl = options.fetchImpl || ((url, init) => fetch(url, init))
@@ -96,7 +96,8 @@ export function createWebEngine(options = {}) {
   const staticBaseUrl = String(options.baseUrl || '').replace(/\/+$/, '')
   const getBaseUrl = typeof options.getBaseUrl === 'function' ? options.getBaseUrl : null
   const scope = options.scope || ''
-  const fullCrawl = !!options.fullCrawl
+const fullCrawlOption = options.fullCrawl
+let fullCrawl = !!fullCrawlOption
 
   const state = {
     running: false,
@@ -728,6 +729,8 @@ export function createWebEngine(options = {}) {
   async function start(args = {}) {
     state.pollInterval = normalizePoll(args.pollInterval != null ? args.pollInterval : args.pollIntervalMs)
     resetForStart()
+    // Android：本地库为空时才做全量首爬；有缓存则只建 target-times 基线 + 按需拉当前会话。
+    fullCrawl = typeof fullCrawlOption === 'function' ? !!(await fullCrawlOption()) : !!fullCrawlOption
     state.running = false
     state.sessionValid = false
     state.connState = 'connecting'

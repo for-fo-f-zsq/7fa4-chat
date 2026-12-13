@@ -286,6 +286,331 @@ function unsubNoop() {
 /**
  * 创建浏览器版 window.api 对象（纯对象，不依赖 window 之外的宿主能力）。
  */
+// ---------- 本地聊天库（IndexedDB，仅 Android 原生壳启用） ----------
+// 移植自 4.0.3 的 web-api.js：Android 每次启动先从本地库恢复会话/消息/偏好，
+// 只有本地库为空时才做一次全量首爬；网页版仍不做本地库（方案 A），刷新后由引擎重拉。
+const DB_NAME = '7fa4chat'
+const DB_VERSION = 1
+const LOCAL_KEY_VER = 2
+let dbPromise = null
+
+function isNativeShell() {
+  return typeof window !== 'undefined' && window.__7FA4_NATIVE__ === true
+}
+
+function normalizeMsgFree(m) {
+  const v = m && (m.token_free ?? m.free)
+  return v === true || v === 1 || v === '1'
+}
+
+function webPrefsKey(uid) {
+  return `7fa4_prefs_${Number(uid)}`
+}
+function loadWebPrefs(uid) {
+  try {
+    const raw = localStorage.getItem(webPrefsKey(uid))
+    const o = raw ? JSON.parse(raw) : null
+    return o && typeof o === 'object' ? o : {}
+  } catch { return {} }
+}
+function saveWebPrefs(uid, prefs) {
+  try { if (prefs && typeof prefs === 'object') localStorage.setItem(webPrefsKey(uid), JSON.stringify(prefs)) } catch {}
+}
+
+/** 本地缓存版本校验（幂等）：kv 中无版本标记即为旧版数据 → 清空 convos/messages/prefs */
+function resetIfStale(db) {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = () => { if (!done) { done = true; resolve() } }
+    try {
+      const t = db.transaction(['kv', 'convos', 'messages', 'prefs'], 'readwrite')
+      const kv = t.objectStore('kv')
+      const r = kv.get('key-ver')
+      r.onsuccess = () => {
+        if (String((r.result && r.result.value) || '') === String(LOCAL_KEY_VER)) return
+        for (const name of ['convos', 'messages', 'prefs']) t.objectStore(name).clear()
+        kv.put({ key: 'key-ver', value: String(LOCAL_KEY_VER) })
+      }
+      t.oncomplete = finish
+      t.onerror = finish
+      t.onabort = finish
+    } catch { finish() }
+  })
+}
+
+/** 打开（必要时创建）本地聊天库；web-bootstrap 也会用它判断本地是否有缓存。 */
+export function openChatDb() {
+  if (dbPromise) return dbPromise
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains('convos')) {
+        const s = db.createObjectStore('convos', { keyPath: ['uid', 'kind', 'cid'] })
+        s.createIndex('byUid', 'uid')
+      }
+      if (!db.objectStoreNames.contains('messages')) {
+        const s = db.createObjectStore('messages', { keyPath: ['uid', 'kind', 'cid', 'mid'] })
+        s.createIndex('byUid', 'uid')
+        s.createIndex('byConvo', ['uid', 'kind', 'cid'])
+      }
+      if (!db.objectStoreNames.contains('prefs')) {
+        db.createObjectStore('prefs', { keyPath: ['uid', 'key'] })
+      }
+      if (!db.objectStoreNames.contains('kv')) {
+        db.createObjectStore('kv', { keyPath: 'key' })
+      }
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  }).then(async (db) => {
+    await resetIfStale(db)
+    return db
+  })
+  return dbPromise
+}
+
+/** 本地库里的消息总数（Android 判断是否需要全量首爬）。 */
+export async function chatDbMessageCount() {
+  try {
+    const db = await openChatDb()
+    return await new Promise((resolve, reject) => {
+      const r = db.transaction(['messages'], 'readonly').objectStore('messages').count()
+      r.onsuccess = () => resolve(Number(r.result) || 0)
+      r.onerror = () => reject(r.error)
+    })
+  } catch { return 0 }
+}
+
+function tx(stores, mode, fn) {
+  return openChatDb().then((db) => new Promise((resolve, reject) => {
+    const t = db.transaction(stores, mode)
+    const result = { value: undefined }
+    t.oncomplete = () => resolve(result.value)
+    t.onerror = () => reject(t.error)
+    t.onabort = () => reject(t.error)
+    fn(t, result)
+  }))
+}
+function reqAsPromise(r) {
+  return new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+}
+function storeAll(request) {
+  return reqAsPromise(request)
+}
+
+const chatStore = {
+  async init(uid) {
+    if (!isNativeShell()) return { success: true }
+    await openChatDb()
+    return { success: true }
+  },
+  async loadConvos(uid) {
+    if (!isNativeShell()) return { success: true, users: {}, groups: {} }
+    const rows = await tx(['convos'], 'readonly', (t, out) => {
+      out.value = storeAll(t.objectStore('convos').index('byUid').getAll(IDBKeyRange.only(Number(uid))))
+    })
+    const users = {}
+    const groups = {}
+    for (const r of rows || []) {
+      if (r.kind === 'group') groups[r.cid] = r.meta
+      else users[r.cid] = r.meta
+    }
+    return { success: true, users, groups }
+  },
+  saveConvos(uid, convos) {
+    return tx(['convos'], 'readwrite', (t) => {
+      const s = t.objectStore('convos')
+      for (const c of convos || []) s.put({ uid: Number(uid), kind: c.kind, cid: Number(c.cid), meta: c.meta, updated: Date.now() })
+    }).then(() => ({ success: true }))
+  },
+  async saveMessages(uid, kind, cid, msgs) {
+    await tx(['messages'], 'readwrite', (t) => {
+      const s = t.objectStore('messages')
+      for (const m of msgs || []) {
+        if (m == null) continue
+        const mid = m.mid ?? m.id
+        if (mid == null) continue
+        s.put({
+          uid: Number(uid),
+          kind,
+          cid: Number(cid),
+          mid: Number(mid),
+          send_time: Number(m.send_time || 0),
+          content: { ...m, id: Number(mid), mid: Number(mid), free: normalizeMsgFree(m) },
+        })
+      }
+    })
+    return { success: true, count: (msgs || []).length }
+  },
+  /** 全量快照：与桌面 saveAll 相同语义（INSERT OR REPLACE 增量合并，不做会话级 DELETE） */
+  async saveAll(uid, { convos, prefs, messages } = {}) {
+    // 网页版保持 5.1.0 的空实现：不落会话/消息/偏好（刷新后由引擎重拉）。
+    if (!isNativeShell()) return { success: true }
+    const u = Number(uid)
+    await tx(['convos', 'messages', 'prefs'], 'readwrite', (t) => {
+      if (Array.isArray(convos)) {
+        const cs = t.objectStore('convos')
+        for (const c of convos) cs.put({ uid: u, kind: c.kind, cid: Number(c.cid), meta: c.meta, updated: Date.now() })
+      }
+      if (messages && typeof messages === 'object') {
+        const ms = t.objectStore('messages')
+        for (const [key, msgs] of Object.entries(messages)) {
+          const [kind, cid] = key.split(':')
+          if (!kind || cid == null || !Array.isArray(msgs)) continue
+          for (const m of msgs) {
+            if (m == null || m.id == null) continue
+            ms.put({
+              uid: u,
+              kind,
+              cid: Number(cid),
+              mid: Number(m.id),
+              send_time: Number(m.send_time || 0),
+              content: { ...m, id: Number(m.id), mid: Number(m.id), free: normalizeMsgFree(m) },
+            })
+          }
+        }
+      }
+      if (prefs && typeof prefs === 'object') {
+        const ps = t.objectStore('prefs')
+        for (const [k, v] of Object.entries(prefs)) ps.put({ uid: u, key: k, value: v })
+      }
+    })
+    return { success: true }
+  },
+  async loadMessages(uid, kind, cid, limit = 500, before = null) {
+    if (!isNativeShell()) return { success: true, data: [] }
+    const rows = await tx(['messages'], 'readonly', (t, out) => {
+      out.value = storeAll(t.objectStore('messages').index('byConvo').getAll(IDBKeyRange.only([Number(uid), kind, Number(cid)])))
+    })
+    const list = (rows || [])
+      .filter((r) => (before == null || r.send_time < Number(before)))
+      .sort((a, b) => b.send_time - a.send_time || b.mid - a.mid)
+      .slice(0, Number(limit))
+      .map((r) => ({ ...r.content, free: normalizeMsgFree(r.content) }))
+    return { success: true, data: list }
+  },
+  async loadLastMessages(uid) {
+    if (!isNativeShell()) return { success: true, data: [] }
+    const rows = await tx(['messages'], 'readonly', (t, out) => {
+      out.value = storeAll(t.objectStore('messages').index('byUid').getAll(IDBKeyRange.only(Number(uid))))
+    })
+    const latest = new Map()
+    for (const r of rows || []) {
+      const k = r.kind + ':' + r.cid
+      const prev = latest.get(k)
+      if (!prev || r.mid > prev.mid) latest.set(k, r)
+    }
+    const data = []
+    for (const r of latest.values()) data.push({ kind: r.kind, cid: r.cid, msg: { ...r.content, free: normalizeMsgFree(r.content) } })
+    return { success: true, data }
+  },
+  async cleanMessages(uid, keepPerConvo = 2000) {
+    const rows = await tx(['messages'], 'readonly', (t, out) => {
+      out.value = storeAll(t.objectStore('messages').index('byUid').getAll(IDBKeyRange.only(Number(uid))))
+    })
+    const byConvo = new Map()
+    for (const r of rows || []) {
+      const k = r.kind + ':' + r.cid
+      if (!byConvo.has(k)) byConvo.set(k, [])
+      byConvo.get(k).push(r)
+    }
+    let removed = 0
+    await tx(['messages'], 'readwrite', (t) => {
+      const s = t.objectStore('messages')
+      for (const list of byConvo.values()) {
+        if (list.length <= keepPerConvo) continue
+        list.sort((a, b) => a.mid - b.mid)
+        const excess = list.slice(0, list.length - keepPerConvo)
+        for (const r of excess) { s.delete([r.uid, r.kind, r.cid, r.mid]); removed++ }
+      }
+    })
+    return { success: true, removed }
+  },
+  async loadPrefs(uid) {
+    if (!isNativeShell()) return { success: true, data: {} }
+    const rows = await tx(['prefs'], 'readonly', (t, out) => {
+      out.value = storeAll(t.objectStore('prefs').getAll())
+    })
+    const out = {}
+    for (const r of rows || []) if (r.uid === Number(uid)) out[r.key] = r.value
+    return { success: true, data: out }
+  },
+  savePrefs(uid, entries) {
+    return tx(['prefs'], 'readwrite', (t) => {
+      const s = t.objectStore('prefs')
+      for (const [k, v] of Object.entries(entries || {})) s.put({ uid: Number(uid), key: k, value: v })
+    }).then(() => ({ success: true }))
+  },
+  async exportAll(uid) {
+    if (!isNativeShell()) return { success: true, users: {}, groups: {}, messages: {}, prefs: {} }
+    const u = Number(uid)
+    const [convos, msgs, prefs] = await Promise.all([
+      tx(['convos'], 'readonly', (t, out) => { out.value = storeAll(t.objectStore('convos').getAll()) }),
+      tx(['messages'], 'readonly', (t, out) => { out.value = storeAll(t.objectStore('messages').getAll()) }),
+      tx(['prefs'], 'readonly', (t, out) => { out.value = storeAll(t.objectStore('prefs').getAll()) }),
+    ])
+    const users = {}
+    const groups = {}
+    for (const r of convos || []) {
+      if (r.uid !== u) continue
+      if (r.kind === 'group') groups[r.cid] = r.meta
+      else users[r.cid] = r.meta
+    }
+    const messages = {}
+    for (const r of msgs || []) {
+      if (r.uid === u && r.content && r.content.id != null) {
+        messages[r.content.id] = { ...r.content, free: normalizeMsgFree(r.content) }
+      }
+    }
+    const prefData = {}
+    for (const r of prefs || []) if (r.uid === u) prefData[r.key] = r.value
+    return { success: true, users, groups, messages, prefs: prefData }
+  },
+  /** 恢复备份（importLegacyData 语义：按 message_ids 归属会话） */
+  async importAll(uid, data) {
+    if (!isNativeShell()) return { success: true, messages: 0 }
+    if (!data || typeof data !== 'object') return { success: false, error: '数据格式异常' }
+    const u = Number(uid)
+    const convoMap = new Map()
+    const convos = []
+    for (const g of Object.values(data.users || {})) {
+      const cid = Number(g.uid ?? g.id)
+      convos.push({ kind: 'user', cid, meta: g })
+      for (const mid of g.message_ids || []) convoMap.set(Number(mid), ['user', cid])
+    }
+    for (const g of Object.values(data.groups || {})) {
+      const cid = Number(g.gid ?? g.id)
+      convos.push({ kind: 'group', cid, meta: g })
+      for (const mid of g.message_ids || []) convoMap.set(Number(mid), ['group', cid])
+    }
+    const byConvo = new Map()
+    let total = 0
+    for (const m of Object.values(data.messages || {})) {
+      if (!m || m.id == null) continue
+      const loc = convoMap.get(Number(m.id))
+      if (!loc) continue
+      const k = loc.join(':')
+      if (!byConvo.has(k)) byConvo.set(k, [])
+      byConvo.get(k).push({ ...m, mid: Number(m.id), send_time: m.send_time || 0, free: normalizeMsgFree(m) })
+      total++
+    }
+    await this.saveAll(u, {
+      convos,
+      prefs: {
+        drafts: data.drafts || {},
+        mutedConvos: data.mutedConvos || {},
+        hiddenConvos: data.hiddenConvos || {},
+        pinnedConvos: data.pinnedConvos || {},
+        stickers: data.stickers || [],
+        ownVotes: Array.isArray(data.ownVotes) ? data.ownVotes : [],
+      },
+      messages: Object.fromEntries(byConvo),
+    })
+    return { success: true, messages: total }
+  },
+}
+
 export function createWebApi() {
   return {
     getVersion: async () => (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0'),
@@ -364,15 +689,15 @@ export function createWebApi() {
       } catch {}
     },
 
-    // ---- 本地聊天库：方案 A 不做 IndexedDB，全部内存空实现（页面刷新后由引擎全量重拉） ----
-    storeInit: async () => ({ success: true }),
-    storeLoadConvos: async () => ({ success: true, users: {}, groups: {} }),
-    storeLoadLastMessages: async () => ({ success: true, data: [] }),
-    storeLoadMessages: async () => ({ success: true, data: [] }),
-    storeSaveAll: async () => ({ success: true }),
-    storeLoadPrefs: async () => ({ success: true, data: {} }),
-    storeExportAll: async () => ({ success: true, users: {}, groups: {}, messages: {}, prefs: {} }),
-    storeImportAll: async () => ({ success: true, messages: 0 }),
+    // ---- 本地聊天库：Android 原生壳启用 IndexedDB（4.0.3 语义）；网页版仍为空实现 ----
+    storeInit: (uid) => chatStore.init(uid),
+    storeLoadConvos: (uid) => chatStore.loadConvos(uid),
+    storeLoadLastMessages: (uid) => chatStore.loadLastMessages(uid),
+    storeLoadMessages: (uid, kind, cid, limit, before) => chatStore.loadMessages(uid, kind, cid, limit, before),
+    storeSaveAll: (uid, data) => chatStore.saveAll(uid, data),
+    storeLoadPrefs: (uid) => chatStore.loadPrefs(uid),
+    storeExportAll: (uid) => chatStore.exportAll(uid),
+    storeImportAll: (uid, data) => chatStore.importAll(uid, data),
 
     // ---- 生命周期：页面隐藏/离开时让渲染层尽力落盘（web 上没有真正的 close 拦截） ----
     onAppFlushBeforeClose: on('flushBeforeClose'),
