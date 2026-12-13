@@ -163,6 +163,25 @@ test('启动：探测 /chat/info → 发 oj-status，初始同步发 oj-info/oj-
   assert.equal(startResult.state.sessionValid, true);
   assert.ok(events.some((e) => e.name === 'oj-status'), '应广播连接状态');
 
+  // 状态名必须与桌面端 status.rs 契约一致（ok/connecting/reconnecting/offline/rejected），
+  // 否则可用率会全部记成「波动」、设置页也会落到兜底的「连接就绪」。
+  const statuses = events.filter((e) => e.name === 'oj-status').map((e) => e.payload);
+  assert.equal(statuses[0].state, 'connecting', '启动探测前应先广播 connecting');
+  assert.equal(statuses[0].online, false, 'connecting 阶段不宣称已连接');
+  const okStatus = statuses.find((s) => s.state === 'ok');
+  assert.ok(okStatus, '探测成功后必须广播 state=ok');
+  assert.equal(okStatus.online, true);
+  assert.equal(okStatus.apiReachable, true);
+  assert.equal(okStatus.sessionValid, true);
+  assert.equal(okStatus.failCount, 0);
+
+  // 手动重连：立即回到 connecting，不再伪装成 online，等真实探测结果再更新。
+  const reconnect = await engine.rpc('oj-reconnect');
+  assert.equal(reconnect.success, true);
+  const lastStatus = events.filter((e) => e.name === 'oj-status').at(-1).payload;
+  assert.equal(lastStatus.state, 'connecting');
+  assert.equal(lastStatus.online, false);
+
   // 启动后立刻排了一轮初始同步（delay 0）。
   await timers.advance(0);
   await engine.whenIdle();
