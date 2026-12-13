@@ -7,7 +7,7 @@
  * 直接 node 起 vite 的 bin（不走 npx/.cmd）：Windows/Linux 下更稳，也不依赖 PATH。
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, statSync, rmSync, cpSync, renameSync, readdirSync } from 'node:fs'
+import { existsSync, statSync, rmSync, cpSync, renameSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,6 +37,44 @@ if (!existsSync(index)) {
 }
 console.log('[build-web] 完成：' + outDir)
 console.log('[build-web] index.html ' + statSync(index).size + ' B')
+
+// PWA：把 web-pwa/（manifest + sw.js + icons）并进产物，并给 index.html 注入安装所需标签。
+// 只影响网页版产物，桌面 Electron 与 Android WebView 的入口构建不受影响。
+const webBase = (process.env.WEB_BASE || '/7fa4-chat/web/').replace(/\/?$/, '/')
+const pwaDir = resolve(root, 'web-pwa')
+if (existsSync(pwaDir)) {
+  cpSync(pwaDir, outDir, { recursive: true })
+  let html = readFileSync(index, 'utf8')
+  if (!html.includes('manifest.webmanifest')) {
+    const headTags = [
+      '    <!-- PWA：可安装为独立窗口（iOS / Android 添加到主屏幕） -->',
+      '    <link rel="manifest" href="' + webBase + 'manifest.webmanifest">',
+      '    <link rel="apple-touch-icon" sizes="180x180" href="' + webBase + 'icons/apple-touch-icon-180.png">',
+      '    <link rel="icon" type="image/png" sizes="192x192" href="' + webBase + 'icons/icon-192.png">',
+      '    <meta name="theme-color" content="#F9FBFE">',
+      '    <meta name="apple-mobile-web-app-capable" content="yes">',
+      '    <meta name="mobile-web-app-capable" content="yes">',
+      '    <meta name="apple-mobile-web-app-title" content="7FA4 Chat">',
+      '    <meta name="apple-mobile-web-app-status-bar-style" content="default">',
+      '    <meta name="application-name" content="7FA4 Chat">',
+      '  </head>'
+    ].join('\n')
+    const swScript = [
+      '    <script>',
+      "      if ('serviceWorker' in navigator) {",
+      '        window.addEventListener(\'load\', function () {',
+      "          navigator.serviceWorker.register('" + webBase + "sw.js', { scope: '" + webBase + "' }).catch(function () {})",
+      '        })',
+      '      }',
+      '    </script>',
+      '  </body>'
+    ].join('\n')
+    html = html.replace('</head>', headTags).replace('</body>', swScript)
+    writeFileSync(index, html)
+    console.log('[build-web] 已注入 PWA manifest / 图标 / Service Worker 注册')
+  }
+  console.log('[build-web] 已并入 PWA 资源：' + pwaDir)
+}
 
 // 可选：同步产物进官网静态目录（使用 staging 目录切换，避免部署期间服务读到半成品）
 if (process.argv.includes('--copy-to-site')) {

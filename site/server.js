@@ -53,6 +53,8 @@ const MIME = {
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
+  // PWA 安装清单（网页版 /web/manifest.webmanifest）
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   // 网页版（/7fa4-chat/web/）带的资料库：加密后的用户名表，浏览器自己解密
   '.7c': 'application/octet-stream'
 };
@@ -444,11 +446,13 @@ function serveFile(req, res, absPath, st) {
   const ext = path.extname(absPath).toLowerCase();
   const type = MIME[ext] || 'application/octet-stream';
   const isHtml = ext === '.html';
+  // service worker 与安装清单必须及时更新：装到主屏的用户要能尽快拿到新版本
+  const isPwaEntry = absPath.endsWith(path.sep + 'sw.js') || ext === '.webmanifest';
   const isUnversionedBundle = path.dirname(absPath) === PUBLIC_DIR && (ext === '.js' || ext === '.css');
   const headers = {
     'Content-Type': type,
     'Content-Length': st.size,
-    'Cache-Control': isHtml || isUnversionedBundle ? 'no-cache' : 'public, max-age=86400',
+    'Cache-Control': isHtml || isUnversionedBundle || isPwaEntry ? 'no-cache' : 'public, max-age=86400',
     ...SEC_HEADERS
   };
   if (req.method === 'HEAD') {

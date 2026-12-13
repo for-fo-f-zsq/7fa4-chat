@@ -115,6 +115,33 @@ node site/server.js        # http://127.0.0.1:5300/web/
 > 与 OJ 不同源，只能验证页面加载与本地构建；登录/收发消息需部署到 `https://jx.7fa4.cn/7fa4-chat/web/`
 > 这类与 OJ 同源的路径下（或本地起反向代理把 `/chat/*`、`/api/*`、`/notices`、`/ranklist` 等转发到 OJ）。
 
+## PWA（添加到主屏幕）
+
+网页版就是 PWA：同一个构建产物里带安装清单和 Service Worker，手机/桌面「添加到主屏幕」后以独立窗口打开，
+不需要 iOS 开发者签名，也不走 App Store。
+
+资源与注入（只在网页版构建生效，桌面 Electron 与 Android WebView 不受影响）：
+
+- 源文件放根目录 `web-pwa/`：`manifest.webmanifest`、`sw.js`、`icons/`（192/512/512 maskable/apple-touch-icon-180）。
+  图标由 `resources/icon/icon.png` 缩放生成；manifest 里用相对路径（`start_url: "./"`），换部署子路径不用改。
+- `scripts/web/build-web-app.mjs` 构建后把 `web-pwa/` 复制进 `out/web/`，并给 `out/web/index.html` 注入
+  `manifest`、`apple-touch-icon`、`theme-color`、`apple-mobile-web-app-*` 等标签和 SW 注册脚本。
+- `site/server.js` 给 `.webmanifest` 配 `application/manifest+json`，`sw.js` 与 manifest 走 `no-cache`，
+  其余静态资源仍按 `max-age=86400`。
+
+Service Worker 边界（`web-pwa/sw.js`）：
+
+- 页面导航：网络优先，成功即刷新外壳缓存；断网回落到缓存的 `index.html`。
+- `assets/`（文件名带 hash）：缓存优先，命中即用。
+- 其余请求（`/chat/*`、`/api/*`、`/notices`、`/ranklist`、图片等）**一律不拦截**，登录态与错误提示仍由页面处理。
+- 缓存放 `7fa4-web-shell-v1` / `7fa4-web-assets-v1`；要强制换壳就改版本号，旧 cache 在 activate 时清掉。
+
+安装方式：Android Chrome 地址栏「安装」或菜单「添加到主屏幕」；iOS Safari 共享 →「添加到主屏幕」
+（必须 https 且证书有效）；桌面 Chrome/Edge 地址栏右侧安装图标。
+
+能力边界：网页版本身没有本地聊天库（见下表），所以断网只能打开界面外壳，登录、消息、工具都依赖网络；
+不做离线发消息队列。iOS 的 Web Push 需要页面加入主屏 + 系统 16.4+，且推送要靠服务端代收，暂未实现。
+
 ## web 降级清单
 
 | 桌面能力 | 网页版处理 | 影响 |
