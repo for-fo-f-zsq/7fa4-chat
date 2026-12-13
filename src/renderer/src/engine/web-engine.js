@@ -175,14 +175,17 @@ let fullCrawl = !!fullCrawlOption
     state.latencyMs = Math.max(0, Math.round(latency || 0))
     state.lastSyncAt = now()
     state.lastError = ''
-    state.connState = 'online'
+    state.connState = 'ok'
     emitStatus()
   }
 
   function noteNetworkError(message) {
     state.failCount += 1
+    // 与桌面端 status.rs 一致：连续失败 3 次以内算「波动/重连中」，超过才判定网络断开。
+    state.online = state.failCount < FAIL_COUNT_THRESHOLD
     state.apiReachable = false
-    state.online = typeof navigator === 'undefined' ? true : navigator.onLine !== false
+    state.sessionValid = false
+    state.latencyMs = 0
     state.lastError = message || '网络错误'
     state.connState = state.online ? 'reconnecting' : 'offline'
     emitStatus()
@@ -190,10 +193,11 @@ let fullCrawl = !!fullCrawlOption
 
   function noteSessionInvalid(message) {
     const wasValid = state.sessionValid
+    state.apiReachable = true
     state.sessionValid = false
-    state.apiReachable = false
+    state.latencyMs = 0
     state.lastError = message || '登录已失效'
-    state.connState = 'relogin'
+    if (state.connState !== 'rejected') state.connState = 'reconnecting'
     emitStatus()
     // 只在「由有效变失效」时发一次 relogin，避免每秒 tick 都把横幅重新弹一遍。
     if (wasValid) emit('oj-relogin', { state: 'rejected', lastError: state.lastError })
@@ -732,7 +736,10 @@ let fullCrawl = !!fullCrawlOption
     // Android：本地库为空时才做全量首爬；有缓存则只建 target-times 基线 + 按需拉当前会话。
     fullCrawl = typeof fullCrawlOption === 'function' ? !!(await fullCrawlOption()) : !!fullCrawlOption
     state.running = false
+    state.online = false
+    state.apiReachable = false
     state.sessionValid = false
+    state.latencyMs = 0
     state.connState = 'connecting'
     emitStatus()
 
@@ -768,6 +775,10 @@ let fullCrawl = !!fullCrawlOption
   function stop() {
     state.running = false
     cancelTimer()
+    state.online = false
+    state.apiReachable = false
+    state.sessionValid = false
+    state.latencyMs = 0
     state.connState = 'connecting'
     emitStatus()
     return { success: true }
@@ -812,7 +823,7 @@ let fullCrawl = !!fullCrawlOption
       state.apiReachable = true
       state.failCount = 0
       state.lastError = ''
-      state.connState = 'online'
+      state.connState = 'ok'
       // 登录成功后立刻拉一次 info，让 snapshot 能给出 self（useChatLifecycle 依赖）。
       const info = await fetchInfo()
       if (!info.error) applyInfo(info.data)
@@ -1001,8 +1012,14 @@ let fullCrawl = !!fullCrawlOption
   }
 
   async function reconnect() {
+    // 与桌面端 onReconnect 一致：立即回到 connecting，等一次真实探测结果再更新。
     state.failCount = 0
-    state.connState = 'reconnecting'
+    state.online = false
+    state.apiReachable = false
+    state.sessionValid = false
+    state.latencyMs = 0
+    state.lastError = ''
+    state.connState = 'connecting'
     emitStatus()
     reschedule(true)
     return { success: true, status: connStatusJson() }

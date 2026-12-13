@@ -160,7 +160,7 @@ const STATE_LABELS = {
 const engineStatusBadge = computed(() => {
   const s = diagnostics.status
   if (!s) return { label: '连接中', tone: 'info' }
-  if (s.sessionValid === false || s.state === 'relogin') return { label: '需重登', tone: 'err' }
+  if (s.sessionValid === false || s.state === 'rejected') return { label: '需重登', tone: 'err' }
   if (s.online === false || s.state === 'offline') return { label: '离线', tone: 'err' }
   if (s.state === 'reconnecting' || (s.failCount && s.failCount > 0)) return { label: '重连中', tone: 'warn' }
   if (s.state === 'ok' || s.state === 'online') return { label: '已连接', tone: 'ok' }
