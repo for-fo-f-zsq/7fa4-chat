@@ -729,10 +729,36 @@ export function createChatServer(customConfig = {}) {
         return handleGroupAction(req, res, user, body)
       }
       if (p === '/notices' && req.method === 'GET') {
-        const rows = db.prepare('SELECT * FROM notices ORDER BY id DESC LIMIT 50').all()
-        return sendJson(res, 200, { success: true, notices: rows })
+        const rows = db.prepare(`
+          SELECT n.*, COALESCE(r.confirmed, 0) AS confirmed, COALESCE(r.read_flag, 0) AS read_flag
+          FROM notices n
+          LEFT JOIN notice_reads r ON r.notice_id = n.id AND r.user_id = ?
+          ORDER BY n.id DESC LIMIT 50
+        `).all(user.id)
+        const notices = rows.map((n) => ({
+          id: n.id,
+          user_id: user.id,
+          date: Number(n.created_at) || 0,
+          title: n.title || '',
+          content: n.content || '',
+          notice_text: n.title && n.content ? `${n.title}：${n.content}` : (n.title || n.content || ''),
+          jump_url: '',
+          checked: !!n.confirmed,
+          noticed: !!n.read_flag,
+        }))
+        return sendJson(res, 200, { success: true, notices })
       }
-      if (/^\/notice\/\d+\/(confirm|read)\/1?$/.test(p) && req.method === 'GET') {
+      const noticeUpdateMatch = p.match(/^\/notice\/(\d+)\/(checked|noticed|confirm|read)(?:\/(1|0)?)?$/)
+      if (noticeUpdateMatch && req.method === 'GET') {
+        const nid = Number(noticeUpdateMatch[1])
+        const rawField = noticeUpdateMatch[2]
+        const col = (rawField === 'checked' || rawField === 'confirm') ? 'confirmed' : 'read_flag'
+        const val = noticeUpdateMatch[3] === '1' ? 1 : 0
+        db.prepare(`
+          INSERT INTO notice_reads (notice_id, user_id, confirmed, read_flag)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(notice_id, user_id) DO UPDATE SET ${col} = excluded.${col}
+        `).run(nid, user.id, col === 'confirmed' ? val : 0, col === 'read_flag' ? val : 0)
         return sendText(res, 200, 'ok')
       }
       if (p === '/api/files' && req.method === 'POST') {
