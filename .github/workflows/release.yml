@@ -18,6 +18,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      replace_android_asset:
+        description: '只替换线上 v5.1.0 的安卓包（GitHub Release + GitLab generic 包，其余资产不动）'
+        type: boolean
+        default: false
 
 permissions:
   contents: read    # 默认只读；仅 release job 提升为 write
@@ -549,3 +554,53 @@ jobs:
         env:
           DIST_DIR: dist
         run: node scripts/release/verify-release.mjs
+
+  # ============ 仅替换安卓包：手动触发，重建 APK 后覆盖 GitHub Release 与 GitLab 包（不打 tag、不动其它资产）============
+  replace-android-asset:
+    needs: [preflight, build-android]
+    if: github.event_name == 'workflow_dispatch' && inputs.replace_android_asset
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      APK_NAME: 7FA4-Chat-${{ needs.preflight.outputs.version }}-android.apk
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-android
+          path: apk
+
+      - name: Replace GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -la apk
+          gh release upload "v$VERSION" "apk/$APK_NAME" --clobber --repo "${{ github.repository }}"
+          gh api "repos/${{ github.repository }}/releases/tags/v$VERSION" \
+            --jq '.assets[] | select(.name=="'"$APK_NAME"'") | "\(.name) \(.size) \(.updated_at)"'
+
+      - name: Replace GitLab generic package file
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_API: https://jx.7fa4.cn:9080/api/v4/projects/886
+        run: |
+          set -euo pipefail
+          if [ -z "${GITLAB_TOKEN:-}" ]; then echo "::error::缺少 secret GITLAB_TOKEN"; exit 1; fi
+          PKG_ID=$(curl -fsS --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+            "$GITLAB_API/packages?package_name=7FA4-Chat&package_version=$VERSION&per_page=5" \
+            | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const a=JSON.parse(d);if(!a[0])process.exit(1);console.log(a[0].id)})")
+          echo "package id=$PKG_ID"
+          FILE_ID=$(curl -fsS --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
+            "$GITLAB_API/packages/$PKG_ID/package_files?per_page=100" \
+            | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const a=JSON.parse(d);const f=a.find(x=>x.file_name===process.argv[1]);console.log(f?f.id:'')})" "$APK_NAME")
+          if [ -n "$FILE_ID" ]; then
+            curl -fsS -X DELETE --header "PRIVATE-TOKEN: $GITLAB_TOKEN" "$GITLAB_API/packages/$PKG_ID/package_files/$FILE_ID"
+            echo "deleted old file id=$FILE_ID"
+          fi
+          curl -fsS -X PUT --header "PRIVATE-TOKEN: $GITLAB_TOKEN" --upload-file "apk/$APK_NAME" \
+            "$GITLAB_API/packages/generic/7FA4-Chat/$VERSION/$APK_NAME"
+          echo "uploaded $APK_NAME"
