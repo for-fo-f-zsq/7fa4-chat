@@ -456,9 +456,12 @@ if (typeof window !== 'undefined') {
  *
  * 注意：
  * - getVersion 返回 Promise<string>（preload 里是 ipcRenderer.invoke）；
- * - selectFile/selectImage/downloadFile/exportMarkdownPng 的返回值形状与 preload 完全一致；
- * - 故意**不提供 saveFileTo**：宿主 spec 未开放可直写路径，工具里的 saveToolFile()
- *   会自动回落 downloadFile（每次另存为），等迁移任务再补。
+ * - selectFile/selectImage/downloadFile/exportMarkdownPng/saveFileTo 的返回值形状
+ *   与 preload 完全一致（{ success, path?, canceled?, error? }）；
+ * - saveFileTo 自 5.1.0 起开放（宿主 RPC saveFileTo → preload.saveFileTo →
+ *   主进程 save-file-to）：路径受主进程 writableFilePaths 白名单约束（用户经
+ *   打开/另存为对话框选过的路径），不受信时返回 { success:false, unsupported:true }，
+ *   工具里的 toolSaveFile() 会自动回落到 downloadFile 的另存为对话框；单文件上限 32MiB。
  * ------------------------------------------------------------------ */
 
 const api = {
@@ -493,6 +496,21 @@ const api = {
 
   downloadFile(base64Data, suggestedName, mime) {
     return request('downloadFile', [base64Data, suggestedName, mime])
+  },
+
+  /**
+   * 覆盖写入已保存过的文件（Ctrl+S 写回）。
+   * 宿主侧校验参数类型与 32MiB 上限，主进程侧校验路径白名单 + files.write 权限；
+   * 路径不受信时返回 { success:false, unsupported:true }，调用方应回落 downloadFile。
+   * 返回值形状与其它 api 方法一致：{ success, path?, error?, canceled? }
+   */
+  saveFileTo(filePath, base64Data) {
+    const p = typeof filePath === 'string' ? filePath : ''
+    const data = typeof base64Data === 'string' ? base64Data : ''
+    if (!p || !data) {
+      return Promise.resolve({ success: false, error: '参数无效' })
+    }
+    return request('saveFileTo', [p, data])
   },
 
   exportMarkdownPng(suggestedName, html) {
@@ -816,6 +834,42 @@ const tool7fa4 = {
     },
     confirmClose(allow = true) {
       return request('windowConfirmClose', [Boolean(allow)]).catch(() => request('closeTool', []))
+    },
+    setOptions(options = {}) {
+      return request('windowSetOptions', [options && typeof options === 'object' ? options : {}])
+    },
+    show() {
+      return request('windowShow', [])
+    },
+    hide() {
+      return request('windowHide', [])
+    },
+    setBounds(bounds = {}) {
+      return request('windowSetBounds', [bounds && typeof bounds === 'object' ? bounds : {}])
+    },
+    setAlwaysOnTop(enabled = true, level) {
+      return request('windowSetAlwaysOnTop', level ? [Boolean(enabled), String(level)] : [Boolean(enabled)])
+    },
+    setIgnoreMouseEvents(ignore = true, options = {}) {
+      return request('windowSetIgnoreMouseEvents', [Boolean(ignore), options && typeof options === 'object' ? options : {}])
+    }
+  },
+
+  system: {
+    getDisplayInfo() {
+      return request('getDisplayInfo', [])
+    },
+    getAutoStart() {
+      return request('autostartGet', [])
+    },
+    setAutoStart(enabled = true, options = {}) {
+      return request('autostartSet', [Boolean(enabled), options && typeof options === 'object' ? options : {}])
+    }
+  },
+
+  audio: {
+    play(options = {}) {
+      return request('playSound', [options && typeof options === 'object' ? options : { type: 'beep' }])
     }
   },
 

@@ -1,7 +1,26 @@
 <template>
   <PanelShell title="设置" icon="fas fa-cog" :scrollable="false">
     <div class="settings-layout">
-      <aside class="settings-nav" role="tablist" aria-label="设置分类" @keydown="onCategoryKeydown">
+      <div
+        v-if="navDrawerOpen"
+        class="settings-nav-backdrop"
+        aria-hidden="true"
+        @click="navDrawerOpen = false"
+      ></div>
+
+      <aside
+        class="settings-nav"
+        :class="{ 'is-drawer-open': navDrawerOpen }"
+        role="tablist"
+        aria-label="设置目录"
+        @keydown="onCategoryKeydown"
+      >
+        <div class="settings-nav-mobile-head">
+          <span>设置目录</span>
+          <button type="button" class="settings-nav-close" aria-label="关闭目录" @click="navDrawerOpen = false">
+            <i class="fas fa-times" aria-hidden="true"></i>
+          </button>
+        </div>
         <button
           v-for="cat in categories"
           :id="`settings-tab-${cat.key}`"
@@ -12,7 +31,7 @@
           class="settings-nav-item"
           :class="{ 'is-active': activeCategory === cat.key }"
           :aria-selected="activeCategory === cat.key"
-          :aria-controls="`settings-panel-${cat.key}`"
+          :aria-controls="`settings-sec-${cat.key}`"
           :tabindex="activeCategory === cat.key ? 0 : -1"
           @click="selectCategory(cat.key)"
         >
@@ -21,14 +40,281 @@
         </button>
       </aside>
 
-      <div
-        :id="`settings-panel-${activeCategory}`"
-        ref="contentRef"
-        class="settings-content"
-        role="tabpanel"
-        :aria-labelledby="`settings-tab-${activeCategory}`"
-      >
-        <template v-if="activeCategory === 'appearance'">
+      <div class="settings-main-wrap">
+        <div class="settings-mobile-bar">
+          <button
+            type="button"
+            class="settings-mobile-menu-btn"
+            aria-label="展开设置目录"
+            @click="navDrawerOpen = !navDrawerOpen"
+          >
+            <i class="fas fa-bars" aria-hidden="true"></i>
+            <span>目录</span>
+          </button>
+          <span class="settings-mobile-current">{{ activeCategoryLabel }}</span>
+        </div>
+
+        <div
+          id="settings-scroll-panel"
+          ref="contentRef"
+          class="settings-content"
+          @scroll="onSettingsScroll"
+        >
+        <div id="settings-sec-account" class="settings-group" data-cat="account" role="tabpanel" aria-labelledby="settings-tab-account">
+          <section class="p-panel-section settings-account-section">
+            <div class="settings-account-header">
+              <h3 class="p-panel-section__title settings-theme-title">账号与安全</h3>
+              <UiBadge v-if="isLoggedIn" variant="success" size="sm">已登录</UiBadge>
+              <UiBadge v-else variant="neutral" size="sm">游客模式</UiBadge>
+            </div>
+
+            <div class="settings-account-card">
+              <div class="settings-account-profile">
+                <UiAvatar
+                  class="settings-account-avatar"
+                  :size="52"
+                  shape="rounded"
+                  :color="isLoggedIn ? avatarTint(selfUid) : ''"
+                  :name="isLoggedIn ? (selfDisplayName || '未登录') : '未登录'"
+                >
+                  <span v-if="isLoggedIn && selfInitial" class="settings-account-initial">{{ selfInitial }}</span>
+                  <i v-else class="fas fa-user settings-account-fallback" aria-hidden="true"></i>
+                </UiAvatar>
+
+                <div class="settings-account-identity">
+                  <div class="settings-account-name-row">
+                    <span
+                      class="settings-account-name"
+                      :style="selfGradeColor ? { color: selfGradeColor } : undefined"
+                    >
+                      {{ isLoggedIn ? (selfDisplayName || '已登录用户') : '未登录账号' }}
+                    </span>
+                    <UiBadge
+                      v-if="selfGradeLabel"
+                      size="sm"
+                      :pill="false"
+                      :color="selfGradeColor"
+                    >
+                      {{ selfGradeLabel }}
+                    </UiBadge>
+                  </div>
+
+                  <p v-if="!isLoggedIn" class="settings-account-guest-hint">
+                    当前处于游客浏览模式，登录后可使用消息收发与同步功能
+                  </p>
+
+                  <div v-else-if="accountMetaItems.length" class="settings-account-meta">
+                    <div v-for="item in accountMetaItems" :key="item.key" class="settings-account-meta-item">
+                      <span class="settings-account-meta-key">{{ item.key }}</span>
+                      <span
+                        class="settings-account-meta-val"
+                        :class="{ mono: item.mono, 'u-tabular-nums': item.mono }"
+                      >
+                        {{ item.value }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-account-actions">
+                <template v-if="isLoggedIn">
+                  <UiButton
+                    variant="secondary"
+                    size="sm"
+                    icon="fas fa-sync-alt"
+                    :disabled="accountActionBusy"
+                    title="退出当前会话并前往登录页切换或重新登录账号"
+                    @click="onAccountAction('relogin')"
+                  >
+                    重新登录
+                  </UiButton>
+                  <UiButton
+                    variant="danger"
+                    size="sm"
+                    icon="fas fa-sign-out-alt"
+                    :disabled="accountActionBusy"
+                    title="退出登录并清除本机保存的自动登录凭据"
+                    @click="onAccountAction('logout')"
+                  >
+                    退出登录
+                  </UiButton>
+                </template>
+                <UiButton
+                  v-else
+                  variant="primary"
+                  size="sm"
+                  icon="fas fa-sign-in-alt"
+                  :disabled="accountActionBusy"
+                  @click="onAccountAction('login')"
+                >
+                  去登录
+                </UiButton>
+              </div>
+            </div>
+          </section>
+
+          <section class="p-panel-section">
+            <h3 class="p-panel-section__title">登录与凭据</h3>
+            <p class="settings-section-desc">登录状态只保存在本机；关闭「保持登录」会清除已保存的凭据。</p>
+
+            <SettingRow
+              label="保持登录"
+              description="在本机保存登录凭据以便下次自动登录；关闭会清除已保存的账号与密码，之后需要重新登录"
+            >
+              <UiSwitch
+                :model-value="!!setting.keepLogin"
+                :disabled="!setting.keepLogin"
+                aria-label="保持登录"
+                @update:model-value="onKeepLoginChange"
+              />
+            </SettingRow>
+          </section>
+
+          <section v-if="isLoggedIn && !isWeb" class="p-panel-section">
+            <h3 class="p-panel-section__title">个人资料</h3>
+            <p class="settings-section-desc">修改昵称、个性签名、邮箱或登录密码（调用 /user/:id/edit，兼容官方 OJ 与自建后端）。</p>
+
+            <SettingRow label="昵称" description="最多 15 个字符（官方 OJ 有修改冷却期限制）">
+              <input
+                v-model="profileForm.nickname"
+                type="text"
+                maxlength="15"
+                class="ui-input"
+                placeholder="输入昵称"
+                style="width:220px; height:32px; padding:0 10px; font-size:13px;"
+              />
+            </SettingRow>
+
+            <SettingRow label="个性签名" description="展示在个人资料页">
+              <input
+                v-model="profileForm.information"
+                type="text"
+                maxlength="500"
+                class="ui-input"
+                placeholder="介绍一下自己"
+                style="width:260px; height:32px; padding:0 10px; font-size:13px;"
+              />
+            </SettingRow>
+
+            <SettingRow label="邮箱" description="可选">
+              <input
+                v-model="profileForm.email"
+                type="email"
+                class="ui-input"
+                placeholder="name@example.com"
+                style="width:220px; height:32px; padding:0 10px; font-size:13px;"
+              />
+            </SettingRow>
+
+            <SettingRow label="修改密码" description="留空则不修改；修改后需要重新登录">
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+                <input
+                  v-model="profileForm.oldPassword"
+                  type="password"
+                  class="ui-input"
+                  placeholder="旧密码"
+                  autocomplete="current-password"
+                  style="width:130px; height:32px; padding:0 10px; font-size:13px;"
+                />
+                <input
+                  v-model="profileForm.newPassword"
+                  type="password"
+                  class="ui-input"
+                  placeholder="新密码"
+                  autocomplete="new-password"
+                  style="width:130px; height:32px; padding:0 10px; font-size:13px;"
+                />
+              </div>
+            </SettingRow>
+
+            <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+              <UiButton
+                variant="primary"
+                size="sm"
+                icon="fas fa-save"
+                :disabled="profileSaving"
+                @click="onSaveProfile"
+              >
+                {{ profileSaving ? '保存中…' : '保存资料' }}
+              </UiButton>
+            </div>
+          </section>
+        </div>
+
+        <div
+          v-if="!isWeb"
+          id="settings-sec-server"
+          class="settings-group"
+          data-cat="server"
+          role="tabpanel"
+          aria-labelledby="settings-tab-server"
+        >
+          <section class="p-panel-section">
+            <h3 class="p-panel-section__title">后端与服务</h3>
+            <p class="settings-section-desc">切换连接的聊天后端；不同后端独立隔离聊天数据库、登录态、凭据、附件缓存与工具包。</p>
+
+            <SettingRow
+              label="后端地址"
+              description="jx.7fa4.cn / in.7fa4.cn 共用官方数据；其他地址按域名独立隔离"
+            >
+              <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end;">
+                <UiDropdown
+                  class="settings-select"
+                  :model-value="apiUrlDropdownValue"
+                  :options="[...apiUrlOptions, { value: '__custom__', label: '自定义后端…', color: '#64748b' }]"
+                  aria-label="后端地址"
+                  @update:model-value="selectApiUrl"
+                />
+                <div v-if="showCustomApiInput" style="display:flex; gap:6px; align-items:center;">
+                  <input
+                    v-model="customApiDraft"
+                    type="text"
+                    class="ui-input"
+                    placeholder="https://chat.example.com"
+                    style="width:200px; height:30px; padding:0 8px; font-size:12px;"
+                    @keyup.enter="applyCustomApiUrl"
+                  />
+                  <UiButton size="sm" variant="secondary" @click="applyCustomApiUrl">切换</UiButton>
+                </div>
+              </div>
+            </SettingRow>
+
+            <SettingRow
+              label="后端身份"
+              :description="serverIdentityDesc"
+            >
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                <UiBadge :variant="isOfficialBackend ? 'info' : 'success'" size="sm">
+                  {{ isOfficialBackend ? '官方后端' : '自建/自定义' }}
+                </UiBadge>
+                <UiBadge variant="default" size="sm">{{ currentServerIdLabel }}</UiBadge>
+              </div>
+            </SettingRow>
+
+            <SettingRow
+              label="额外能力"
+              description="由当前后端在 /chat/info 的 caps 字段协商声明"
+            >
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                <template v-if="serverCapItems.length > 0">
+                  <UiBadge
+                    v-for="cap in serverCapItems"
+                    :key="cap.key"
+                    :variant="cap.variant"
+                    size="sm"
+                    :title="cap.desc"
+                  >
+                    {{ cap.label }}
+                  </UiBadge>
+                </template>
+                <UiBadge v-else variant="default" size="sm">基础协议（无扩展能力）</UiBadge>
+              </div>
+            </SettingRow>
+          </section>
+        </div>
+
+        <div id="settings-sec-appearance" class="settings-group" data-cat="appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">交互与显示</h3>
             <SettingRow
@@ -156,9 +442,9 @@
               />
             </UiTabs>
           </section>
-        </template>
+        </div>
 
-        <template v-else-if="activeCategory === 'notifications'">
+        <div id="settings-sec-notifications" class="settings-group" data-cat="notifications" role="tabpanel" aria-labelledby="settings-tab-notifications">
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">系统通知</h3>
             <p class="settings-section-desc">窗口未聚焦或退到后台时，通过操作系统原生通知提醒新消息。</p>
@@ -187,7 +473,7 @@
 
             <SettingRow
               label="发送测试通知"
-              description="立刻发送一条系统测试通知并播放提示音，用来确认系统通知权限与音量是否合适"
+              :description="isCurrentlyInDnd ? '当前处于免打扰时段，无法发送测试通知' : '立刻发送一条系统测试通知并播放提示音，用来确认系统通知权限与音量是否合适'"
               clickable
               @activate="onSendTestNotification"
             >
@@ -196,10 +482,11 @@
                 variant="secondary"
                 icon="fas fa-paper-plane"
                 :loading="testNotifBusy"
+                :disabled="isCurrentlyInDnd"
                 aria-label="发送测试通知"
                 @click.stop="onSendTestNotification"
               >
-                发送测试
+                {{ isCurrentlyInDnd ? '免打扰中' : '发送测试' }}
               </UiButton>
             </SettingRow>
           </section>
@@ -302,44 +589,23 @@
               />
             </SettingRow>
 
-            <SettingRow label="定时免打扰" description="每天按下面的时段自动进入免打扰，其余时间正常提醒">
-              <UiSwitch
-                :model-value="!!setting.dndSchedule"
-                aria-label="定时免打扰"
-                @update:model-value="onSettingChange('dndSchedule', $event)"
-              />
-            </SettingRow>
-
-            <SettingRow label="免打扰时段">
-              <div class="settings-time-range">
-                <UiInput
-                  class="settings-time-input"
-                  type="time"
-                  size="sm"
-                  :model-value="setting.dndStart ?? '22:00'"
-                  placeholder="22:00"
-                  :disabled="!setting.dndSchedule"
-                  aria-label="免打扰开始时间"
-                  @update:model-value="onSettingChange('dndStart', $event)"
+            <SettingRow
+              label="上课时间免打扰"
+              description="自动屏蔽 12 个上课时段（07:25-12:15、14:00-17:40、18:30-22:00，课间除外）的新消息提醒"
+            >
+              <div style="display:flex;align-items:center;gap:8px;">
+                <UiBadge v-if="isCurrentlyInDnd" size="sm" variant="warning">免打扰中</UiBadge>
+                <UiSwitch
+                  :model-value="!!setting.dndClassSchedule"
+                  aria-label="上课时间免打扰"
+                  @update:model-value="onSettingChange('dndClassSchedule', $event)"
                 />
-                <span class="settings-time-range__sep" aria-hidden="true">至</span>
-                <UiInput
-                  class="settings-time-input"
-                  type="time"
-                  size="sm"
-                  :model-value="setting.dndEnd ?? '07:00'"
-                  placeholder="07:00"
-                  :disabled="!setting.dndSchedule"
-                  aria-label="免打扰结束时间"
-                  @update:model-value="onSettingChange('dndEnd', $event)"
-                />
-                <span class="settings-inline-hint">跨零点自动识别</span>
               </div>
             </SettingRow>
           </section>
-        </template>
+        </div>
 
-        <template v-else-if="activeCategory === 'messaging'">
+        <div id="settings-sec-messaging" class="settings-group" data-cat="messaging" role="tabpanel" aria-labelledby="settings-tab-messaging">
           <section class="p-panel-section settings-status-section">
             <div class="settings-status-head">
               <div class="settings-status-title-wrap">
@@ -455,21 +721,7 @@
 
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">消息与网络</h3>
-            <p class="settings-section-desc">连到哪台服务器、多久拉取一次消息，以及会话列表里保留哪些好友。</p>
-
-            <SettingRow
-              v-if="!isWeb"
-              label="API 地址"
-              description="选择连接的服务器：jx.7fa4.cn 为默认站点，in.7fa4.cn 为校内备用入口"
-            >
-              <UiDropdown
-                class="settings-select"
-                :model-value="apiUrlValue"
-                :options="apiUrlOptions"
-                aria-label="API 地址"
-                @update:model-value="selectApiUrl"
-              />
-            </SettingRow>
+            <p class="settings-section-desc">多久拉取一次消息，以及会话列表里保留哪些好友。</p>
 
             <SettingRow
               label="轮询间隔"
@@ -502,170 +754,18 @@
               />
             </SettingRow>
           </section>
-        </template>
+        </div>
 
-        <template v-else-if="activeCategory === 'account'">
-          <section class="p-panel-section settings-account-section">
-            <div class="settings-account-header">
-              <h3 class="p-panel-section__title settings-theme-title">账号与安全</h3>
-              <UiBadge v-if="isLoggedIn" variant="success" size="sm">已登录</UiBadge>
-              <UiBadge v-else variant="neutral" size="sm">游客模式</UiBadge>
-            </div>
-
-            <div class="settings-account-card">
-              <div class="settings-account-profile">
-                <UiAvatar
-                  class="settings-account-avatar"
-                  :size="52"
-                  shape="rounded"
-                  :color="isLoggedIn ? avatarTint(selfUid) : ''"
-                  :name="isLoggedIn ? (selfDisplayName || '未登录') : '未登录'"
-                >
-                  <span v-if="isLoggedIn && selfInitial" class="settings-account-initial">{{ selfInitial }}</span>
-                  <i v-else class="fas fa-user settings-account-fallback" aria-hidden="true"></i>
-                </UiAvatar>
-
-                <div class="settings-account-identity">
-                  <div class="settings-account-name-row">
-                    <span
-                      class="settings-account-name"
-                      :style="selfGradeColor ? { color: selfGradeColor } : undefined"
-                    >
-                      {{ isLoggedIn ? (selfDisplayName || '已登录用户') : '未登录账号' }}
-                    </span>
-                    <UiBadge
-                      v-if="selfGradeLabel"
-                      size="sm"
-                      :pill="false"
-                      :color="selfGradeColor"
-                    >
-                      {{ selfGradeLabel }}
-                    </UiBadge>
-                  </div>
-
-                  <p v-if="!isLoggedIn" class="settings-account-guest-hint">
-                    当前处于游客浏览模式，登录后可使用消息收发与同步功能
-                  </p>
-
-                  <div v-else-if="accountMetaItems.length" class="settings-account-meta">
-                    <div v-for="item in accountMetaItems" :key="item.key" class="settings-account-meta-item">
-                      <span class="settings-account-meta-key">{{ item.key }}</span>
-                      <span
-                        class="settings-account-meta-val"
-                        :class="{ mono: item.mono, 'u-tabular-nums': item.mono }"
-                      >
-                        {{ item.value }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="settings-account-actions">
-                <template v-if="isLoggedIn">
-                  <UiButton
-                    variant="secondary"
-                    size="sm"
-                    icon="fas fa-sync-alt"
-                    :disabled="accountActionBusy"
-                    title="退出当前会话并前往登录页切换或重新登录账号"
-                    @click="onAccountAction('relogin')"
-                  >
-                    重新登录
-                  </UiButton>
-                  <UiButton
-                    variant="danger"
-                    size="sm"
-                    icon="fas fa-sign-out-alt"
-                    :disabled="accountActionBusy"
-                    title="退出登录并清除本机保存的自动登录凭据"
-                    @click="onAccountAction('logout')"
-                  >
-                    退出登录
-                  </UiButton>
-                </template>
-                <UiButton
-                  v-else
-                  variant="primary"
-                  size="sm"
-                  icon="fas fa-sign-in-alt"
-                  :disabled="accountActionBusy"
-                  @click="onAccountAction('login')"
-                >
-                  去登录
-                </UiButton>
-              </div>
-            </div>
-          </section>
-
-          <section class="p-panel-section">
-            <h3 class="p-panel-section__title">登录与凭据</h3>
-            <p class="settings-section-desc">登录状态只保存在本机；关闭「保持登录」会清除已保存的凭据。</p>
-
-            <SettingRow
-              label="保持登录"
-              description="在本机保存登录凭据以便下次自动登录；关闭会清除已保存的账号与密码，之后需要重新登录"
-            >
-              <UiSwitch
-                :model-value="!!setting.keepLogin"
-                :disabled="!setting.keepLogin"
-                aria-label="保持登录"
-                @update:model-value="onKeepLoginChange"
-              />
-            </SettingRow>
-          </section>
-        </template>
-
-        <template v-else-if="activeCategory === 'desktop'">
-          <section class="p-panel-section">
-            <h3 class="p-panel-section__title">窗口与更新</h3>
-            <p class="settings-section-desc">开机启动、关闭窗口后是否留在托盘，以及新版本如何获取。</p>
-
-            <SettingRow
-              label="开机自启动"
-              description="登录系统后自动启动 7FA4 Chat（若开启「保持后台运行」，将静默启动到系统托盘）"
-            >
-              <UiSwitch
-                :model-value="setting.launchAtStartup !== false"
-                aria-label="开机自启动"
-                @update:model-value="onSettingChange('launchAtStartup', $event)"
-              />
-            </SettingRow>
-
-            <SettingRow
-              label="保持后台运行"
-              description="关闭主窗口后隐藏到系统托盘并继续接收消息；需要彻底退出时用托盘菜单的「退出」"
-            >
-              <UiSwitch
-                :model-value="setting.minimizeToTray !== false"
-                aria-label="保持后台运行"
-                @update:model-value="onSettingChange('minimizeToTray', $event)"
-              />
-            </SettingRow>
-
-            <SettingRow
-              label="自动更新"
-              description="启动后自动检查并下载新版本"
-            >
-              <UiSwitch
-                :model-value="setting.autoUpdate !== false"
-                aria-label="自动更新"
-                @update:model-value="onSettingChange('autoUpdate', $event)"
-              />
-            </SettingRow>
-          </section>
-        </template>
-
-        <template v-else-if="activeCategory === 'tools'">
+        <div v-if="!isWeb && !isAndroid" id="settings-sec-tools" class="settings-group" data-cat="tools" role="tabpanel" aria-labelledby="settings-tab-tools">
           <SettingsToolsPanel
             :setting="setting"
             :self="self"
             @setting-change="onSettingChange"
             @open-store="emit('openStore')"
           />
-        </template>
+        </div>
 
-        <template v-else-if="activeCategory === 'storage'">
+        <div id="settings-sec-storage" class="settings-group" data-cat="storage" role="tabpanel" aria-labelledby="settings-tab-storage">
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">数据与存储</h3>
             <SettingRow
@@ -704,8 +804,121 @@
                 <i class="fas fa-trash settings-arrow" aria-hidden="true"></i>
               </div>
             </SettingRow>
+
+            <div v-if="storageCategories.length > 0" class="settings-storage-card">
+              <div class="settings-storage-header">
+                <div class="settings-storage-title">
+                  <span>存储空间分布与定向清理</span>
+                  <span class="settings-storage-sub">按模块统计并可勾选清理</span>
+                </div>
+                <div class="settings-storage-actions">
+                  <span class="settings-storage-total u-tabular-nums">
+                    总计 {{ formatSize(storageTotalSize) }}
+                  </span>
+                  <UiButton
+                    v-if="selectedStorageKeys.length > 0"
+                    size="sm"
+                    variant="danger"
+                    @click="onClearSelectedStorage"
+                  >
+                    清理所选 ({{ selectedStorageKeys.length }})
+                  </UiButton>
+                </div>
+              </div>
+
+              <div class="settings-storage-bar" role="img" aria-label="存储空间分布条形图">
+                <div
+                  v-for="item in storageSegments"
+                  :key="item.key"
+                  class="settings-storage-seg"
+                  :style="{
+                    width: `${item.widthPct}%`,
+                    backgroundColor: item.color,
+                  }"
+                  :title="`${item.label}：${formatSize(item.size)} (${item.pctText})`"
+                ></div>
+              </div>
+
+              <div class="settings-storage-legend">
+                <label v-for="item in storageSegments" :key="item.key" class="settings-storage-item" :class="{ 'is-clearable': item.clearable }">
+                  <input
+                    v-if="item.clearable"
+                    v-model="selectedStorageKeys"
+                    type="checkbox"
+                    class="settings-storage-check"
+                    :value="item.key"
+                  />
+                  <span v-else class="settings-storage-check-placeholder"></span>
+                  <span class="settings-storage-dot" :style="{ backgroundColor: item.color }"></span>
+                  <span class="settings-storage-name">{{ item.label }}</span>
+                  <span class="settings-storage-val u-tabular-nums">
+                    {{ formatSize(item.size) }}
+                    <span class="settings-storage-pct">({{ item.pctText }})</span>
+                  </span>
+                  <button
+                    v-if="item.clearable && item.size > 0"
+                    type="button"
+                    class="settings-storage-one-btn"
+                    title="清理此项"
+                    @click.prevent="onClearSingleStorage(item.key)"
+                  >
+                    清理
+                  </button>
+                  <button
+                    v-else-if="item.key === 'tools-pkg' && !isWeb && !isAndroid"
+                    type="button"
+                    class="settings-storage-one-btn"
+                    title="跳转到工具与扩展管理"
+                    @click.prevent="selectCategory('tools')"
+                  >
+                    管理
+                  </button>
+                </label>
+              </div>
+            </div>
           </section>
-        </template>
+        </div>
+        <div v-if="!isWeb && !isAndroid" id="settings-sec-desktop" class="settings-group" data-cat="desktop" role="tabpanel" aria-labelledby="settings-tab-desktop">
+          <section class="p-panel-section">
+            <h3 class="p-panel-section__title">窗口与更新</h3>
+            <p class="settings-section-desc">开机启动、关闭窗口后是否留在托盘，以及新版本如何获取。</p>
+
+            <SettingRow
+              label="开机自启动"
+              description="登录系统后自动启动 7FA4 Chat（若开启「保持后台运行」，将静默启动到系统托盘）"
+            >
+              <UiSwitch
+                :model-value="setting.launchAtStartup !== false"
+                aria-label="开机自启动"
+                @update:model-value="onSettingChange('launchAtStartup', $event)"
+              />
+            </SettingRow>
+
+            <SettingRow
+              label="保持后台运行"
+              description="关闭主窗口后隐藏到系统托盘并继续接收消息；需要彻底退出时用托盘菜单的「退出」"
+            >
+              <UiSwitch
+                :model-value="setting.minimizeToTray !== false"
+                aria-label="保持后台运行"
+                @update:model-value="onSettingChange('minimizeToTray', $event)"
+              />
+            </SettingRow>
+
+            <SettingRow
+              label="自动更新"
+              description="启动后自动检查并下载新版本"
+            >
+              <UiSwitch
+                :model-value="setting.autoUpdate !== false"
+                aria-label="自动更新"
+                @update:model-value="onSettingChange('autoUpdate', $event)"
+              />
+            </SettingRow>
+          </section>
+        </div>
+
+        </div>
       </div>
     </div>
   </PanelShell>
@@ -725,11 +938,15 @@ import {
   getGradeLabel,
   GRADE_LABELS,
   localGradeColorKey,
+  usersJson,
 } from '@/utils.js'
-import { previewNotificationSound, sendTestNotification } from '@/utils/notify.js'
+import { isInDnd, previewNotificationSound, sendTestNotification } from '@/utils/notify.js'
 import { isAndroidShell, isWebBrowser } from '@/utils/env.js'
 import { sendTestSiteNotice } from '@/composables/chat/useNotices.js'
 import { useDataBackup } from '@/composables/modals/useDataBackup.js'
+import { showToast } from '@/composables/useToast.js'
+import { engineEditProfile } from '@/engine/bridge.js'
+import md5 from 'md5'
 import { useThemeEditor } from '@/composables/modals/useThemeEditor.js'
 import PanelShell from '@/components/common/PanelShell.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
@@ -801,25 +1018,32 @@ function onAccountAction(kind) {
 // 旧版把账号卡片、通知、托盘、更新全塞在「消息与账号」里，找任何一项都要通读整页。
 const categories = computed(() => {
   const list = [
+    { key: 'account', label: '账号与安全', icon: 'fas fa-user-shield' },
+    { key: 'server', label: '后端与服务', icon: 'fas fa-server' },
     { key: 'appearance', label: '外观与主题', icon: 'fas fa-palette' },
     { key: 'notifications', label: '通知与提醒', icon: 'fas fa-bell' },
     { key: 'messaging', label: '消息与网络', icon: 'fas fa-comments' },
-    { key: 'account', label: '账号与安全', icon: 'fas fa-user-shield' },
-    { key: 'desktop', label: '桌面与系统', icon: 'fas fa-desktop' },
-    { key: 'tools', label: '工具', icon: 'fas fa-toolbox' },
+    { key: 'tools', label: '工具与扩展', icon: 'fas fa-toolbox' },
     { key: 'storage', label: '数据与存储', icon: 'fas fa-database' },
+    { key: 'desktop', label: '桌面与系统', icon: 'fas fa-desktop' },
   ]
-  // 网页版：工具中心与桌面窗口/更新能力不存在，隐藏对应分类避免点了没反应。
+  // 网页版 / Android 端：工具中心与桌面窗口/更新能力不存在，隐藏对应分类避免点了没反应。
   return list.filter((c) => {
-    if (isWeb) return c.key !== 'tools' && c.key !== 'desktop'
-    if (isAndroid) return c.key !== 'desktop'
+    if (isWeb) return c.key !== 'server' && c.key !== 'tools' && c.key !== 'desktop'
+    if (isAndroid) return c.key !== 'tools' && c.key !== 'desktop'
     return true
   })
 })
 
-const activeCategory = ref('appearance')
+const activeCategory = ref('account')
+const navDrawerOpen = ref(false)
 const contentRef = ref(null)
 const tabRefs = ref([])
+let scrollSpyLockUntil = 0
+
+const activeCategoryLabel = computed(() => {
+  return categories.value.find((c) => c.key === activeCategory.value)?.label || '设置'
+})
 
 const themeTab = ref('preset')
 const themeTabs = [
@@ -853,12 +1077,74 @@ const {
   (patch) => emit('settingChange', patch)
 )
 
+let scrollAnimRaf = 0
+function animateScrollTop(container, to, duration = 220) {
+  if (scrollAnimRaf) {
+    cancelAnimationFrame(scrollAnimRaf)
+    scrollAnimRaf = 0
+  }
+  const maxTop = Math.max(0, container.scrollHeight - container.clientHeight)
+  const targetTop = Math.max(0, Math.min(maxTop, to))
+  const startTop = container.scrollTop
+  const delta = targetTop - startTop
+  if (!delta) return
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    container.scrollTop = targetTop
+    return
+  }
+  const startTime = performance.now()
+  function step(now) {
+    const t = Math.min(1, (now - startTime) / duration)
+    const eased = 1 - Math.pow(1 - t, 3)
+    container.scrollTop = startTop + delta * eased
+    if (t < 1) {
+      scrollAnimRaf = requestAnimationFrame(step)
+    } else {
+      scrollAnimRaf = 0
+    }
+  }
+  scrollAnimRaf = requestAnimationFrame(step)
+}
+
 function selectCategory(key) {
-  if (activeCategory.value === key) return
-  restoreTheme()
   activeCategory.value = key
+  navDrawerOpen.value = false
+  scrollSpyLockUntil = Date.now() + 280
   nextTick(() => {
-    if (contentRef.value) contentRef.value.scrollTop = 0
+    const container = contentRef.value
+    if (!container) return
+    const target = container.querySelector(`#settings-sec-${key}`)
+    if (target) {
+      const marginTop = parseFloat(getComputedStyle(target).scrollMarginTop) || 0
+      const dest = container.scrollTop + (target.getBoundingClientRect().top - container.getBoundingClientRect().top) - marginTop
+      animateScrollTop(container, dest, 220)
+    }
+  })
+}
+
+let settingsScrollRaf = 0
+function onSettingsScroll() {
+  if (settingsScrollRaf) return
+  settingsScrollRaf = requestAnimationFrame(() => {
+    settingsScrollRaf = 0
+    if (Date.now() < scrollSpyLockUntil) return
+    const container = contentRef.value
+    if (!container) return
+    const groups = container.querySelectorAll('.settings-group[data-cat]')
+    if (!groups.length) return
+    if (container.scrollTop + container.clientHeight >= container.scrollHeight - 24) {
+      const lastKey = groups[groups.length - 1].getAttribute('data-cat')
+      if (lastKey) activeCategory.value = lastKey
+      return
+    }
+    const threshold = container.getBoundingClientRect().top + 80
+    let current = groups[0].getAttribute('data-cat')
+    for (const el of groups) {
+      if (el.getBoundingClientRect().top <= threshold) {
+        current = el.getAttribute('data-cat') || current
+      }
+    }
+    if (current) activeCategory.value = current
   })
 }
 
@@ -909,15 +1195,52 @@ onBeforeUnmount(() => {
   restoreTheme()
 })
 
-const { cacheSize, clearCache, exportData, importData } = useDataBackup(
+const { cacheSize, storageTotalSize, storageCategories, clearCache, clearCacheCategories, exportData, importData } = useDataBackup(
   () => props.setting,
   (patch) => emit('settingChange', patch),
   isWeb
 )
 
+const selectedStorageKeys = ref([])
+
+const storageLabelsMap = computed(() => {
+  const m = {}
+  for (const c of storageCategories.value || []) m[c.key] = c.label
+  return m
+})
+
+async function onClearSelectedStorage() {
+  const ok = await clearCacheCategories(selectedStorageKeys.value, storageLabelsMap.value)
+  if (ok) selectedStorageKeys.value = []
+}
+
+async function onClearSingleStorage(key) {
+  const ok = await clearCacheCategories([key], storageLabelsMap.value)
+  if (ok) {
+    selectedStorageKeys.value = selectedStorageKeys.value.filter((k) => k !== key)
+  }
+}
+
+const storageSegments = computed(() => {
+  const total = Math.max(0, Number(storageTotalSize.value) || 0)
+  return (storageCategories.value || []).map((cat) => {
+    const sz = Math.max(0, Number(cat.size) || 0)
+    const rawPct = total > 0 ? (sz / total) * 100 : 0
+    const widthPct = sz > 0 ? Math.max(2, rawPct) : 0
+    const pctText = rawPct >= 99.95 ? '100%' : rawPct < 0.1 && sz > 0 ? '<0.1%' : `${rawPct.toFixed(1)}%`
+    return {
+      ...cat,
+      size: sz,
+      widthPct,
+      pctText,
+    }
+  })
+})
+
 const apiUrlOptions = [
   { value: 'https://jx.7fa4.cn', label: 'jx.7fa4.cn', color: '#E67E22' },
   { value: 'https://in.7fa4.cn', label: 'in.7fa4.cn', color: '#12B7F5' },
+  { value: 'https://chat.forfof.cloud', label: 'chat.forfof.cloud', color: '#10B981' },
 ]
 
 const effectOptions = [
@@ -1225,12 +1548,56 @@ const currentThemeColor = computed(() => {
 })
 
 const apiUrlValue = computed(() =>
-  (props.setting?.apiUrl || 'https://jx.7fa4.cn').replace(/^http:\/\//, 'https://')
+  String(props.setting?.apiUrl || 'https://jx.7fa4.cn').trim().replace(/\/+$/, '')
 )
+const isOfficialBackend = computed(() => /^https?:\/\/(jx|in)\.7fa4\.cn$/i.test(apiUrlValue.value))
+const currentServerIdLabel = computed(() => {
+  if (props.setting?.serverId) return props.setting.serverId
+  if (isOfficialBackend.value) return '7fa4-oj'
+  try { return new URL(apiUrlValue.value).hostname } catch { return apiUrlValue.value }
+})
+const serverIdentityDesc = computed(() => {
+  const lim = store.tokenLimit
+  if (lim && Number(lim.token_count) > 0 && Number(lim.time_limit) > 0) {
+    return `限流：${lim.token_count} token / ${lim.time_limit}s`
+  }
+  return isOfficialBackend.value ? '7FA4 官方镜像节点' : '自定义或自建后端节点'
+})
+const serverCapItems = computed(() => {
+  const caps = Array.isArray(store.serverCaps) ? store.serverCaps : []
+  const fileMb = Number(store.fileLimit) > 0 ? `${Math.round(Number(store.fileLimit) / 1048576)} MB` : ''
+  const meta = {
+    files: { label: fileMb ? `文件直传 (${fileMb})` : '文件直传', variant: 'success', desc: '支持 /api/files 上传与 URL 附件下载' },
+    users: { label: '全量用户列表', variant: 'info', desc: '支持 /chat/users 获取完整用户目录' },
+    tools: { label: '独立工具商店', variant: 'warning', desc: '支持由当前后端独立下发工具目录与安装包' },
+  }
+  return caps.map((key) => meta[key] || { label: String(key), variant: 'default', desc: `扩展能力：${key}` }).map((v, i) => ({ key: String(caps[i]), ...v }))
+})
+const customApiDraft = ref(apiUrlValue.value)
+const customApiExpanded = ref(false)
+const isPresetApiUrl = computed(() => apiUrlOptions.some((o) => o.value === apiUrlValue.value))
+const apiUrlDropdownValue = computed(() =>
+  customApiExpanded.value || !isPresetApiUrl.value ? '__custom__' : apiUrlValue.value
+)
+const showCustomApiInput = computed(() => customApiExpanded.value || !isPresetApiUrl.value)
 const effectValue = computed(() => props.setting?.effectLevel || 'efficiency')
 
 function selectApiUrl(value) {
+  if (value === '__custom__') {
+    customApiExpanded.value = true
+    customApiDraft.value = apiUrlValue.value
+    return
+  }
+  customApiExpanded.value = false
   emit('settingChange', { apiUrl: value })
+}
+
+function applyCustomApiUrl() {
+  const raw = String(customApiDraft.value || '').trim().replace(/\/+$/, '')
+  if (!raw) return
+  const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+  customApiExpanded.value = false
+  emit('settingChange', { apiUrl: normalized })
 }
 
 function selectEffect(value) {
@@ -1259,12 +1626,99 @@ function onKeepLoginChange(checked) {
   if (!checked) emit('settingChange', { keepLogin: false, loginUsername: '', loginPassword: '' })
 }
 
+const profileSaving = ref(false)
+const profileForm = ref({
+  nickname: '',
+  information: '',
+  email: '',
+  oldPassword: '',
+  newPassword: '',
+})
+
+watch(
+  () => [
+    store.self?.uid,
+    store.self?.nickname,
+    store.self?.information,
+    store.self?.email,
+    usersJson[store.self?.uid]?.information,
+    usersJson[store.self?.uid]?.email,
+  ],
+  () => {
+    const uid = store.self?.uid
+    const info = uid ? usersJson[uid] : null
+    profileForm.value.nickname = String(store.self?.nickname ?? info?.nickname ?? '')
+    profileForm.value.information = String(store.self?.information ?? info?.information ?? '')
+    profileForm.value.email = String(store.self?.email ?? info?.email ?? '')
+  },
+  { immediate: true },
+)
+
+async function onSaveProfile() {
+  const uid = Number(store.self?.uid || 0)
+  if (!uid) {
+    showToast('请先登录账号', 'warning')
+    return
+  }
+  const newPwd = profileForm.value.newPassword
+  const oldPwd = profileForm.value.oldPassword
+  if (newPwd && !oldPwd) {
+    showToast('修改密码请填写旧密码', 'warning')
+    return
+  }
+  profileSaving.value = true
+  try {
+    const payload = {
+      uid,
+      nickname: profileForm.value.nickname.trim(),
+      information: profileForm.value.information.trim(),
+      email: profileForm.value.email.trim(),
+    }
+    if (newPwd) {
+      payload.oldPasswordHash = md5(oldPwd + 'syzoj2_xxx')
+      payload.newPasswordHash = md5(newPwd + 'syzoj2_xxx')
+    }
+    const r = await engineEditProfile(payload)
+    if (!r || !r.success) {
+      showToast((r && (r.error || r.message)) || '保存资料失败', 'error')
+      return
+    }
+    if (store.self) {
+      store.self.nickname = payload.nickname || store.self.nickname
+      store.self.information = payload.information
+      store.self.email = payload.email
+    }
+    if (usersJson[uid]) {
+      usersJson[uid] = {
+        ...usersJson[uid],
+        nickname: payload.nickname,
+        information: payload.information,
+        email: payload.email,
+      }
+    }
+    profileForm.value.oldPassword = ''
+    profileForm.value.newPassword = ''
+    if (r.passwordChanged) {
+      showToast('密码已修改，请重新登录', 'success')
+      onAccountAction('relogin')
+    } else {
+      showToast('资料已保存', 'success')
+    }
+  } catch (e) {
+    showToast(e?.message || '保存资料失败', 'error')
+  } finally {
+    profileSaving.value = false
+  }
+}
+
 // ---------- 通知与提醒 ----------
+
+const isCurrentlyInDnd = computed(() => isInDnd(props.setting || {}, new Date(nowMs.value)))
 
 // 提示音/测试通知由 utils/notify.js 提供；helper 内部已负责 toast 与播放，面板只负责触发。
 const testNotifBusy = ref(false)
 async function onSendTestNotification() {
-  if (testNotifBusy.value) return
+  if (testNotifBusy.value || isCurrentlyInDnd.value) return
   testNotifBusy.value = true
   try {
     await sendTestNotification(props.setting || {})
@@ -1287,8 +1741,9 @@ function onNotifVolumeChange(val) {
   const now = Date.now()
   if (now - lastPreviewAt < 200) return
   lastPreviewAt = now
-  // 试听与 notifSound 开关无关：用户此刻就想听见改完的音量
-  previewNotificationSound(volume)
+  // 严格遵守 notifSound 开关：关闭提示音时绝不播放试听音效
+  if (props.setting?.notifSound === false) return
+  previewNotificationSound(volume, true)
 }
 </script>
 

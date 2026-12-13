@@ -59,20 +59,11 @@ export function useGraphLayout({
   }
 
   /**
-   * 把「画布中心」换算成世界坐标并冻结为本次布局的固定向心中心。
-   * 这样布局收敛到视野中心；拖拽某个节点扩展图时，其它节点不会再被移动的质心整体拽走。
+   * 固定世界原点 (0, 0) 作为向心引力中心，避免每次重新布局或平移视野后
+   * 质心/中心点偏移导致整图朝某一方向持续漂移。
    */
   function updateGravityCenter() {
-    if (!nodes.length) {
-      gravityCenter.value = null
-      return
-    }
-    const { w: canvasW, h: canvasH } = getCanvasSize()
-    const scale = view.scale || 1
-    gravityCenter.value = {
-      x: (canvasW / 2 - view.x) / scale,
-      y: (canvasH / 2 - view.y) / scale
-    }
+    gravityCenter.value = nodes.length ? { x: 0, y: 0 } : null
   }
 
   function refreshPhysicsStats() {

@@ -4,7 +4,7 @@
 
 面向 7FA4 OJ 社区的跨平台聊天客户端：桌面端（Windows / Linux / macOS）、Android 端与纯浏览器网页版共用同一套 Vue 3 前端与消息引擎协议。
 
-当前主线版本为 **5.0.0**，桌面壳为 **Electron**，消息引擎运行在**主进程 JS** 中（`src/main/engine/`），渲染层通过 `window.api.engine` 桥与引擎通信。
+当前主线版本为 **5.1.0**，桌面壳为 **Electron**，消息引擎运行在**主进程 JS** 中（`src/main/engine/`），渲染层通过 `window.api.engine` 桥与引擎通信。
 
 [下载安装包](https://github.com/for-fo-f-zsq/7fa4-chat/releases) · [GitHub 仓库](https://github.com/for-fo-f-zsq/7fa4-chat) · [GitLab 项目（886）](https://jx.7fa4.cn:9080/projects/886) · [更新日志](CHANGELOG) · [接口文档](https://jx.7fa4.cn:8888/article/134)
 
@@ -21,14 +21,13 @@
 
 ## 核心特性
 
-### 5.0.0 主要变化
+### 5.1.0 主要变化
 
-- **桌面端基于 Electron 构建**：主进程负责窗口、托盘、通知、存储、代理与更新，渲染层保持 Vue 3 单页应用形态。
-- **消息引擎 JS 化**：原引擎逻辑下沉到主进程 `src/main/engine/`（CommonJS，11 个模块），以 1 秒轮询做增量同步，通过 9 个白名单事件与 RPC 单通道驱动前端，渲染层只保留一份数据应用逻辑（`src/renderer/src/engine/apply.js`）。
-- **工具独立化与协议公开**：6 个内置工具（计算器、计时器、图论编辑器、图片编辑、Markdown、GeoGebra 数学）拆分为 `tools/<id>/` 独立工程，逐工具构建为静态包；工具扩展协议（[docs/tools/工具开发协议.md](docs/tools/工具开发协议.md)）对外公开，支持第三方开发与上架。
-- **官方工具商店与更新链路**：商店支持搜索、分类、下载量与一键安装/更新；安装包逐文件做 `SHA-256` 完整性校验并原子落盘。
-- **桌面 / Android / 网页三端统一**：同一套前端与同一套引擎 RPC / 事件契约；网页版新增浏览器内引擎（`web-engine.js`），Android 适配窄屏返回、触摸操作与工具拖动。
-- **体验与修复**：窗口圆角与网页顶部空白、启动遮罩卡死、更新页版本与日志显示、Android 更新检查等问题已修复。
+- **系统与界面**：桌面端回归 Electron 原生标题栏与主进程 JS 消息引擎（`src/main/engine/`）；设置面板新增独立「后端与服务」一级分类，分类跳转优化至 `220ms`，窄屏自动切换抽屉栏。
+- **多后端与账号**：支持官方镜像与自建后端同包切换，展示 `caps` 扩展能力与限流；数据库、附件缓存、工具包、工具草稿与加密凭据按 `serverId` 严格隔离，切服自动登录；新增应用内修改个人资料（兼容 OJ 与自建后端 `POST /user/:id/edit`）。
+- **消息与体验**：新增右键扣 QQ 表情、语音 / 纯文本 / Markdown 三态输入栏与语音上拉取消；图片预览支持全屏与左翻加载；收到的文件支持点击下载直开与首次拖出等待缓存。
+- **存储与安全**：存储分布图新增「附件与图片缓存」与「其他后端数据」独立展示，彻底修复工具草稿清理；加固消息媒体公网白名单与文件 URL / 私网 SSRF 防护。
+- **工具与通知**：内置 12 个上课免打扰时段与解除自动补弹；工具商店支持一键下载/更新，重设计计算器、图片、Markdown 与 Graph Editor（`minWidth` 放宽至 `320`）。
 
 ### 聊天与消息
 
@@ -44,12 +43,18 @@
 - 本地数据：SQLite（WAL）持久化消息与偏好，敏感字段 AES-256-GCM 加密，支持备份导出与恢复；
 - 自动更新：`electron-updater` + GitLab 包（`latest/`），检查更新、下载进度与退出安装全流程在应用内完成。
 
+### 自建后端（多后端）
+
+- 登录页与设置里可切换「API 网址」，同一个安装包既能连官方 OJ，也能连自己部署的后端，不需要改代码或重新打包；
+- 后端只需实现 OJ 的接口子集（登录、`/chat/info`、`/chat/chat`、`/chat/users`、`/chat/group`、`/notices`、`/api/files`）；`/chat/info` 的 `caps` 与 `limit` 决定文件上传、用户列表、消息与文件大小上限等差异化能力；
+- 数据按后端分区：每个后端独立的 `data-<serverId>.db` 与 `files-cache/<serverId>/`，登录 cookie 按 host 隔离，切换后端等于换一套账号与数据；
+- 附件消息可以是「只有 url」的引用（不再内嵌 base64），客户端用当前登录态下载、预览、另存与拖出。
+
 ### 工具
 
 | 工具 | 说明 |
 | --- | --- |
 | 计算器 | 科学计算器：表达式求值、阶乘、快速幂、对数、组合排列、gcd/lcm、质因数分解、模逆元 |
-| 计时器 | 四宫格倒计时：每格可选一名用户，支持「时长 / 目标时刻」计时、1/2/4 格切换、全部开始暂停、快捷时长与归零提示音 |
 | 图论编辑器 | 交互式图编辑器：点击建点、拖拽连边、力导向布局，连通分量 / 桥 / MST / 二分图高亮 |
 | 图片编辑 | 画笔 / 橡皮 / 直线 / 箭头 / 矩形 / 椭圆 / 马赛克 / 文字，画布调整、旋转翻转、撤销重做、保存导出 |
 | Markdown | Markdown 编写与预览：打开文件、新建、保存到文件、导出为图片 |
@@ -67,7 +72,7 @@
 | 数据 | SQLite（WAL） + AES-256-GCM；密码用 `safeStorage`（Windows DPAPI / macOS Keychain / Linux keyring） |
 | 更新 | `electron-updater`（generic feed → GitLab 项目 886 的 `latest/`） |
 | 移动端 | Capacitor 7（Android，复用 `out/renderer` 产物） |
-| 官网 / 商店 | Node 服务 + 静态站点（`site/`），工具包托管的 GitLab Generic Package |
+| 官网 / 商店 | Node 服务 + 静态站点（`site/`），工具商店 API 提供 catalog / 详情 / zip 下载（`site/tools-store.js`） |
 
 ## 仓库结构
 
@@ -85,7 +90,7 @@
 │     ├─ index.html          # 主窗口入口
 │     ├─ tool-window.html    # 独立工具窗入口
 │     └─ site-notice.html    # 站点通知窗入口
-├─ tools/                    # 6 个独立工具工程 + shared/（桥接库、UI、工具链）
+├─ tools/                    # 5 个独立工具工程 + shared/（桥接库、UI、工具链）
 ├─ site/                     # 官网、工具商店、反馈与网页版托管
 ├─ android/                  # Capacitor Android 原生工程
 ├─ config/                   # electron-vite / tools / web / site 构建配置
@@ -149,10 +154,10 @@ npm test               # 全量：SFC 绑定/选择器检查 + Markdown/存储/�
 ## 发布流程
 
 1. 更新 `package.json` 的 `version`，在 `CHANGELOG` 顶部补充对应版本段落；
-2. 推送形如 `v5.0.0` 的 tag（或手动触发 `Build & Release` 工作流）；
+2. 推送形如 `v5.1.0` 的 tag（或手动触发 `Build & Release` 工作流）；
 3. CI 依次执行：版本与 CHANGELOG 前置校验 → `npm test` → 三平台打包（Windows x64/arm64、Linux、macOS）→ 发布；
 4. 产物发布到 **GitHub Releases**（保留全部历史版本）与 **GitLab 项目 886** 的 `latest/` Generic Package（客户端自动更新读取此处，只保留最新一版）；
-5. 工具包由 `Build & Publish Tools` 工作流独立发布到 GitLab `TOOLS/latest`，与安装包发布解耦。
+5. 工具包由开发者本机 `npm run build:tools` 打出商店 zip 后提交到站点工具商店（`POST /api/tools/submit`，审核通过后客户端从 `/api/tools/catalog` 获取），与安装包发布解耦。
 
 工作站内出包可先 `npm run dist` 自测；服务器部署见 [deploy/README.md](deploy/README.md)。
 

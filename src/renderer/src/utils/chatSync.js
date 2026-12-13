@@ -2,7 +2,7 @@
 import { store } from '../store.js'
 import { engineLogin, engineSend, isEngineMode } from '../engine/bridge.js'
 import { parseMsgContent } from './format.js'
-import { MAX_MSG_LENGTH, compressBase64Image } from './media.js'
+import { getMaxMsgLength, compressBase64Image } from './media.js'
 import {
   compareVoteOrder,
   consumeOrphanPoll,
@@ -12,6 +12,12 @@ import {
   parsePoll,
   parseVote,
 } from './poll.js'
+import {
+  consumeOrphanReactions,
+  mergeOrphanReaction,
+  mergeReactionIntoMap,
+  parseReaction,
+} from './reaction.js'
 
 export function normalizeFree(v) {
   return v === true || v === 1 || v === '1'
@@ -103,6 +109,18 @@ export function ingestMessage(target, c) {
   const vote = parseVote(obj)
   const free = normalizeFree(c.token_free ?? c.free)
   if (vote) {
+    // 自己发出的投票消息不进 store.messages，但同样消耗 token：登记到 ownVotes，供恢复倒计时统计
+    const selfUid = Number(store.self && store.self.uid)
+    if (selfUid > 0 && Number(c.sender_id) === selfUid && !free) {
+      const sentSec = Number(c.send_time) || 0
+      const vid = String(c.id)
+      if (sentSec > 0) {
+        const list = Array.isArray(store.ownVotes) ? store.ownVotes : (store.ownVotes = [])
+        if (!list.some((x) => x && String(x.id) === vid)) {
+          list.push({ id: c.id, send_time: sentSec, free: false })
+        }
+      }
+    }
     const pollMid = vote.poll
     const pollMsg = store.messages[pollMid]
     const uid = String(c.sender_id == null ? '' : c.sender_id).trim()
@@ -154,7 +172,35 @@ export function ingestMessage(target, c) {
     }
     return { kind: 'vote', id: c.id, pollId: pollMid, free }
   }
+  const reaction = parseReaction(obj)
+  if (reaction) {
+    // 自己发出的扣表情消息不进 store.messages，但同样消耗 token：登记到 ownVotes，供恢复倒计时统计
+    const selfUid = Number(store.self && store.self.uid)
+    if (selfUid > 0 && Number(c.sender_id) === selfUid && !free) {
+      const sentSec = Number(c.send_time) || 0
+      const rid = String(c.id)
+      if (sentSec > 0) {
+        const list = Array.isArray(store.ownVotes) ? store.ownVotes : (store.ownVotes = [])
+        if (!list.some((x) => x && String(x.id) === rid)) {
+          list.push({ id: c.id, send_time: sentSec, free: false })
+        }
+      }
+    }
+    const targetId = reaction.target
+    const targetMsg = store.messages[targetId]
+    if (targetMsg) {
+      const nextReactions = mergeReactionIntoMap(targetMsg.reactions, reaction.emoji, c.sender_id)
+      if (nextReactions) {
+        store.messages[targetId] = { ...targetMsg, reactions: nextReactions }
+      }
+      delete store.messages[c.id]
+    } else {
+      mergeOrphanReaction(targetId, reaction.emoji, c.sender_id)
+    }
+    return { kind: 'react', id: c.id, targetId, free }
+  }
   const existingMsg = store.messages[c.id]
+  const prevReactions = existingMsg && existingMsg.reactions ? existingMsg.reactions : undefined
   if (parsePoll(obj) && existingMsg) {
     const prevObj = parseMsgContent(existingMsg.content)
     const nextObj = { ...obj }
@@ -167,9 +213,16 @@ export function ingestMessage(target, c) {
     }
     const baseContent = JSON.stringify(nextObj)
     const mergedContent = consumeOrphanPoll(String(c.id), baseContent) || baseContent
-    store.messages[c.id] = { id: c.id, sender: c.sender_id, send_time: c.send_time, content: mergedContent, free }
+    const mergedReactions = consumeOrphanReactions(c.id, prevReactions) || prevReactions
+    store.messages[c.id] = mergedReactions
+      ? { id: c.id, sender: c.sender_id, send_time: c.send_time, content: mergedContent, free, reactions: mergedReactions }
+      : { id: c.id, sender: c.sender_id, send_time: c.send_time, content: mergedContent, free }
   } else {
-    store.messages[c.id] = { id: c.id, sender: c.sender_id, send_time: c.send_time, content: c.content, free }
+    const mergedReactions = consumeOrphanReactions(c.id, prevReactions) || prevReactions
+    const baseMsg = mergedReactions
+      ? { id: c.id, sender: c.sender_id, send_time: c.send_time, content: c.content, free, reactions: mergedReactions }
+      : { id: c.id, sender: c.sender_id, send_time: c.send_time, content: c.content, free }
+    store.messages[c.id] = baseMsg
     if (parsePoll(obj)) {
       const mergedContent = consumeOrphanPoll(String(c.id), store.messages[c.id].content)
       if (mergedContent) {
@@ -204,30 +257,31 @@ export function applyChatToStore(r, pageType, pageId) {
 }
 
 export async function sendChatMessage({ type, targetId, msgObj }) {
+  const maxMsgLength = getMaxMsgLength()
   let content = JSON.stringify(msgObj)
   if (
-    content.length > MAX_MSG_LENGTH &&
+    content.length > maxMsgLength &&
     msgObj.type === 'file' &&
     msgObj.data &&
     String(msgObj.mime || '').startsWith('image/')
   ) {
     const overhead = content.length - msgObj.data.length
     const shrunk = await compressBase64Image(msgObj.data, msgObj.mime, {
-      maxB64: Math.max(1024, MAX_MSG_LENGTH - overhead - 16),
+      maxB64: Math.max(1024, maxMsgLength - overhead - 16),
     })
     if (shrunk?.data && shrunk.data.length < msgObj.data.length) {
       msgObj = { ...msgObj, data: shrunk.data, size: shrunk.size }
       content = JSON.stringify(msgObj)
     }
   }
-  if (content.length > MAX_MSG_LENGTH) {
+  if (content.length > maxMsgLength) {
     if (msgObj.type === 'text') {
-      return { success: false, err: { message: `消息过长（${content.length}/${MAX_MSG_LENGTH} 字符），请删减后重发` } }
+      return { success: false, err: { message: `消息过长（${content.length}/${maxMsgLength} 字符），请删减后重发` } }
     }
     if (msgObj.type === 'file' && String(msgObj.mime || '').startsWith('image/')) {
       return { success: false, err: { message: '图片压缩后仍超过发言长度限制，请换一张更小的图片。' } }
     }
-    return { success: false, err: { message: `消息过长 (${content.length}/${MAX_MSG_LENGTH})` } }
+    return { success: false, err: { message: `消息过长 (${content.length}/${maxMsgLength})` } }
   }
   // 发送走 主进程引擎（引擎负责反代 POST /chat/chat 并持有会话 cookie），
   // 返回值映射回 /chat/chat 的响应形状，调用方（applyChatToStore 等）无需区分平台。

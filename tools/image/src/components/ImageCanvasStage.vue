@@ -22,6 +22,7 @@
         @pointermove="$emit('pointermove', $event)"
         @pointerup="$emit('pointerup', $event)"
         @pointercancel="$emit('pointerup', $event)"
+        @contextmenu.prevent
       ></canvas>
 
       <!-- 拖拽过程中的目标画布轮廓 -->
@@ -137,6 +138,7 @@ const badgeStyle = computed(() => {
   background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface-1) 0% 50%) 0 0 / 16px 16px;
   position: relative;
   user-select: none;
+  touch-action: none;
 }
 
 .img-canvas-wrap.is-space-pressed {

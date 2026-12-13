@@ -5,6 +5,8 @@
         v-model:file-name="fileName"
         :saving="saving"
         :exporting="exporting"
+        :dirty="dirty"
+        :save-state="saveState"
         @open="openFile"
         @new="newFile"
         @save="save()"
@@ -111,7 +113,8 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch, onMounted } from 'vue'
+import { useToolDraftCache } from '@shared/composables/useToolDraftCache.js'
 import { useNarrow } from '@shared/composables/useNarrow.js'
 import ToolWorkspaceShell from '@shared/ui/ToolWorkspaceShell.vue'
 import MdWorkspaceHeader from './components/MdWorkspaceHeader.vue'
@@ -237,10 +240,13 @@ const {
   fileName,
   savedName,
   savedPath,
+  savedContent,
   saving,
   exporting,
   dirty,
+  saveState,
   dropZoneProps,
+  restoreDraft,
   openFile,
   newFile,
   save,
@@ -250,7 +256,10 @@ const {
   exportHtml
 } = useMdFileSession({
   content,
-  loadDocument
+  loadDocument,
+  onStateChange: () => {
+    if (mdDraftReady) draftCache.saveNow()
+  }
 })
 
 const {
@@ -325,6 +334,37 @@ const statsText = computed(() => {
   const lines = text.split('\n').length
   const formulas = (text.match(/\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$/g) || []).length
   return `${lines} 行 · ${words} 字 · ${chars} 字符 · ${formulas} 公式`
+})
+
+const draftCache = useToolDraftCache({
+  key: 'markdown:draft',
+  delayMs: 600,
+  serialize: () => ({
+    content: content.value || '',
+    fileName: fileName.value || '',
+    savedName: savedName.value || '',
+    savedPath: savedPath.value || '',
+    savedContent: savedContent.value || '',
+    updatedAt: Date.now()
+  })
+})
+
+let mdDraftReady = false
+watch([content, fileName], () => {
+  if (mdDraftReady) draftCache.scheduleSave()
+})
+
+onMounted(async () => {
+  try {
+    if (!content.value) {
+      const cached = await draftCache.load()
+      if (cached) {
+        restoreDraft(cached)
+      }
+    }
+  } finally {
+    mdDraftReady = true
+  }
 })
 
 defineExpose({ save, openFile })

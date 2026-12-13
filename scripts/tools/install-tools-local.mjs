@@ -11,7 +11,7 @@
  *
  * 用法：
  *   node scripts/tools/install-tools-local.mjs           # 安装 dist-tools/tools.json 里的全部工具
- *   node scripts/tools/install-tools-local.mjs --only timer # 只装指定工具（逗号分隔）
+ *   node scripts/tools/install-tools-local.mjs --only calculator # 只装指定工具（逗号分隔）
  *   node scripts/tools/install-tools-local.mjs --dry-run # 只打印会做什么
  *   node scripts/tools/install-tools-local.mjs --root <dir> # 指定 tools 根目录（默认 userData）
  *
@@ -101,11 +101,25 @@ async function installOne(tool, toolsRoot, dryRun) {
   await fs.rm(versionDir, { recursive: true, force: true })
   await fs.rename(stagingDir, versionDir)
 
+  let manifestObj = null
+  const manifestPath = path.join(versionDir, 'manifest.json')
+  if (existsSync(manifestPath)) {
+    try {
+      manifestObj = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''))
+    } catch (e) {
+      console.warn(`  ⚠ 解析 ${id}/${version}/manifest.json 失败:`, e?.message || e)
+    }
+  }
   const installed = {
+    ...(manifestObj && typeof manifestObj === 'object' ? manifestObj : {}),
+    id,
     version,
+    source: 'local',
     installedAt: new Date().toISOString(),
     size,
-    files
+    files,
+    permissions: Array.isArray(manifestObj?.permissions) ? manifestObj.permissions : [],
+    grantedPermissions: Array.isArray(manifestObj?.permissions) ? manifestObj.permissions : [],
   }
   const tmp = `${installedFile}.tmp-${process.pid}`
   await fs.writeFile(tmp, JSON.stringify(installed, null, 2))

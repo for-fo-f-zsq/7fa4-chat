@@ -180,20 +180,20 @@ const memoryTitle = computed(() => {
 .calc-grid--keys {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: var(--space-2);
+  gap: 8px;
 }
 
 .calc-key {
-  min-height: var(--control-h-touch);
-  height: 44px;
+  min-height: 44px;
+  height: 46px;
   border: var(--border-width) solid var(--line-hairline);
-  border-radius: var(--radius-base);
+  border-radius: var(--radius-lg);
   background: var(--surface-0);
   color: var(--fg);
-  font-size: var(--text-xl);
+  font-size: 17px;
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
-  box-shadow: var(--elev-1);
+  box-shadow: 0 1px 0 var(--line-hairline), var(--elev-1);
   cursor: pointer;
   user-select: none;
   display: flex;
@@ -229,7 +229,8 @@ const memoryTitle = computed(() => {
 
 /* 运算符键 */
 .calc-key--op {
-  background: var(--surface-2);
+  background: var(--brand-soft);
+  border-color: var(--brand-line);
   color: var(--brand);
   font-weight: var(--weight-semibold);
   font-family: var(--font-mono);

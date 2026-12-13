@@ -9,15 +9,88 @@
     <PendingAttachmentsBar :files="pendingFiles" @preview="previewPendingFile" @remove="removePendingFile" />
 
     <div class="composer-top-row">
-      <div class="composer-card" :class="{ 'has-preview': previewOpen }">
+      <div
+        class="composer-card"
+        :class="{
+          'has-preview': showMdPreview,
+          'is-voice-mode': msgFmt === 'voice',
+          'is-recording': msgFmt === 'voice' && voiceRecording,
+          'is-pull-cancel': msgFmt === 'voice' && voicePullCancel,
+        }"
+      >
         <div
+          v-if="msgFmt === 'voice'"
+          class="voice-composer"
+          :class="{ 'is-recording': voiceRecording, 'is-pull-cancel': voicePullCancel }"
+          @pointerdown="onRecordingPointerDown"
+        >
+          <template v-if="voiceRecording || voicePullCancel">
+            <div v-if="voicePullCancel" class="voice-composer-cancel-tip" role="status">
+              <i class="fas fa-trash-alt" aria-hidden="true"></i>
+              <span>松手取消发送</span>
+            </div>
+            <template v-else>
+              <div class="voice-composer-status" role="status">
+                <span class="voice-record-dot" aria-hidden="true"></span>
+                <span class="voice-bars" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i>
+                </span>
+                <span class="voice-record-time u-tabular-nums">{{ formatVoiceClock(voiceSeconds) }} / {{ formatVoiceClock(voiceMaxSeconds) }}</span>
+                <span class="voice-pull-hint">上滑取消</span>
+              </div>
+              <div class="voice-composer-actions">
+                <button type="button" class="voice-act-cancel" :disabled="sending || voiceBusy" @click="cancelVoiceRecord">取消</button>
+                <button type="button" class="voice-act-send" :disabled="sending || voiceBusy" @click="finishAndSendVoice">
+                  <i class="fas fa-paper-plane" aria-hidden="true"></i>
+                  <span>发送</span>
+                </button>
+              </div>
+            </template>
+          </template>
+          <template v-else-if="voiceHasPending">
+            <div class="voice-composer-pending">
+              <span class="voice-trigger-badge" aria-hidden="true">
+                <i class="fas fa-microphone"></i>
+              </span>
+              <span class="voice-trigger-text">已录 {{ formatVoiceClock(voicePendingDuration) }} · 待发送</span>
+            </div>
+            <div class="voice-composer-actions">
+              <button type="button" class="voice-act-cancel" :disabled="sending || voiceBusy" @click="cancelVoiceRecord">丢弃</button>
+              <button type="button" class="voice-act-send" :disabled="sending || voiceBusy" @click="finishAndSendVoice">
+                <i class="fas fa-redo" aria-hidden="true"></i>
+                <span>{{ voiceBusy ? '发送中…' : '重发' }}</span>
+              </button>
+            </div>
+          </template>
+          <button
+            v-else
+            type="button"
+            class="voice-composer-trigger"
+            :disabled="sending || inputDisabled || voiceBusy"
+            @pointerdown="onVoicePointerDown"
+            @keydown.enter.prevent="startVoiceRecord"
+            @keydown.space.prevent="startVoiceRecord"
+          >
+            <span class="voice-trigger-badge" aria-hidden="true">
+              <i class="fas fa-microphone"></i>
+            </span>
+            <span class="voice-trigger-text">{{ voiceBusy ? '正在发送语音…' : '按住说话 · 点击录制' }}</span>
+            <span v-if="!voiceBusy" class="voice-trigger-hint">上拉取消 · 最长 {{ voiceMaxSeconds }}″</span>
+          </button>
+        </div>
+        <div
+          v-show="msgFmt !== 'voice'"
           class="input-split"
-          :class="{ 'collapse-left': collapseSide === 'left', 'collapse-right': collapseSide === 'right', 'preview-collapsed': !previewOpen }"
+          :class="{
+            'collapse-left': msgFmt === 'md' && collapseSide === 'left',
+            'collapse-right': msgFmt === 'md' && collapseSide === 'right',
+            'preview-collapsed': !showMdPreview,
+          }"
         >
           <div
             class="input-split-left"
-            v-show="collapseSide !== 'left'"
-            :style="splitLeftWidth && !collapseSide && previewOpen ? { width: splitLeftWidth + 'px', flex: 'none' } : {}"
+            v-show="msgFmt !== 'md' || collapseSide !== 'left'"
+            :style="splitLeftWidth && !collapseSide && showMdPreview ? { width: splitLeftWidth + 'px', flex: 'none' } : {}"
           >
             <div class="textarea-wrap">
               <textarea
@@ -46,11 +119,11 @@
           </div>
           <div
             class="input-split-divider"
-            v-show="previewOpen && !collapseSide"
+            v-show="showMdPreview && !collapseSide"
             title="拖动调整双栏宽度，拖到边缘继续拖可隐藏该侧"
             @mousedown="onSplitDragStart"
           ></div>
-          <div class="input-split-right" v-show="previewOpen && collapseSide !== 'right'">
+          <div class="input-split-right" v-show="showMdPreview && collapseSide !== 'right'">
             <div class="input-preview-label">预览</div>
             <div
               class="input-preview-content luogu-md"
@@ -65,6 +138,7 @@
       </div>
 
       <UiButton
+        v-if="msgFmt !== 'voice'"
         id="send"
         class="send-btn"
         variant="soft"
@@ -82,11 +156,26 @@
             v-model="msgFmt"
             size="sm"
             :items="FMT_ITEMS"
-            aria-label="消息格式"
-            title="消息格式：纯文本原样显示，Markdown 支持渲染"
-          />
+            aria-label="输入模式"
+            title="切换输入模式：语音 / 纯文本 / Markdown"
+          >
+            <template #icon="{ item }">
+              <svg v-if="item.value === 'voice'" class="fmt-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="5.5" y="1.75" width="5" height="8" rx="2.5" stroke="currentColor" stroke-width="1.5" />
+                <path d="M3.25 7.75a4.75 4.75 0 0 0 9.5 0M8 12.5v2M5.75 14.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              <svg v-else-if="item.value === 'txt'" class="fmt-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 3.75h10M8 3.75v9M5.75 12.75h4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg v-else class="fmt-icon fmt-icon-md" viewBox="0 0 18 16" fill="none" aria-hidden="true">
+                <rect x="1" y="2.25" width="16" height="11.5" rx="2" stroke="currentColor" stroke-width="1.4" />
+                <path d="M3.75 10.5V5.5l2.25 2.75L8.25 5.5v5M12.5 5.5v4.75m0 0-1.75-1.75m1.75 1.75 1.75-1.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </template>
+          </UiSegmented>
           <span class="composer-actions-sep" aria-hidden="true"></span>
           <UiIconButton
+            v-if="msgFmt === 'md'"
             class="preview-btn"
             :icon="previewOpen ? 'fas fa-eye-slash' : 'fas fa-eye'"
             :active="previewOpen"
@@ -98,6 +187,7 @@
             @click="togglePreview"
           />
           <UiIconButton
+            v-if="msgFmt !== 'voice'"
             id="emoji_btn"
             class="emoji-btn"
             icon="fas fa-smile"
@@ -171,7 +261,9 @@
     <EmojiPicker
       :visible="emojiVisible"
       :stickers="store.stickers"
+      :allowQqface="msgFmt === 'md'"
       @select="onEmojiSelect"
+      @selectUnicode="onUnicodeSelect"
       @selectSticker="onStickerSelect"
       @addSticker="addSticker"
       @removeSticker="removeSticker"
@@ -191,7 +283,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, watch, onMounted } from 'vue'
+import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { store } from '../../store.js'
 import {
   parseMsgContent,
@@ -208,7 +300,7 @@ import { useFileDrop } from '../../composables/useFileDrop.js'
 import { useInputDrafts } from '../../composables/chat/useInputDrafts.js'
 import { useInputSplit } from '../../composables/chat/useInputSplit.js'
 import { useTokenRecovery } from '../../composables/chat/useTokenRecovery.js'
-import { isEngineMode, engineSnapshot, engineRefreshToken } from '../../engine/bridge.js'
+import { isEngineMode, engineSnapshot, engineRefreshToken, engineUploadFile } from '../../engine/bridge.js'
 import { useMentionAutocomplete } from '../../composables/chat/useMentionAutocomplete.js'
 import { useInputMedia } from '../../composables/chat/useInputMedia.js'
 import EmojiPicker from './EmojiPicker.vue'
@@ -217,7 +309,11 @@ import PendingAttachmentsBar from './PendingAttachmentsBar.vue'
 import MentionPopup from './MentionPopup.vue'
 import PollComposerModal from './PollComposerModal.vue'
 
-const FMT_ITEMS = [{ value: 'txt', label: '纯文本' }, { value: 'md', label: 'MD' }]
+const FMT_ITEMS = [
+  { value: 'voice', title: '语音', ariaLabel: '语音' },
+  { value: 'txt', title: '纯文本（原样显示）', ariaLabel: '纯文本' },
+  { value: 'md', title: 'Markdown（支持渲染）', ariaLabel: 'Markdown' },
+]
 const MORE_MENU_ITEMS = [
   { key: 'file', label: '文件', icon: 'fas fa-paperclip' },
   { key: 'poll', label: '投票', icon: 'fas fa-poll' },
@@ -239,6 +335,24 @@ const inputPreviewRef = ref(null)
 const moreBtnRef = ref(null)
 const msgFmt = ref('md')
 const sending = ref(false)
+const voicePullCancel = ref(false)
+let voiceGestureCleanup = null
+function stopVoiceGestureTracking() {
+  if (voiceGestureCleanup) {
+    voiceGestureCleanup()
+    voiceGestureCleanup = null
+  }
+  voicePullCancel.value = false
+}
+watch(msgFmt, (mode) => {
+  if (mode !== 'voice') {
+    stopVoiceGestureTracking()
+    if (voiceRecording.value || voiceHasPending.value) cancelVoiceRecord()
+  } else {
+    emojiVisible.value = false
+  }
+})
+onBeforeUnmount(stopVoiceGestureTracking)
 const errorMessage = ref('')
 const replyTo = ref(null)
 const emojiVisible = ref(false)
@@ -253,6 +367,11 @@ const sendPlaceholder = computed(() => {
   if (sc === 'shift+enter') return '输入消息... (Shift+Enter发送)'
   return '输入消息... (Enter发送, Ctrl+Enter换行)'
 })
+
+function formatVoiceClock(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0))
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
 
 function focus() {
   inputEl.value?.focus()
@@ -290,7 +409,8 @@ const {
 
 /* 预览面板是否「可见」：收起 / 被拖到右缘折叠时都算不可见。
    v-if 与 mdPreviewHtml 共用这一个判断，保证「不可见 = 不渲染 = 不解析」。 */
-const previewVisible = computed(() => previewOpen.value && collapseSide.value !== 'right')
+const showMdPreview = computed(() => msgFmt.value === 'md' && previewOpen.value)
+const previewVisible = computed(() => showMdPreview.value && collapseSide.value !== 'right')
 
 /* 预览 HTML：原来是模板里的函数调用 `renderMdPreview()`，每渲染一次就跑一遍
    markdown + KaTeX。而输入框的重渲染远不止「文字变化」：表情面板开关、token 提示、
@@ -406,8 +526,10 @@ const {
 })
 
 const {
-  cameraBusy, removePendingFile, previewPendingFile, sendFileMessage,
-  onPaste, sendDroppedFile, onEmojiSelect, onStickerSelect,
+  cameraBusy, voiceRecording, voiceSeconds, voiceHasPending, voicePendingDuration, voiceMaxSeconds, voiceBusy,
+  startVoiceRecord, cancelVoiceRecord, finishAndSendVoice,
+  removePendingFile, previewPendingFile, sendFileMessage,
+  onPaste, sendDroppedFile, onEmojiSelect, onUnicodeSelect, onStickerSelect,
   previewSticker, addSticker, removeSticker, takePhoto,
 } = useInputMedia({
   pageType: () => props.pageType,
@@ -483,7 +605,24 @@ async function sendMessage() {
   sending.value = true
   try {
     for (const pf of pendingFiles.value.slice()) {
-      const msgObj = { type: 'file', name: pf.name, size: pf.size, data: pf.data, mime: pf.mime }
+      let msgObj
+      if (Array.isArray(store.serverCaps) && store.serverCaps.includes('files') && isEngineMode()) {
+        const up = await engineUploadFile({
+          type: props.pageType,
+          targetId: props.pageId,
+          name: pf.name,
+          mime: pf.mime,
+          data: pf.data,
+        })
+        if (!up || up.success === false || !up.url) {
+          errorMessage.value = (up && up.message) || '文件上传失败'
+          sending.value = false
+          return
+        }
+        msgObj = { type: 'file', name: up.name || pf.name, size: up.size || pf.size, mime: up.mime || pf.mime, url: up.url }
+      } else {
+        msgObj = { type: 'file', name: pf.name, size: pf.size, data: pf.data, mime: pf.mime }
+      }
       if (!(await postAndApply(msgObj))) {
         sending.value = false
         return
@@ -503,6 +642,60 @@ async function sendMessage() {
     errorMessage.value = '发送失败'
   }
   sending.value = false
+}
+
+function startVoiceGesture(e, { startNew }) {
+  if (sending.value || props.inputDisabled || voiceBusy.value) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  stopVoiceGestureTracking()
+  const startY = e.clientY
+  const startAt = Date.now()
+  const PULL_CANCEL_PX = 40
+  const HOLD_MS = 260
+  let canceled = false
+
+  if (startNew) startVoiceRecord()
+
+  const onMove = (ev) => {
+    const dy = startY - ev.clientY
+    voicePullCancel.value = dy >= PULL_CANCEL_PX
+  }
+
+  const finish = (ev, aborted) => {
+    const dy = ev ? (startY - ev.clientY) : 0
+    const shouldCancel = aborted || voicePullCancel.value || dy >= PULL_CANCEL_PX
+    const heldMs = Date.now() - startAt
+    stopVoiceGestureTracking()
+    if (canceled) return
+    canceled = true
+    if (shouldCancel) {
+      cancelVoiceRecord()
+    } else if (startNew && heldMs >= HOLD_MS) {
+      finishAndSendVoice()
+    }
+  }
+
+  const onUp = (ev) => finish(ev, false)
+  const onCancel = () => finish(null, true)
+  window.addEventListener('pointermove', onMove, { passive: true })
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onCancel)
+  voiceGestureCleanup = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onCancel)
+  }
+}
+
+function onVoicePointerDown(e) {
+  if (voiceRecording.value) return
+  startVoiceGesture(e, { startNew: true })
+}
+
+function onRecordingPointerDown(e) {
+  if (!voiceRecording.value) return
+  if (e.target && typeof e.target.closest === 'function' && e.target.closest('button')) return
+  startVoiceGesture(e, { startNew: false })
 }
 
 function formatReplySummary(msg) {

@@ -41,7 +41,7 @@
         </template>
       </span>
       <span v-if="card.state === 'outdated' && card.installedInfo" class="tool-meta-outdated">
-        已装 v{{ card.installedInfo.version || '?' }}
+        {{ card.storeVersion && card.storeVersion !== card.version ? ('可更新至 v' + card.storeVersion) : ('已装 v' + (card.installedInfo.version || '?')) }}
       </span>
     </div>
 

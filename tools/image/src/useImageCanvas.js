@@ -205,12 +205,59 @@ export function useImageCanvas({ dialog, dirty, currentName, saving }) {
     }
   }
 
+  const activePointers = new Map()
+  let pinchState = null
+  let suppressUntilAllUp = false
+
+  function getTwoPointers() {
+    const pts = Array.from(activePointers.values())
+    if (pts.length < 2) return null
+    const a = pts[0]
+    const b = pts[1]
+    const dx = b.clientX - a.clientX
+    const dy = b.clientY - a.clientY
+    return {
+      dist: Math.hypot(dx, dy) || 1,
+      midX: (a.clientX + b.clientX) / 2,
+      midY: (a.clientY + b.clientY) / 2
+    }
+  }
+
   function onPointerDown(e) {
     if (loading.value || loadError.value || !canvasReady.value) return
 
-    // 空格键平移或鼠标中键拖拽平移
-    if (isSpacePressed.value || e.button === 1) {
+    activePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY })
+
+    // 双指触屏：取消当前单指笔画，进入捏合缩放 + 双指平移模式
+    if (activePointers.size >= 2) {
+      e.preventDefault()
+      if (drawing.isDrawing.value) drawing.cancelDrawing()
+      if (isPanning.value) endPan()
+      const pair = getTwoPointers()
+      if (pair) {
+        pinchState = {
+          startDist: pair.dist,
+          startScale: zoomScale.value,
+          lastMidX: pair.midX,
+          lastMidY: pair.midY
+        }
+      }
+      suppressUntilAllUp = true
+      try {
+        displayCanvas?.setPointerCapture(e.pointerId)
+      } catch {}
+      return
+    }
+
+    if (suppressUntilAllUp) return
+
+    // 空格键平移或鼠标中键/右键拖拽平移
+    if (isSpacePressed.value || e.button === 1 || e.button === 2) {
+      e.preventDefault()
       startPan(e)
+      try {
+        displayCanvas?.setPointerCapture(e.pointerId)
+      } catch {}
       return
     }
 
@@ -222,12 +269,39 @@ export function useImageCanvas({ dialog, dirty, currentName, saving }) {
       return
     }
 
-    displayCanvas.setPointerCapture(e.pointerId)
+    try {
+      displayCanvas.setPointerCapture(e.pointerId)
+    } catch {}
     drawing.startDrawing(pos)
   }
 
   function onPointerMove(e) {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY })
+    }
+
+    if (pinchState && activePointers.size >= 2) {
+      e.preventDefault()
+      const pair = getTwoPointers()
+      if (!pair) return
+      const wrap = wrapEl.value
+      if (wrap) {
+        const dx = pinchState.lastMidX - pair.midX
+        const dy = pinchState.lastMidY - pair.midY
+        wrap.scrollLeft = Math.max(0, wrap.scrollLeft + dx)
+        wrap.scrollTop = Math.max(0, wrap.scrollTop + dy)
+      }
+      pinchState.lastMidX = pair.midX
+      pinchState.lastMidY = pair.midY
+      const nextScale = pinchState.startScale * (pair.dist / pinchState.startDist)
+      zoomTo(nextScale, { clientX: pair.midX, clientY: pair.midY })
+      return
+    }
+
+    if (suppressUntilAllUp) return
+
     if (isPanning.value) {
+      e.preventDefault()
       updatePan(e)
       return
     }
@@ -245,6 +319,26 @@ export function useImageCanvas({ dialog, dirty, currentName, saving }) {
   }
 
   function onPointerUp(e) {
+    activePointers.delete(e.pointerId)
+    try {
+      displayCanvas?.releasePointerCapture(e.pointerId)
+    } catch {}
+
+    if (pinchState) {
+      if (activePointers.size < 2) {
+        pinchState = null
+      }
+      if (activePointers.size === 0) {
+        suppressUntilAllUp = false
+      }
+      return
+    }
+
+    if (suppressUntilAllUp) {
+      if (activePointers.size === 0) suppressUntilAllUp = false
+      return
+    }
+
     if (isPanning.value) {
       endPan()
       return
@@ -257,9 +351,6 @@ export function useImageCanvas({ dialog, dirty, currentName, saving }) {
 
     if (!drawing.isDrawing.value) return
     drawing.stopDrawing()
-    try {
-      displayCanvas.releasePointerCapture(e.pointerId)
-    } catch {}
   }
 
   async function clearCanvas() {

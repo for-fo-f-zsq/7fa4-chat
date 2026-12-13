@@ -74,6 +74,7 @@
           @mousemove="inter.onMouseMove"
           @mouseup="inter.onMouseUp"
           @mouseleave="inter.onMouseLeave"
+          @pinch="inter.onPinch"
           @dblclick="inter.onDoubleClick"
           @toggle-lock="layout.toggleLock"
           @restart-layout="layout.restartLayout"
@@ -90,7 +91,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import { useToolDraftCache } from '@shared/composables/useToolDraftCache.js'
 import { useNarrow } from '@shared/composables/useNarrow.js'
 import { useDialog } from '@shared/composables/useDialog.js'
 import { useToast } from '@shared/composables/useToast.js'
@@ -230,6 +232,40 @@ function onUpdateEdgePhysics(edge, patch) {
 
 watch([model.highlight, model.directed, model.algoSrc, model.algoSink], canvas.markHlDirty)
 watch(model.offset, () => model.parseInput(true, true))
+
+const draftCache = useToolDraftCache({
+  key: 'graph:draft',
+  delayMs: 600,
+  serialize: () => ({
+    nodes: model.nodes.map((n) => ({ ...n })),
+    edges: model.edges.map((e) => ({ ...e })),
+    directed: model.directed.value,
+    weighted: model.weighted.value,
+    offset: model.offset.value
+  })
+})
+
+let graphDraftReady = false
+watch([model.dirty, model.directed, model.weighted, model.offset], () => {
+  if (graphDraftReady) draftCache.scheduleSave()
+})
+
+onMounted(async () => {
+  try {
+    const cached = await draftCache.load()
+    if (cached && Array.isArray(cached.nodes) && cached.nodes.length > 0 && model.nodes.length === 0) {
+      model.nodes.splice(0, model.nodes.length, ...cached.nodes)
+      model.edges.splice(0, model.edges.length, ...(Array.isArray(cached.edges) ? cached.edges : []))
+      if (typeof cached.directed === 'boolean') model.directed.value = cached.directed
+      if (typeof cached.weighted === 'boolean') model.weighted.value = cached.weighted
+      if (cached.offset != null) model.offset.value = cached.offset
+      canvas.invalidate()
+      layout.fitView()
+    }
+  } finally {
+    graphDraftReady = true
+  }
+})
 
 defineExpose({ save, openFile })
 </script>

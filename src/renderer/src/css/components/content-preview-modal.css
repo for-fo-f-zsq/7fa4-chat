@@ -23,6 +23,14 @@
   overflow: hidden;
 }
 
+.preview-overlay.is-fullscreen {
+  background: #000;
+}
+
+.preview-overlay.is-fullscreen .image-stage {
+  padding: 0;
+}
+
 .preview-image-zoom {
   width: auto;
   height: auto;

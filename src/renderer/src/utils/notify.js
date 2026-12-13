@@ -2,9 +2,28 @@
 // 只做「纯判断 + 纯构造」，不碰 IPC；真正发通知的路径在 composables/chat/useUnreadNotifications.js。
 import { store } from '../store.js'
 
-const DND_DEFAULT_START = '22:00'
-const DND_DEFAULT_END = '07:00'
 const NOTIF_FONT_SIZE_DEFAULT = 14
+
+/** 上课时间免打扰 12 个内置时段（[start, end) 左闭右开，本地时间）。 */
+export const CLASS_DND_RANGES = Object.freeze([
+  Object.freeze(['07:25', '08:40']),
+  Object.freeze(['08:50', '09:30']),
+  Object.freeze(['09:55', '10:35']),
+  Object.freeze(['10:45', '11:25']),
+  Object.freeze(['11:35', '12:15']),
+  Object.freeze(['14:00', '14:55']),
+  Object.freeze(['15:05', '15:45']),
+  Object.freeze(['16:00', '16:40']),
+  Object.freeze(['16:50', '17:40']),
+  Object.freeze(['18:30', '19:50']),
+  Object.freeze(['20:00', '21:00']),
+  Object.freeze(['21:10', '22:00']),
+])
+
+/** 是否处于任一内置上课时间段内。 */
+export function isWithinClassDnd(now = new Date()) {
+  return CLASS_DND_RANGES.some(([start, end]) => isWithinQuietHours(start, end, now))
+}
 
 /** 会话唯一键：所有免打扰/未读映射表都以它作为 key。 */
 export function getConvoKey(pageType, pageId) {
@@ -50,18 +69,19 @@ export function isWithinQuietHours(startStr, endStr, now = new Date()) {
   return cur >= start || cur < end
 }
 
-/** 全局免打扰：手动开关优先，其次才是定时时段。 */
+/** 全局免打扰：手动开关优先，其次内置上课时间段。 */
 export function isDndActive(setting, now = new Date()) {
   if (!setting) return false
   if (setting.dndEnabled === true) return true
-  if (setting.dndSchedule === true) {
-    return isWithinQuietHours(
-      setting.dndStart || DND_DEFAULT_START,
-      setting.dndEnd || DND_DEFAULT_END,
-      now,
-    )
+  if (setting.dndClassSchedule === true && isWithinClassDnd(now)) {
+    return true
   }
   return false
+}
+
+/** 统一免打扰判断入口。 */
+export function isInDnd(setting, now = new Date()) {
+  return isDndActive(setting, now)
 }
 
 /** 兼容旧导出名（历史调用点只认 isDndTime）。 */
@@ -108,7 +128,7 @@ function avatarOf(title) {
 }
 
 /**
- * 原生系统通知 payload 契约（桌面端 桌面端 通知 / 网页端 Web Notification / 安卓端共用）。
+ * 原生系统通知 payload 契约（桌面端通知 / 网页端 Web Notification / 安卓端共用）。
  * id 对同一会话稳定：通知中心/浏览器标签据此替换而不是堆叠。
  */
 export function buildNotificationPayload({
@@ -180,8 +200,11 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 
 /**
- * 双音提示：default 660→880Hz，mention 880→1174.66Hz；整体衰减 0.45s。
- * 音量 = clamp(0,100)/100 * 0.18 峰值；异常一律吞掉（声音失败不能影响消息流）。
+ * 温和木琴/玻璃钟声提示音（纯 Web Audio API 合成，零外部音频依赖，时长 ~0.9–1.0s）：
+ * - default：温暖 C 大三和弦轻柔琶音 C5 → E5 → G5（523.25 → 659.25 → 783.99Hz），每音错开 85ms；
+ * - mention：轻盈上扬四音 E5 → G5 → B5 → E6（659.25 → 783.99 → 987.77 → 1318.51Hz），每音错开 75ms；
+ * - 纯净 sine 基频 + 极少量温润 triangle 柔边（0.08x），低通滤波 2200Hz 去除尖锐金属感，18ms 柔和淡入防爆音。
+ * 音量 = clamp(0,100)/100 * 0.14 峰值；异常一律吞掉（声音失败不能影响消息流）。
  */
 export function playNotificationSound(type = 'default', volumePercent = 60) {
   try {
@@ -192,36 +215,72 @@ export function playNotificationSound(type = 'default', volumePercent = 60) {
       if (p && typeof p.catch === 'function') p.catch(() => {})
     }
     const volume = Math.min(100, Math.max(0, Number(volumePercent) || 0)) / 100
-    const peak = volume * 0.18
+    const peak = volume * 0.14
     if (peak <= 0) return // 静音档：不建振荡器，避免无意义的音频调度
-    const [freq1, freq2] = type === 'mention' ? [880, 1174.66] : [660, 880]
+
+    const isMention = type === 'mention'
+    const notes = isMention
+      ? [
+          { freq: 659.25, at: 0, dur: 0.6, gain: 0.72 },
+          { freq: 783.99, at: 0.075, dur: 0.65, gain: 0.8 },
+          { freq: 987.77, at: 0.15, dur: 0.72, gain: 0.86 },
+          { freq: 1318.51, at: 0.225, dur: 0.85, gain: 0.78 },
+        ]
+      : [
+          { freq: 523.25, at: 0, dur: 0.68, gain: 0.85 },
+          { freq: 659.25, at: 0.085, dur: 0.75, gain: 0.92 },
+          { freq: 783.99, at: 0.17, dur: 0.85, gain: 0.96 },
+        ]
     const start = ctx.currentTime
+
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.setValueAtTime(2200, start)
+    filter.Q.setValueAtTime(0.6, start)
+
     const master = ctx.createGain()
-    master.gain.value = 1
+    master.gain.setValueAtTime(1, start)
+    filter.connect(master)
     master.connect(ctx.destination)
 
-    const tone = (freq, at, dur) => {
+    const playSoftNote = ({ freq, at, dur, gain: gainScale }) => {
+      const t0 = start + at
+      const notePeak = Math.max(0.0002, peak * gainScale)
+
+      // 基频：纯净圆润 sine，18ms 淡入避免爆音
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'sine'
-      osc.frequency.setValueAtTime(freq, at)
-      // 极短起音后再指数衰减：从 0 起 exponentialRamp 会失效。
-      gain.gain.setValueAtTime(0.0001, at)
-      gain.gain.exponentialRampToValueAtTime(peak, at + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + dur)
+      osc.frequency.setValueAtTime(freq, t0)
+      gain.gain.setValueAtTime(0.0001, t0)
+      gain.gain.linearRampToValueAtTime(notePeak, t0 + 0.018)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
       osc.connect(gain)
-      gain.connect(master)
-      osc.start(at)
-      osc.stop(at + dur + 0.02)
+      gain.connect(filter)
+      osc.start(t0)
+      osc.stop(t0 + dur + 0.04)
+
+      // 极少量温润 triangle 柔边（更快衰减，增添柔和木琴/玻璃钟声质感）
+      const edge = ctx.createOscillator()
+      const edgeGain = ctx.createGain()
+      edge.type = 'triangle'
+      edge.frequency.setValueAtTime(freq, t0)
+      edgeGain.gain.setValueAtTime(0.0001, t0)
+      edgeGain.gain.linearRampToValueAtTime(Math.max(0.0002, notePeak * 0.08), t0 + 0.014)
+      edgeGain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.45)
+      edge.connect(edgeGain)
+      edgeGain.connect(filter)
+      edge.start(t0)
+      edge.stop(t0 + dur * 0.5 + 0.03)
     }
 
-    tone(freq1, start, 0.2)
-    tone(freq2, start + 0.2, 0.25)
+    for (const note of notes) playSoftNote(note)
   } catch {}
 }
 
-/** 设置页「提示音量」试听：与 notifSound 开关无关，用户此刻就想听见。 */
-export function previewNotificationSound(volumePercent = 60) {
+/** 设置页「提示音量」试听：受 notifSound 开关约束，关闭提示音时绝不出声。 */
+export function previewNotificationSound(volumePercent = 60, enabled = true) {
+  if (enabled === false) return
   playNotificationSound('default', volumePercent)
 }
 
@@ -255,6 +314,13 @@ export function buildTestNotificationPayload(setting) {
  */
 export async function sendTestNotification(setting) {
   const s = setting || {}
+  if (isInDnd(s)) {
+    try {
+      const { showToast } = await import('../composables/useToast.js')
+      showToast('当前处于免打扰时段，无法发送测试通知', { type: 'warning', duration: 3000 })
+    } catch {}
+    return false
+  }
   let ok = false
   let permission = ''
   try {
@@ -266,7 +332,7 @@ export async function sendTestNotification(setting) {
       }
       if (window.api.notify) {
         // test 标记：web-api 据此主动弹出授权请求，而不是静默失败。
-        await window.api.notify({ ...buildTestNotificationPayload(s), test: true })
+        await window.api.notify({ ...buildTestNotificationPayload(s), test: true, silent: true })
         ok = true
       }
     }
@@ -274,8 +340,10 @@ export async function sendTestNotification(setting) {
     ok = false
   }
 
-  // 用户主动点了「发送测试」，就要听见效果：这里无视 notifSound 开关（真实消息才受它约束）。
-  playNotificationSound('default', s.notifSoundVolume ?? 60)
+  // 严格遵守 notifSound 开关：关闭提示音时绝不播放任何声音
+  if (s.notifSound !== false) {
+    playNotificationSound('default', s.notifSoundVolume ?? 60)
+  }
 
   try {
     const { showToast } = await import('../composables/useToast.js')

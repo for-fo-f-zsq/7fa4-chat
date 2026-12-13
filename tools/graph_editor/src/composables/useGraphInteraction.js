@@ -47,6 +47,7 @@ export function useGraphInteraction({
   let dragStartWorld = null
   let panning = false
   let panLast = { x: 0, y: 0 }
+  let pendingBgAction = null
 
   function canvasPos(e) {
     const rect = getCanvasEl().getBoundingClientRect()
@@ -229,34 +230,27 @@ export function useGraphInteraction({
       invalidate()
       return
     }
-    // 触屏没有右键/中键：选择模式下空白处按住拖动 = 平移画布。
-    // （edit/node 模式下空白处轻点是「加节点」，不在此处抢手势。）
-    if ((e.pointerType === 'touch' || e.pointerType === 'pen') && mode.value === 'select') {
-      panning = true
-      panLast = { x: sx, y: sy }
-      interaction.selected = null
-      invalidate()
-      return
-    }
-    if (mode.value === 'edit' || mode.value === 'node') {
-      interaction.selected = addNodeAt(w.x, w.y)
-    } else if (mode.value === 'edge') {
-      interaction.edgeStart = null
-      invalidate()
-    } else {
-      interaction.selected = null
-      invalidate()
-    }
+    // 左键点击空白处：按住拖动 > 5px 平移画布；轻点（未拖动）再执行对应模式的点击语义
+    panning = true
+    panLast = { x: sx, y: sy }
+    pendingBgAction = { startSx: sx, startSy: sy, w, moved: false }
   }
 
   function onMouseMove(e) {
     const { sx, sy } = canvasPos(e)
     interaction.mouseWorld = toWorld(sx, sy)
     if (panning) {
-      view.x += sx - panLast.x
-      view.y += sy - panLast.y
+      if (pendingBgAction && !pendingBgAction.moved) {
+        if (Math.hypot(sx - pendingBgAction.startSx, sy - pendingBgAction.startSy) > 5) {
+          pendingBgAction.moved = true
+        }
+      }
+      if (!pendingBgAction || pendingBgAction.moved) {
+        view.x += sx - panLast.x
+        view.y += sy - panLast.y
+        requestDraw()
+      }
       panLast = { x: sx, y: sy }
-      requestDraw()
       return
     }
     if (interaction.dragNode) {
@@ -280,8 +274,28 @@ export function useGraphInteraction({
   }
 
   function onMouseUp(e) {
-    if (panning) {
+    if (e && e._cancelGesture) {
       panning = false
+      pendingBgAction = null
+      interaction.dragNode = null
+      requestDraw()
+      return
+    }
+    if (panning) {
+      const bg = pendingBgAction
+      panning = false
+      pendingBgAction = null
+      if (bg && !bg.moved) {
+        if (mode.value === 'edit' || mode.value === 'node') {
+          interaction.selected = addNodeAt(bg.w.x, bg.w.y)
+        } else if (mode.value === 'edge') {
+          interaction.edgeStart = null
+          invalidate()
+        } else {
+          interaction.selected = null
+          invalidate()
+        }
+      }
       return
     }
     if (e.button === 2 || e.button === 1) {
@@ -307,6 +321,18 @@ export function useGraphInteraction({
     interaction.hoverEdge = null
     interaction.mouseWorld = null
     requestDraw()
+  }
+
+  function onPinch({ sx, sy, dx, dy, scaleFactor }) {
+    if (Number.isFinite(dx) && Number.isFinite(dy)) {
+      view.x += dx
+      view.y += dy
+    }
+    if (Number.isFinite(scaleFactor) && scaleFactor > 0) {
+      zoomAt(sx, sy, scaleFactor)
+    } else {
+      requestDraw()
+    }
   }
 
   function onWheel(e) {
@@ -360,6 +386,7 @@ export function useGraphInteraction({
     onMouseUp,
     onMouseLeave,
     onWheel,
+    onPinch,
     onKeyDown,
     onDoubleClick,
     commitInlineEdit,

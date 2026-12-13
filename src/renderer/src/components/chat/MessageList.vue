@@ -51,12 +51,14 @@
           :clamped="isClamped(item.data)"
           :expandable="isExpandable(item.data)"
           :expanded="isExpanded(item.data)"
+          :reactions="reactionsOf(item.data)"
           @toggleSelect="toggleMsgSelect"
           @avatarClick="onAvatarSingleClick"
           @avatarDblClick="onAvatarDoubleClick"
           @groupMenu="(e, sender) => $emit('openGroupActionMenu', e, sender)"
           @contextMenu="onMsgMenu"
           @vote="onPollVote"
+          @react="onReactFromBubble"
           @toggleExpand="toggleExpand"
         />
       </template>
@@ -80,12 +82,15 @@
     :x="msgCtx.x"
     :y="msgCtx.y"
     :canDownload="msgCtx.canDownload"
+    :canOpenFolder="msgCtx.canOpenFolder"
     :canCollect="msgCtx.canCollect"
     :isOwn="msgCtx.isOwn"
     @copy="copyMsg"
     @forward="startForward"
     @download="downloadMsg"
+    @openFolder="openFolderMsg"
     @reply="$emit('startReply', store.messages[msgCtx.msgId]); msgCtx.show = false"
+    @react="onReactFromMenu"
     @collect="collectMsg"
     @multiselect="enterMultiSelect"
     @close="msgCtx.show = false"
@@ -115,6 +120,7 @@ import { useCurrentMessages } from '../../composables/useCurrentMessages.js'
 import { useMessageExpand } from '../../composables/chat/useMessageExpand.js'
 import { useMessageScroll } from '../../composables/chat/useMessageScroll.js'
 import { useMessageActions } from '../../composables/chat/useMessageActions.js'
+import { aggregateReactions } from '../../utils/reaction.js'
 import MsgMenu from './MsgMenu.vue'
 import MessageBubble from './MessageBubble.vue'
 import MessageDateDivider from './MessageDateDivider.vue'
@@ -139,6 +145,7 @@ const emit = defineEmits([
   'batchForward',
   'openPreview',
   'vote',
+  'react',
 ])
 
 const messageAreaEl = ref(null)
@@ -196,6 +203,26 @@ function onPollVote(pollMsg, pick, custom, customPick) {
     customPick: Array.isArray(customPick) ? customPick : [],
   })
   setTimeout(() => { if (votingPollId.value === id) votingPollId.value = null }, 1200)
+}
+
+function reactionsOf(msg) {
+  if (!msg || !msg.reactions) return []
+  return aggregateReactions(msg.reactions, props.selfUid).map((r) => ({
+    ...r,
+    tooltip: `${r.name}：${r.users.map(pollVoterName).join('、')}`,
+  }))
+}
+
+function onReactFromBubble(msg, emoji) {
+  if (!msg || !emoji) return
+  emit('react', { msg, emoji })
+}
+
+function onReactFromMenu(emoji) {
+  const msg = store.messages[msgCtx.msgId]
+  msgCtx.show = false
+  if (!msg || !emoji) return
+  emit('react', { msg, emoji })
 }
 
 function renderContent(content, senderId, cacheId) {
@@ -283,7 +310,7 @@ const messagesWithSeparators = computed(() => {
 const {
   msgCtx, onAvatarSingleClick, onAvatarDoubleClick, isPatMsg,
   enterMultiSelect, exitMultiSelect, toggleMsgSelect,
-  onMsgMenu, copyMsg, downloadMsg, collectMsg, startForward, onMessageAreaClick, onMessageAreaDragStart,
+  onMsgMenu, copyMsg, downloadMsg, openFolderMsg, collectMsg, startForward, onMessageAreaClick, onMessageAreaDragStart,
 } = useMessageActions({
   messageAreaEl,
   selfUid: () => props.selfUid,

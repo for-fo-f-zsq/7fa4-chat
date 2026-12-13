@@ -200,7 +200,7 @@ await nextTick()
 // 语义（3.5.1 起）：首次保存弹「另存为」选真实位置；之后同一文件名静默覆写，不再询问。
 // 不再写入应用内部工作区（用户既不知道存哪、重开也找不回）。
 apiCalls.length = 0
-host.querySelector('.ui-icon-btn[title^="保存"]').click()
+host.querySelector('button[title^="保存"]').click()
 await sleep(80)
 await nextTick()
 chk('保存：首次保存走另存为对话框', apiCalls.some(([k]) => k === 'saveAs'), JSON.stringify(apiCalls))
@@ -209,7 +209,7 @@ chk('保存：落盘内容包含正文', /你好/.test(savedFiles[firstPath] || 
 chk('保存：状态栏回到已保存', host.querySelector('.md-status-right')?.textContent.includes('已保存'))
 
 apiCalls.length = 0
-host.querySelector('.ui-icon-btn[title^="保存"]').click()
+host.querySelector('button[title^="保存"]').click()
 await sleep(80)
 await nextTick()
 chk('保存：再次保存静默覆写同一路径（不弹框）',

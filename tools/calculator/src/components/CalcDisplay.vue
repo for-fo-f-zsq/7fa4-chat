@@ -240,7 +240,7 @@ function onCopyResult() {
   white-space: nowrap;
 }
 
-/* 表达式输入框 */
+/* 表达式输入框（融入屏幕卡片，避免双层边框） */
 .calc-input-wrap {
   position: relative;
   display: flex;
@@ -250,31 +250,30 @@ function onCopyResult() {
 .calc-expr-input {
   width: 100%;
   box-sizing: border-box;
-  padding: var(--space-2) var(--space-6) var(--space-2) var(--space-3);
-  font-size: var(--text-2xl);
+  padding: 6px 30px 8px 2px;
+  font-size: 20px;
   font-weight: var(--weight-medium);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  background: var(--surface-0);
-  border: var(--border-width) solid var(--line-hairline);
-  border-radius: var(--radius-md);
+  background: transparent;
+  border: none;
+  border-bottom: 1.5px solid var(--line-hairline);
+  border-radius: 0;
   color: var(--fg);
-  box-shadow: var(--elev-inset);
-  transition:
-    border-color var(--motion-dur-fast) var(--motion-ease-standard),
-    box-shadow var(--motion-dur-fast) var(--motion-ease-standard);
+  box-shadow: none;
+  transition: border-color var(--motion-dur-fast) var(--motion-ease-standard);
 }
 
 .calc-expr-input::placeholder {
   color: var(--fg-placeholder);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   font-weight: var(--weight-regular);
 }
 
 .calc-expr-input:focus {
   outline: none;
-  border-color: var(--brand);
-  box-shadow: var(--focus-halo);
+  border-bottom-color: var(--brand);
+  box-shadow: none;
 }
 
 .calc-input-clear-btn {
@@ -321,12 +320,12 @@ function onCopyResult() {
 
 .calc-result {
   flex: 1;
-  min-height: 38px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  font-size: var(--text-3xl);
-  font-weight: var(--weight-semibold);
+  font-size: 28px;
+  font-weight: var(--weight-bold);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--fg-muted);

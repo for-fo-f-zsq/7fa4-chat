@@ -11,7 +11,7 @@
 // - 更新检查/安装、工具商店、独立工具窗口在 web 上明确 unsupported。
 
 import { assetUrl } from './asset-base.js'
-import { gitlabWebBase } from '../utils/env.js'
+import { gitlabWebBase, officialSiteUrl } from '../utils/env.js'
 
 // GitLab 项目 886：更新 release、CHANGELOG 都从这里读（与桌面/安卓同一数据源）。
 // 注意基址是 `<主机名>:9080`（不含站点端口），公开站点在 :8888，两者不能混淆。
@@ -71,6 +71,11 @@ function readSetting() {
       try {
         localStorage.setItem(SETTING_KEY, JSON.stringify(obj))
       } catch {}
+    }
+    if (obj.credentialsByServer && typeof obj.credentialsByServer === 'object') {
+      for (const rec of Object.values(obj.credentialsByServer)) {
+        if (rec && typeof rec === 'object' && 'password' in rec) rec.password = ''
+      }
     }
     return obj
   } catch {
@@ -294,6 +299,11 @@ export function createWebApi() {
         else merged[k] = v
       }
       delete merged.loginPassword
+      if (merged.credentialsByServer && typeof merged.credentialsByServer === 'object') {
+        for (const rec of Object.values(merged.credentialsByServer)) {
+          if (rec && typeof rec === 'object' && 'password' in rec) rec.password = ''
+        }
+      }
       try {
         localStorage.setItem(SETTING_KEY, JSON.stringify(merged))
       } catch (e) {
@@ -408,7 +418,7 @@ export function createWebApi() {
     // 赞助名单：已并入站点后台，走公开站点接口（/7fa4-chat/api/sponsors）。
     fetchSponsors: async () => {
       try {
-        const res = await fetchWithTimeout(`${location.origin}/7fa4-chat/api/sponsors?t=${Date.now()}`, {
+        const res = await fetchWithTimeout(`${officialSiteUrl()}api/sponsors?t=${Date.now()}`, {
           headers: { Accept: 'application/json', 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
         })
         const data = await res.json().catch(() => null)
@@ -535,11 +545,11 @@ export function createWebApi() {
  * 安装浏览器版 window.api，并打上网页版运行时标记（src/utils/env.js 依赖这些标记）。
  * 必须在 Vue 应用 mount 之前调用。
  */
-export function installWebApi() {
+export function installWebApi({ platform = 'web', isNative = false } = {}) {
   if (typeof window === 'undefined') return null
-  window.__7FA4_WEB__ = true
-  window.__7FA4_NATIVE__ = false
-  window.__7FA4_PLATFORM__ = 'web'
+  window.__7FA4_WEB__ = platform !== 'android'
+  window.__7FA4_NATIVE__ = !!isNative
+  window.__7FA4_PLATFORM__ = platform
   if (!window.api) window.api = createWebApi()
 
   // 页面隐藏/离开时通知渲染层落盘（对应桌面端的 close 拦截 flush）；只注册一次。

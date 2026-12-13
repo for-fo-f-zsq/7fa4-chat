@@ -31,6 +31,7 @@ export function useChatLifecycle({
   let unsubscribeAndroidBack = null
   let unsubscribeToolSendImage = null
   let unsubscribeToolUsersReq = null
+  let unsubscribeToolAudioPlay = null
   let unmounted = false
 
   function onOnline() {
@@ -172,6 +173,36 @@ export function useChatLifecycle({
           }
         })
       }
+      if (typeof window.api.onToolAudioPlay === 'function') {
+        unsubscribeToolAudioPlay = window.api.onToolAudioPlay((payload) => {
+          if (!payload || typeof payload !== 'object') return
+          const vol = Math.min(1, Math.max(0, Number(payload.volume ?? 0.6)))
+          if (payload.dataUrl) {
+            try {
+              const audio = new Audio(payload.dataUrl)
+              audio.volume = vol
+              audio.play().catch(() => {})
+              return
+            } catch {}
+          }
+          try {
+            const Ctx = window.AudioContext || window.webkitAudioContext
+            if (!Ctx) return
+            const ctx = new Ctx()
+            const osc = ctx.createOscillator()
+            const gain = ctx.createGain()
+            osc.type = payload.type === 'chime' ? 'triangle' : 'sine'
+            osc.frequency.value = Number(payload.frequency) || (payload.type === 'chime' ? 1046 : 880)
+            gain.gain.setValueAtTime(vol * 0.25, ctx.currentTime)
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (Number(payload.durationMs) || 220) / 1000)
+            osc.connect(gain)
+            gain.connect(ctx.destination)
+            osc.start()
+            osc.stop(ctx.currentTime + (Number(payload.durationMs) || 220) / 1000)
+            osc.onended = () => ctx.close().catch(() => {})
+          } catch {}
+        })
+      }
       unsubscribeFlush = window.api.onAppFlushBeforeClose(async () => {
         try {
           flushConnStatusHistory()
@@ -295,6 +326,7 @@ export function useChatLifecycle({
     if (unsubscribeAndroidBack) unsubscribeAndroidBack()
     if (unsubscribeToolSendImage) unsubscribeToolSendImage()
     if (unsubscribeToolUsersReq) unsubscribeToolUsersReq()
+    if (unsubscribeToolAudioPlay) unsubscribeToolAudioPlay()
   })
 
   return {

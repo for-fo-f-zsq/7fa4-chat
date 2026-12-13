@@ -72,6 +72,7 @@
           class="bubble-content luogu-md"
           v-html="displayHtml"
           @dragstart="onBubbleDragStart"
+          @pointerdown="onBubblePointerDown"
         ></div>
       </div>
 
@@ -82,6 +83,23 @@
         :aria-expanded="expanded ? 'true' : 'false'"
         @click.stop="$emit('toggleExpand', msg)"
       >{{ expanded ? '收起' : '展开' }}</button>
+
+      <div v-if="reactions && reactions.length" class="msg-reactions">
+        <button
+          v-for="r in reactions"
+          :key="r.code"
+          type="button"
+          class="msg-reaction-pill"
+          :class="{ 'is-reacted': r.reacted }"
+          :disabled="r.reacted"
+          :title="r.tooltip"
+          :aria-label="r.name + ' ' + r.count"
+          @click.stop="!r.reacted && $emit('react', msg, r.code)"
+        >
+          <img class="qqface" :src="r.url" :alt="r.name" decoding="async" />
+          <span class="msg-reaction-count">{{ r.count }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -89,8 +107,42 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { UiAvatar, UiCheckbox } from '@/ui'
-import { handleFileDragStart, decorateCodeBlocks } from '../../composables/chat/useMessageActions.js'
+import { handleFileDragStart, handleFilePointerDown, decorateCodeBlocks } from '../../composables/chat/useMessageActions.js'
+import { engineImageProxy, isEngineMode } from '../../engine/bridge.js'
 import PollCard from './PollCard.vue'
+
+const remoteImageCache = new Map() // url -> { dataUrl, path }
+const remoteImagePending = new Map()
+function fetchRemoteImageViaIpc(url, name, mime) {
+  if (remoteImageCache.has(url)) return Promise.resolve(remoteImageCache.get(url))
+  if (remoteImagePending.has(url)) return remoteImagePending.get(url)
+  const useDiskCache = typeof window !== 'undefined' && typeof window.api?.cacheFetchFile === 'function'
+  const p = Promise.resolve(
+    useDiskCache
+      ? window.api.cacheFetchFile({ url, name: name || '', mime: mime || '' })
+      : engineImageProxy(url),
+  )
+    .then((r) => {
+      const dataUrl = r && r.ok && r.dataUrl ? r.dataUrl : ''
+      const cachedPath = r && r.ok && r.path ? r.path : ''
+      if (dataUrl) {
+        if (remoteImageCache.size > 200) {
+          const oldest = remoteImageCache.keys().next().value
+          if (oldest !== undefined) remoteImageCache.delete(oldest)
+        }
+        const entry = { dataUrl, path: cachedPath }
+        remoteImageCache.set(url, entry)
+        return entry
+      }
+      return null
+    })
+    .catch(() => null)
+    .finally(() => {
+      remoteImagePending.delete(url)
+    })
+  remoteImagePending.set(url, p)
+  return p
+}
 
 defineOptions({ name: 'MessageBubble' })
 
@@ -98,6 +150,10 @@ function onBubbleDragStart(e) {
   if (handleFileDragStart(e)) {
     e.stopPropagation()
   }
+}
+
+function onBubblePointerDown(e) {
+  handleFilePointerDown(e)
 }
 
 const props = defineProps({
@@ -120,6 +176,7 @@ const props = defineProps({
   clamped: { type: Boolean, default: false },
   expandable: { type: Boolean, default: false },
   expanded: { type: Boolean, default: false },
+  reactions: { type: Array, default: () => [] },
 })
 
 defineEmits([
@@ -129,6 +186,7 @@ defineEmits([
   'groupMenu',
   'contextMenu',
   'vote',
+  'react',
   'toggleExpand',
 ])
 
@@ -249,6 +307,23 @@ function decorateBubbleContent() {
     if (img.dataset.mdDeco === '1') continue
     img.dataset.mdDeco = '1'
     img.setAttribute('decoding', 'async')
+    const remoteUrl = img.dataset.remoteUrl
+    if (remoteUrl && isEngineMode() && !String(img.getAttribute('src') || '').startsWith('data:')) {
+      if (remoteImageCache.has(remoteUrl)) {
+        const entry = remoteImageCache.get(remoteUrl)
+        img.src = entry.dataUrl
+        img.dataset.media = entry.dataUrl
+        if (entry.path) img.dataset.cachedPath = entry.path
+      } else {
+        fetchRemoteImageViaIpc(remoteUrl, img.dataset.name || img.alt || '', img.dataset.mime || '').then((entry) => {
+          if (entry && entry.dataUrl && img.isConnected) {
+            img.src = entry.dataUrl
+            img.dataset.media = entry.dataUrl
+            if (entry.path) img.dataset.cachedPath = entry.path
+          }
+        })
+      }
+    }
     if (img.classList.contains('qqface')) continue
     if (!img.hasAttribute('loading')) img.setAttribute('loading', 'lazy')
     const sized = img.hasAttribute('width') || img.hasAttribute('height')

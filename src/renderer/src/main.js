@@ -29,9 +29,19 @@ if (isWindowsShell) {
 // 网页版运行时（window.api + 浏览器引擎后端）必须在挂载前装好：
 // 组件 setup / onMounted 会立刻读 window.api，晚装会拿到 undefined。
 // 用 define 常量而非运行期判断，桌面 bundle 里这段在构建期就被摇掉（__7FA4_WEB_BUILD__=false）。
+const isAndroidCapacitor =
+  !isElectronShell && (
+    (typeof window.Capacitor !== 'undefined' && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
+    window.__7FA4_PLATFORM__ === 'android' ||
+    (window.__7FA4_RPC__ && window.__7FA4_RPC__.platform === 'android')
+  );
 if (typeof __7FA4_WEB_BUILD__ !== 'undefined' && __7FA4_WEB_BUILD__) {
   const { installWebRuntime } = await import('./platform/web-bootstrap.js');
   installWebRuntime();
+} else if (isAndroidCapacitor) {
+  // Android Capacitor 复用 electron-vite build（__7FA4_WEB_BUILD__=false），必须在运行期挂载 web-api + web-engine。
+  const { installWebRuntime } = await import('./platform/web-bootstrap.js');
+  installWebRuntime({ android: true });
 }
 
 // Electron 桌面壳（5.x 基座）：window.api / window.api.engine 由 preload 注入，

@@ -20,6 +20,11 @@ export const store = reactive({
   hiddenConvos: {},     // 隐藏（不显示）的会话：默认列表过滤，搜索时仍可搜到 { 'user_123': true }
   pinnedConvos: {},     // 置顶会话 { 'user_123': true, 'group_456': true }（桌面/网页统一持久化）
   ownVotes: [],         // 己方投票记录 [{ id, send_time, free }]（24h 内，用于 Token 恢复口径一致）
+  serverId: '7fa4-oj',  // 当前连接的后端身份（jx/in 同属 '7fa4-oj'）
+  serverName: '',
+  serverCaps: [],       // /chat/info 协商的能力列表（如 ['files', 'tools', 'users']；OJ 缺省为空）
+  userListLoaded: false,
+  fileLimit: 0,         // /chat/info 下发的文件上传字节上限（启用 files 能力时生效）
   pageType: null,
   pageId: null,
   currentGroupId: null,

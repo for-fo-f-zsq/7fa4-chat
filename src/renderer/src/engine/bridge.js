@@ -275,9 +275,11 @@ export async function ensureEngineStarted({ pollInterval } = {}) {
 }
 
 /** 显式重启引擎（清缓存重载用；正常登录流程不要调用，避免重复初始同步）。 */
-export async function restartEngine({ pollInterval } = {}) {
+export async function restartEngine({ pollInterval, forceFull = false } = {}) {
   if (!isEngineMode()) return false
-  const args = pollInterval ? { pollInterval: Number(pollInterval) || 1000 } : {}
+  const args = {}
+  if (pollInterval) args.pollInterval = Number(pollInterval) || 1000
+  if (forceFull) args.forceFull = true
   const r = await rpc('oj-start', args)
   if (r && r.success === false) {
     throw new EngineRpcError('start_failed', r.message || '引擎启动失败', 'oj-start')
@@ -372,6 +374,14 @@ export function engineRanklist(page = 1) {
   return rpcMaybe('oj-ranklist', { page: Number(page) || 1 }, { timeout: LONG_TIMEOUT_MS })
 }
 
+export function engineUsers() {
+  return rpcMaybe('oj-users')
+}
+
+export function engineUploadFile({ type, targetId, name, mime, data } = {}) {
+  return rpcMaybe('oj-upload-file', { type, targetId: Number(targetId), name, mime, data }, { timeout: LONG_TIMEOUT_MS })
+}
+
 /** 群管理操作：body 透传 `POST /chat/group`，返回 `{success, err?}`。 */
 export function engineGroupAction(body) {
   return rpcMaybe('oj-group-action', { body }, { timeout: LONG_TIMEOUT_MS })
@@ -412,6 +422,11 @@ export function engineWebstoreExport() {
 /** 添加好友：`POST /user/:uid/friend/json`。 */
 export function engineAddFriend(uid, q) {
   return rpcMaybe('oj-friends', { uid: Number(uid), q }, { timeout: LONG_TIMEOUT_MS })
+}
+
+/** 修改个人资料：`POST /user/:uid/edit`（兼容 OJ 与自建后端）。 */
+export function engineEditProfile(payload) {
+  return rpcMaybe('oj-edit-profile', payload && typeof payload === 'object' ? payload : {}, { timeout: LONG_TIMEOUT_MS })
 }
 
 /** 图片代理：由主进程拉取远程图片并返回 `{ ok, dataUrl, error }`。 */

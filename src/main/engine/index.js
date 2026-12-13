@@ -23,6 +23,7 @@ const { createClient } = require('./client');
 const { createStatus } = require('./status');
 const { createEventHub } = require('./events');
 const { createStorageAdapter } = require('./storage-adapter');
+const { resolveProxyTargetBase } = require('../server-profile');
 const { createRpc } = require('./rpc');
 const sync = require('./sync');
 const { parseRanklist } = require('./ranklist');
@@ -134,15 +135,12 @@ function createEngine(options = {}) {
     }
   }
 
-  /** 后端根地址：设置里的 apiUrl（默认 https://jx.7fa4.cn）+ 8888 端口 */
+  /** 后端根地址：官方 OJ 自动补 :8888；自定义后端直接使用完整 origin */
   function resolveBaseUrl() {
     const settings = safeSettings();
     const api = settings.apiUrl || settings.apiBaseUrl || '';
     if (!api) return C.BASE_URL;
-    const trimmed = String(api).replace(/\/+$/, '');
-    if (/:\d+$/.test(trimmed)) return trimmed;
-    if (/^https?:\/\//i.test(trimmed)) return trimmed + ':8888';
-    return C.BASE_URL;
+    return resolveProxyTargetBase(api);
   }
 
   const client = options.client || createClient({
@@ -251,6 +249,8 @@ function createEngine(options = {}) {
     const limit = data.limit && typeof data.limit === 'object' ? data.limit : {};
     const timeLimit = Number(limit.time_limit || limit.timeLimit || data.time_limit || 0);
     if (timeLimit > 0) state.timeLimit = timeLimit;
+    const lengthLimit = Number(limit.length_limit || limit.lengthLimit || data.length_limit || 0);
+    if (lengthLimit > 0) state.lengthLimit = lengthLimit;
     if (data.remain_token_count != null) applyTokenFrom(data, false);
   }
 
@@ -544,7 +544,11 @@ function createEngine(options = {}) {
         const id = notice.id != null ? notice.id : notice.notice_id;
         const read = notice.read != null ? notice.read : notice.is_read;
         const readAt = notice.read_at != null ? notice.read_at : notice.readAt;
-        return `${id}:${read == null ? '' : read}:${readAt == null ? '' : readAt}`;
+        const checked = notice.checked != null ? notice.checked : '';
+        const noticed = notice.noticed != null ? notice.noticed : '';
+        const text = notice.notice_text != null ? notice.notice_text : (notice.noticeText != null ? notice.noticeText : '');
+        const date = notice.date != null ? notice.date : '';
+        return `${id}:${read == null ? '' : read}:${readAt == null ? '' : readAt}:${checked}:${noticed}:${date}:${text}`;
       }));
     } catch {
       return '';
@@ -649,7 +653,11 @@ function createEngine(options = {}) {
     const uid = state.selfUid || 0;
     const saved = uid ? storage.loadBaselines(uid) : { lastSendTimes: [], sameSecond: [] };
     let hadBaselines = Array.isArray(saved.lastSendTimes) && saved.lastSendTimes.length > 0;
-    if (hadBaselines && uid && !storage.hasMessagesForUid(uid)) {
+    if (state.forceFull) {
+      state.forceFull = false;
+      hadBaselines = false;
+      if (uid) storage.clearBaselines(uid);
+    } else if (hadBaselines && uid && !storage.hasMessagesForUid(uid)) {
       // 本地消息缓存被清空：丢弃基线强制全量重爬（否则新设备只补增量，首屏为空）
       hadBaselines = false;
       storage.clearBaselines(uid);
@@ -782,7 +790,7 @@ function createEngine(options = {}) {
     }
     if (!status.failed) {
       if (isDue(state.lastTokenAt, C.TOKEN_INTERVAL_MS)) await refreshTokenQuiet();
-      if (isDue(state.lastNoticesAt, C.NOTICES_INTERVAL_MS)) await refreshNoticesQuiet({ silent: true });
+      if (state.round % C.NOTICES_EVERY_ROUNDS === 1) await refreshNoticesQuiet({ silent: true });
     }
     if (state.round % C.BASELINES_SAVE_EVERY_ROUNDS === 0) persistBaselines();
   }
@@ -877,14 +885,31 @@ function createEngine(options = {}) {
     const rawPoll = args && typeof args === 'object'
       ? (args.pollInterval != null ? args.pollInterval : args.pollIntervalMs)
       : args;
+    const forceFull = !!(args && typeof args === 'object' && args.forceFull);
     const poll = C.normalizePoll(rawPoll != null ? rawPoll : safeSettings().pollInterval);
     if (state.disposed) throw new EngineError('引擎已释放', CODES.INTERNAL);
-    if (state.running) {
+    if (state.running && !forceFull) {
       state.pollInterval = poll;
       status.onStart();
       if (state.initialDone) {
         hub.emit('oj-initial-done', { ok: true, totalFetched: state.initialFetchCount });
       }
+      return { success: true, snapshot: snapshot() };
+    }
+    if (forceFull) {
+      clearTick();
+      if (state.selfUid) storage.clearBaselines(state.selfUid);
+      state.lastSendTimes.clear();
+      state.sameSecond.clear();
+      state.backfill.clear();
+      state.forceFull = true;
+      state.initialDone = false;
+      state.initialFetchCount = 0;
+      state.pendingInitial = true;
+      state.pollInterval = poll;
+      state.running = true;
+      status.onStart();
+      scheduleTick(0);
       return { success: true, snapshot: snapshot() };
     }
     resetRuntimeState();
@@ -908,7 +933,7 @@ function createEngine(options = {}) {
   async function stop() {
     state.running = false;
     clearTick();
-    persistBaselines();
+    if (state.lastSendTimes.size > 0) persistBaselines();
     maybeSaveSeq(true);
     return { success: true };
   }
@@ -1155,12 +1180,13 @@ function createEngine(options = {}) {
     if (typeof content !== 'string') {
       throw new EngineError('oj-send 缺少 content/msgObj 字符串', CODES.INVALID_ARGS);
     }
+    const maxMsgLen = state.lengthLimit > 0 ? state.lengthLimit : C.MAX_MSG_LENGTH;
     const bytes = Buffer.byteLength(content, 'utf8');
-    if (bytes > C.MAX_MSG_LENGTH) {
+    if (bytes > maxMsgLen) {
       return {
         success: false,
         reason: 'invalid_args',
-        message: `消息内容超过 ${C.MAX_MSG_LENGTH} 字节上限`,
+        message: `消息内容超过 ${maxMsgLen} 字节上限`,
       };
     }
     const result = await client.sendChat({ kind, targetId: cid, content });
@@ -1170,13 +1196,18 @@ function createEngine(options = {}) {
     }
     const data = result.data || {};
     if (data.success === false) {
+      const serverMsg = data.message
+        || (data.err && typeof data.err === 'object' ? data.err.message : (typeof data.err === 'string' ? data.err : ''))
+        || (data.error && typeof data.error === 'object' ? data.error.message : (typeof data.error === 'string' ? data.error : ''))
+        || data.error_message
+        || data.msg;
       return {
         success: false,
         reason: 'request_failed',
-        message: data.message || data.error || '发送失败',
+        message: serverMsg || '发送失败',
       };
     }
-    const chats = Array.isArray(data.chats) ? data.chats : [];
+    const chats = Array.isArray(data.chats) ? data.chats : (data.chat ? [data.chat] : []);
     const token = applyTokenFrom(data, true) || state.token;
     if (chats.length) {
       emitChats({ kind: C.eventKindOf(kind), id: cid || 0, chats, page: 'new', initial: false });
@@ -1251,6 +1282,34 @@ function createEngine(options = {}) {
     return { success: true, snapshot: snapshot() };
   }
 
+  async function rpcUploadFile(args) {
+    const a = requireArgs(args, 'oj-upload-file');
+    const kind = requireKind(a, 'oj-upload-file');
+    const cid = optInt(a.targetId != null ? a.targetId : a.cid, null);
+    if (!(cid > 0)) return { success: false, reason: 'invalid_args', message: '缺少目标会话' };
+    const result = await client.uploadFile({
+      kind,
+      targetId: cid,
+      name: a.name || 'file',
+      mime: a.mime || 'application/octet-stream',
+      base64Data: a.data || '',
+    });
+    if (!result.ok) {
+      if (isSessionError(result)) await handleSessionInvalid('upload', result);
+      return failure(result);
+    }
+    return { success: true, id: result.id, url: result.url, name: result.name, mime: result.mime, size: result.size };
+  }
+
+  async function rpcUsers() {
+    const result = await client.fetchUsers();
+    if (!result.ok) {
+      if (isSessionError(result)) await handleSessionInvalid('users', result);
+      return failure(result);
+    }
+    return { success: true, users: result.users };
+  }
+
   async function rpcRanklist(args) {
     const a = requireArgs(args, 'oj-ranklist');
     const page = Math.min(MAX_RANKLIST_PAGE, Math.max(1, optInt(a.page, 1) || 1));
@@ -1267,6 +1326,7 @@ function createEngine(options = {}) {
       return { success: false, reason: parsed.error.code, message: parsed.error.message, users: [], page, hasNext: false };
     }
     // 同一榜单页重复 uid 视为分页到头的兜底判定
+    if (page === 1) state.ranklistSeen.clear();
     const users = [];
     for (const user of parsed.users) {
       if (page > 1 && state.ranklistSeen.has(user.uid)) continue;
@@ -1306,6 +1366,26 @@ function createEngine(options = {}) {
     return result.data && typeof result.data === 'object' ? result.data : { success: true };
   }
 
+  async function rpcEditProfile(args) {
+    const a = requireArgs(args, 'oj-edit-profile');
+    const uid = optInt(a.uid, state.selfUid || 0);
+    if (!(uid > 0)) throw new EngineError('oj-edit-profile 缺少 uid', CODES.INVALID_ARGS);
+    const result = await client.editProfile({
+      uid,
+      nickname: a.nickname,
+      information: a.information,
+      email: a.email,
+      oldPasswordHash: a.oldPasswordHash,
+      newPasswordHash: a.newPasswordHash,
+    });
+    if (!result.ok) {
+      if (isSessionError(result)) await handleSessionInvalid('edit-profile', result);
+      return { success: false, message: result.message, error: result.message };
+    }
+    scheduleInfoRefresh();
+    return { success: true, user: result.user || null, passwordChanged: !!result.passwordChanged };
+  }
+
   async function rpcImageProxy(args) {
     const a = requireArgs(args, 'image-proxy');
     const url = a.url;
@@ -1331,8 +1411,11 @@ function createEngine(options = {}) {
     'oj-notice-set': rpcNoticeSet,
     'oj-reconnect': rpcReconnect,
     'oj-ranklist': rpcRanklist,
+    'oj-users': rpcUsers,
+    'oj-upload-file': rpcUploadFile,
     'oj-group-action': rpcGroupAction,
     'oj-friends': rpcFriends,
+    'oj-edit-profile': rpcEditProfile,
     // 浏览器版引擎有、桌面端不需要「当前活跃会话」：保持 no-op 以兼容调用方
     'oj-set-active': () => ({ success: true }),
     'image-proxy': rpcImageProxy,

@@ -95,6 +95,7 @@ import {
   getLastMessage,
   getLastMessageSender,
   getLastMessageTime,
+  isVoteActionMsg,
   displayName,
   getConvoKey,
   isConvoMuted,
@@ -206,7 +207,7 @@ function convoSummary(ids, messages) {
   let newestTime = 0
   for (const id of ids) {
     const m = messages[id]
-    if (!m) continue
+    if (!m || isVoteActionMsg(m)) continue
     const st = m.send_time || 0
     if (st > newestSendTime) {
       newestSendTime = st
@@ -278,7 +279,7 @@ const sortedConversations = computed(() => {
       lastText: summary.text,
       lastSenderText: '',
       lastTime: summary.time,
-      _sortTime: Math.max(summary.time, u.lastSendTime || 0),
+      _sortTime: summary.time,
       _hasWatcher: u.watcher === true ? 1 : 0,
       _exited: 0,
     }))
@@ -306,7 +307,7 @@ const sortedConversations = computed(() => {
       lastText: summary.text,
       lastSenderText: summary.senderText,
       lastTime: summary.time,
-      _sortTime: Math.max(summary.time, g.lastSendTime || 0),
+      _sortTime: summary.time,
       _hasWatcher: g.exited ? 0 : 1,
       _exited: g.exited ? 1 : 0,
     }))

@@ -8,7 +8,8 @@ import {
   syncKeyedCollection,
 } from '../../store.js'
 import { clearPendingVotes } from '../../utils/poll.js'
-import { setRanklistReady, stopRanklistFetch } from '../../utils/users.js'
+import { setRanklistReady, stopRanklistFetch, usersJson } from '../../utils/users.js'
+import { setMaxMsgLength } from '../../utils/media.js'
 import { resetNoticeState } from './useNotices.js'
 // 桌面端唯一数据通道：主进程 OJ 引擎（RPC + SSE 事件）。
 // web / Android 的 HTTP 轮询（safeFetch / tryLogin、/chat/chat、/chat/info、/chat/target-times …）已整体移除，
@@ -22,6 +23,7 @@ import {
   markEngineStopped,
   engineFetchChats,
   engineInfo,
+  engineUsers,
   engineSnapshot,
   engineReconnect,
   engineLogout,
@@ -38,7 +40,7 @@ import {
   applyRelogin as applyEngineRelogin,
   applyError as applyEngineError,
 } from '../../engine/apply.js'
-import { recordStage, recordStatus } from '../../engine/diagnostics.js'
+import { recordEvent, recordStage, recordStatus } from '../../engine/diagnostics.js'
 import { isWebBrowser } from '../../utils/env.js'
 
 let activePollingApi = null
@@ -111,6 +113,8 @@ export function usePollingSync({
   let engineChatsQueue = Promise.resolve()
   let enginePollIntervalStop = null
   let engineWaitTimers = []
+  let crawlPageCount = 0
+  let lastLoggedStatusState = ''
 
   function engineTrackTimer(timer) {
     engineWaitTimers.push(timer)
@@ -126,39 +130,73 @@ export function usePollingSync({
     if (!payload || !payload.success) return
     engineLastInfo = payload
     lastInfoAt = Date.now()
+    recordEvent('oj-info', `好友 ${(payload.friends || []).length} · 群 ${(payload.groups || []).length}`)
     update(payload)
     const waiter = engineInfoWaiter
     engineInfoWaiter = null
     waiter?.resolve?.(payload)
   }
 
+  function inferCrawlPhase(payload) {
+    if (!payload) return '消息'
+    if (payload.kind === 'group') return '群聊'
+    const first = Array.isArray(payload.chats) && payload.chats[0]
+    const selfUid = Number(store.self && store.self.uid)
+    if (first && selfUid && Number(first.sender_id) === selfUid) return '已发私信'
+    return '私信'
+  }
+
   function onEngineChats(payload) {
     if (!payload) return
     if (!acceptEngineSeq(payload)) return
     const kind = payload.kind === 'group' ? 'group' : 'user'
+    if (store.initializing) {
+      crawlPageCount += 1
+      const phase = inferCrawlPhase(payload)
+      const batchLen = Array.isArray(payload.chats) ? payload.chats.length : 0
+      const mode = payload.initial ? '全量首爬' : '增量补齐'
+      const total = typeof payload.totalFetched === 'number' ? payload.totalFetched : store.fetchNewCount + batchLen
+      if (store.initializing && total > store.fetchNewCount) {
+        store.fetchNewCount = total
+      }
+      recordStage('同步历史消息', `${mode} · ${phase} 第 ${crawlPageCount} 批（${total} 条）`)
+      recordEvent('oj-chats', `${phase} +${batchLen} 条（累计 ${total}）`)
+    }
     engineChatsQueue = engineChatsQueue.then(async () => {
       await applyEngineChats(payload.chats || [], { kind })
-      if (store.initializing && typeof payload.totalFetched === 'number' && payload.totalFetched > store.fetchNewCount) {
-        store.fetchNewCount = payload.totalFetched
-      }
     }).catch((e) => {
       console.warn('[engine] applyEngineChats failed:', e)
     })
   }
 
-  function onEngineInitialDone() {
+  function onEngineInitialDone(payload) {
+    const ok = !payload || payload.ok !== false
+    const total = payload && typeof payload.totalFetched === 'number' ? payload.totalFetched : store.fetchNewCount
+    recordEvent('oj-initial-done', ok ? `完成 · ${total} 条` : `部分失败 · ${total} 条`)
+    if (!ok) {
+      recordStage('初始同步部分失败', '部分历史消息可能未完整拉取')
+    }
     engineInitialDone = true
     const resolver = engineInitialDoneResolver
     engineInitialDoneResolver = null
-    resolver?.()
+    resolver?.(ok)
   }
 
   function handleEngineEvent(name, payload) {
     switch (name) {
-      case 'oj-status':
+      case 'oj-status': {
         recordStatus(payload)
+        const st = (payload && payload.state) || ''
+        if (st && st !== lastLoggedStatusState) {
+          lastLoggedStatusState = st
+          recordEvent('oj-status', st + (payload.lastError ? ` (${payload.lastError})` : ''))
+        }
         applyEngineStatus(payload, setConnStatus)
+        if (store.logined && store.serverCaps.includes('users') && payload && payload.state === 'ok') {
+          void fetchServerUserList()
+        }
         break
+      }
       case 'oj-info': onEngineInfo(payload); break
       case 'oj-chats': onEngineChats(payload); break
       case 'oj-times': {
@@ -174,8 +212,14 @@ export function usePollingSync({
       case 'oj-token': applyEngineToken(payload, onTokenInfo); break
       case 'oj-notices': applyEngineNotices(payload && payload.notices, { silent: true }); break
       case 'oj-notice-updated': applyEngineNoticeUpdated(payload); break
-      case 'oj-relogin': applyEngineRelogin(payload, setConnStatus); break
-      case 'oj-error': applyEngineError(payload, setConnStatus); break
+      case 'oj-relogin':
+        recordEvent('oj-relogin', (payload && payload.lastError) || '会话失效')
+        applyEngineRelogin(payload, setConnStatus)
+        break
+      case 'oj-error':
+        recordEvent('oj-error', (payload && payload.message) || '引擎错误')
+        applyEngineError(payload, setConnStatus)
+        break
       default: break
     }
   }
@@ -229,21 +273,25 @@ export function usePollingSync({
       await engineChatsQueue
       return true
     }
-    await new Promise((resolve) => {
+    const ok = await new Promise((resolve) => {
       let settled = false
-      const finish = () => {
+      const finish = (result) => {
         if (settled) return
         settled = true
         engineInitialDoneResolver = null
         clearTimeout(timer)
         engineWaitTimers = engineWaitTimers.filter((t) => t !== timer)
-        resolve(true)
+        resolve(result)
       }
-      const timer = engineTrackTimer(setTimeout(finish, timeoutMs))
-      engineInitialDoneResolver = finish
+      const timer = engineTrackTimer(setTimeout(() => {
+        recordStage('同步消息超时', '已等待 120 秒，继续进入主界面')
+        recordEvent('timeout', 'waitEngineInitialDone 120s')
+        finish(false)
+      }, timeoutMs))
+      engineInitialDoneResolver = (doneOk) => finish(doneOk !== false)
     })
     await engineChatsQueue
-    return true
+    return ok
   }
 
   function cancelEngineWaiters() {
@@ -268,6 +316,68 @@ export function usePollingSync({
   }
 
   /** 初始同步收尾：info 已应用（update），再等引擎初始聊天事件到达。 */
+  let userListFetching = false
+  async function fetchServerUserList() {
+    if (!store.serverCaps.includes('users') || userListFetching) return
+    userListFetching = true
+    try {
+      const data = isEngine
+        ? await engineUsers()
+        : await (await fetch('/chat/users', { credentials: 'include' })).json()
+      if (!data || data.success === false || !Array.isArray(data.users)) return
+      const nextIds = new Set()
+      for (const u of data.users) {
+        if (!u || u.id == null) continue
+        const key = String(u.id)
+        nextIds.add(key)
+        const nextEntry = {
+          name: u.real_name || '',
+          nickname: u.nickname || u.username || '',
+          username: u.username || '',
+          email: u.email || '',
+          information: u.information || '',
+          school: u.school || '',
+          school_short: u.school_short || '',
+          grade_class: u.grade_class || '',
+          graduate_year: u.graduate_year || 0,
+          head_teacher: u.head_teacher || '',
+          teacher: u.teacher || '',
+          seat: u.seat || '',
+          dorm: u.dorm || '',
+          sex: u.sex || 0,
+          is_admin: !!u.is_admin,
+        }
+        const prev = usersJson[u.id]
+        if (
+          !prev ||
+          prev.name !== nextEntry.name ||
+          prev.nickname !== nextEntry.nickname ||
+          prev.username !== nextEntry.username ||
+          prev.email !== nextEntry.email ||
+          prev.information !== nextEntry.information ||
+          prev.school !== nextEntry.school ||
+          prev.school_short !== nextEntry.school_short ||
+          prev.grade_class !== nextEntry.grade_class ||
+          prev.graduate_year !== nextEntry.graduate_year ||
+          prev.seat !== nextEntry.seat ||
+          prev.dorm !== nextEntry.dorm ||
+          prev.sex !== nextEntry.sex ||
+          prev.is_admin !== nextEntry.is_admin
+        ) {
+          usersJson[u.id] = nextEntry
+        }
+      }
+      for (const k of Object.keys(usersJson)) {
+        if (!nextIds.has(k)) delete usersJson[k]
+      }
+      store.userListLoaded = true
+    } catch (e) {
+      console.warn('[users] 拉取 /chat/users 失败:', e && e.message)
+    } finally {
+      userListFetching = false
+    }
+  }
+
   async function runInitialSync(infoResult) {
     await update(infoResult)
     lastInfoAt = Date.now()
@@ -280,16 +390,20 @@ export function usePollingSync({
       failCount: 0,
       lastError: '',
     }, { sample: 'force', forceEvent: true, title: '初始同步完成' })
-    store.fetchNewCount = 0
-    recordStage('同步消息列表')
+    recordStage('同步历史消息', '等待引擎推送消息批次…')
     // 网页版首屏只做 info + target-times 基线，不等待引擎「全量爬取完成」事件；
     // 若等它，事件时机/引擎 RPC 异常时启动遮罩会永远不消失（用户实测卡在「正在加载消息…」）。
     // 桌面：只认本会话的 oj-initial-done，不认快照遗留的 initialDone（否则 ranklist 会抢首爬）。
-    if (!isWebBrowser()) await waitEngineInitialDone(120000, { allowSnapshot: false })
+    const initialOk = isWebBrowser() ? true : await waitEngineInitialDone(120000, { allowSnapshot: false })
     store.initializing = false
-    recordStage('初始同步完成')
-    // 首爬完成之后才允许爬 ranklist（每页都要占 OJ 长连接，先爬会拖慢首屏）。
-    setRanklistReady(true)
+    if (initialOk) recordStage('初始同步完成')
+    // 若后端支持 'users' 能力，改拉 GET /chat/users 替代 OJ 的 ranklist 爬取。
+    if (store.serverCaps.includes('users')) {
+      setRanklistReady(false)
+      void fetchServerUserList()
+    } else {
+      setRanklistReady(true)
+    }
   }
 
   /**
@@ -306,6 +420,9 @@ export function usePollingSync({
     initialSynced = false
     // 上一次登录/重连遗留的 initial 记账必须清空，否则本次初始同步会提前放行未读/通知。
     engineInitialDone = false
+    crawlPageCount = 0
+    lastLoggedStatusState = ''
+    store.fetchNewCount = 0
     // 首爬未完成前不许爬 ranklist（旧 Electron 口径）；清的状态在 runInitialSync 尾部恢复。
     setRanklistReady(false)
     engineChatsQueue = Promise.resolve()
@@ -532,9 +649,25 @@ export function usePollingSync({
 
   async function update(result) {
     if (!result || !result.user) return
+    if (result.server && result.server.id) {
+      const sid = String(result.server.id)
+      store.serverId = sid
+      if (isEngine && typeof window !== 'undefined' && typeof window.api?.syncServerId === 'function') {
+        void window.api.syncServerId(sid)
+      }
+    }
+    if (result.server && result.server.name) store.serverName = String(result.server.name)
+    store.serverCaps = Array.isArray(result.caps) ? result.caps : []
+    const fileLimit = Number(result.limit?.file_limit ?? result.limit?.fileLimit)
+    store.fileLimit = Number.isFinite(fileLimit) && fileLimit > 0 ? fileLimit : 0
+    if (store.serverCaps.includes('users')) {
+      void fetchServerUserList()
+    }
     if (result.limit && typeof result.limit === 'object') {
       // 同值不换引用：token 面板/气泡不会因为每轮 info 重算一遍。
       store.tokenLimit = pickReusableObject(store.tokenLimit, result.limit)
+      const lenLimit = result.limit.length_limit ?? result.limit.lengthLimit
+      if (lenLimit != null) setMaxMsgLength(lenLimit)
     }
     assignChanged(store.self, {
       ...result.user,
@@ -555,78 +688,94 @@ export function usePollingSync({
       }))
       localStorage.setItem('7fa4_last_uid', String(result.user.id))
     } catch {}
-    const friendsMap = Object.fromEntries((result.friends || [])
-      .filter((f) => f.watchee === true || f.watcher === true)
-      .map((f) => {
-        const old = store.users[f.id]
-        const isCur = isCurrentConvo('user', f.id)
-        const pinned = !!(store.pinnedConvos?.[`user_${f.id}`] ?? (old ? old.pinned : false))
-        // 无变化的好友继续用原对象：会话列表的 props/shallowCompare 才不会集体失效。
-        return [f.id, pickReusableObject(old, {
-          uid: f.id,
-          realname: f.real_name,
-          username: f.username,
-          nickname: f.nickname,
-          grade: f.grade,
-          grade_class: f.grade_class,
-          seat: f.seat,
-          watchee: f.watchee === true,
-          watcher: f.watcher === true,
-          note: old ? old.note : '',
-          message_ids: old ? old.message_ids : [],
-          unread: isCur ? 0 : (old ? old.unread : 0),
-          pinned,
-          lastSendTime: old ? old.lastSendTime : 0,
-          _fetchedAt: old ? old._fetchedAt : undefined,
-        })]
-      }))
-    const hiddenUsers = {}
-    for (const [key, u] of Object.entries(store.users)) {
-      // 被设置隐藏、且不在好友列表里的会话仍然保留在 store 中。
-      if (u.show === false && !friendsMap[u.uid]) hiddenUsers[key] = u
-    }
-    // 原地增量同步：容器对象 identity 不变、未变化的会话保持原引用，
-    // 只有真正新增/变化的键才会触发会话列表与未读角标重算。
-    syncKeyedCollection(store.users, { ...friendsMap, ...hiddenUsers })
+    const localLoaded = persistence?.loadedDataUid ? Number(persistence.loadedDataUid.value) === Number(result.user.id) : true
+    const allowReconcile = !store.initializing && localLoaded
 
-    const newGroupIds = new Set((result.groups || []).map((g) => g.id))
-    const nextGroups = Object.fromEntries((result.groups || []).map((g) => {
-      const old = store.groups[g.id]
-      const isCur = isCurrentConvo('group', g.id)
-      const pinned = !!(store.pinnedConvos?.[`group_${g.id}`] ?? (old ? old.pinned : false))
-      return [g.id, reuseGroupObject(old, {
-        gid: g.id,
-        name: g.title,
-        mute: g.mute,
-        users: g.users.map(({ user_id, type, mute }) => ({ user_id, type, mute })),
-        message_ids: old ? old.message_ids : [],
-        unread: isCur ? 0 : (old ? old.unread : 0),
-        pinned,
-        mentioned: isCur ? false : (old ? old.mentioned : false),
-        exited: false,
-        blocked: old ? old.blocked : false,
-        lastSendTime: old ? old.lastSendTime : 0,
-      })]
-    }))
-    for (const [gid, oldGroup] of Object.entries(store.groups)) {
-      if (!newGroupIds.has(Number(gid))) {
-        // 已退出/被移除的群：沿用原对象，只补 exited 标记（同值不重复写）。
-        assignChanged(oldGroup, { exited: true })
-        nextGroups[gid] = oldGroup
-      }
-    }
-    for (const [gid, newGroup] of Object.entries(nextGroups)) {
-      if (newGroup.blocked && !newGroup.exited) {
-        try {
-          const r = await postGroup({ type: 'leave', group_id: Number(gid), target_id: 0 })
-          if (r && r.success) newGroup.exited = true
-          else newGroup.blocked = false
-        } catch {
-          newGroup.blocked = false
+    if (Array.isArray(result.friends)) {
+      const friendsMap = Object.fromEntries(result.friends
+        .filter((f) => f.watchee === true || f.watcher === true)
+        .map((f) => {
+          const old = store.users[f.id]
+          const isCur = isCurrentConvo('user', f.id)
+          const pinned = !!(store.pinnedConvos?.[`user_${f.id}`] ?? (old ? old.pinned : false))
+          // 无变化的好友继续用原对象：会话列表的 props/shallowCompare 才不会集体失效。
+          return [f.id, pickReusableObject(old, {
+            uid: f.id,
+            realname: f.real_name,
+            username: f.username,
+            nickname: f.nickname,
+            grade: f.grade,
+            grade_class: f.grade_class,
+            seat: f.seat,
+            watchee: f.watchee === true,
+            watcher: f.watcher === true,
+            note: old ? old.note : '',
+            message_ids: old ? old.message_ids : [],
+            unread: isCur ? 0 : (old ? old.unread : 0),
+            pinned,
+            lastSendTime: old ? old.lastSendTime : 0,
+            _fetchedAt: old ? old._fetchedAt : undefined,
+          })]
+        }))
+      const reconcileFriends = allowReconcile && !(result.friends.length === 0 && Object.keys(store.users).length > 0)
+      if (reconcileFriends) {
+        const hiddenUsers = {}
+        for (const [key, u] of Object.entries(store.users)) {
+          // 被设置隐藏、且不在好友列表里的会话仍然保留在 store 中。
+          if (u.show === false && !friendsMap[u.uid]) hiddenUsers[key] = u
+        }
+        // 原地增量同步：容器对象 identity 不变、未变化的会话保持原引用，
+        // 只有真正新增/变化的键才会触发会话列表与未读角标重算。
+        syncKeyedCollection(store.users, { ...friendsMap, ...hiddenUsers })
+      } else {
+        // 首轮/恢复未完成/异常空列表：仅 upsert，不删除本地已有会话。
+        for (const [k, v] of Object.entries(friendsMap)) {
+          if (store.users[k] !== v) store.users[k] = v
         }
       }
     }
-    syncKeyedCollection(store.groups, nextGroups)
+
+    if (Array.isArray(result.groups)) {
+      const newGroupIds = new Set(result.groups.map((g) => g.id))
+      const nextGroups = Object.fromEntries(result.groups.map((g) => {
+        const old = store.groups[g.id]
+        const isCur = isCurrentConvo('group', g.id)
+        const pinned = !!(store.pinnedConvos?.[`group_${g.id}`] ?? (old ? old.pinned : false))
+        return [g.id, reuseGroupObject(old, {
+          gid: g.id,
+          name: g.title,
+          mute: g.mute,
+          users: g.users.map(({ user_id, type, mute }) => ({ user_id, type, mute })),
+          message_ids: old ? old.message_ids : [],
+          unread: isCur ? 0 : (old ? old.unread : 0),
+          pinned,
+          mentioned: isCur ? false : (old ? old.mentioned : false),
+          exited: false,
+          blocked: old ? old.blocked : false,
+          lastSendTime: old ? old.lastSendTime : 0,
+        })]
+      }))
+      const reconcileGroups = allowReconcile && !(result.groups.length === 0 && Object.keys(store.groups).length > 0)
+      for (const [gid, oldGroup] of Object.entries(store.groups)) {
+        if (!newGroupIds.has(Number(gid))) {
+          // 首轮/恢复未完成/异常空列表时不误标 exited: true。
+          if (reconcileGroups) assignChanged(oldGroup, { exited: true })
+          nextGroups[gid] = oldGroup
+        }
+      }
+      for (const [gid, newGroup] of Object.entries(nextGroups)) {
+        if (newGroup.blocked && !newGroup.exited) {
+          try {
+            const r = await postGroup({ type: 'leave', group_id: Number(gid), target_id: 0 })
+            if (r && r.success) newGroup.exited = true
+            else newGroup.blocked = false
+          } catch {
+            newGroup.blocked = false
+          }
+        }
+      }
+      syncKeyedCollection(store.groups, nextGroups)
+    }
   }
 
   async function checkConnection() {
@@ -697,6 +846,8 @@ export function usePollingSync({
   /** 清缓存重载：清空本地 store 后显式重启引擎（触发一轮完整初始同步并重推事件）。 */
   async function clearCacheAndReload() {
     store.initializing = true
+    store.fetchNewCount = 0
+    crawlPageCount = 0
     persistence.resetLoadedUid()
     engineInitialDone = false
     setRanklistReady(false)
@@ -713,7 +864,7 @@ export function usePollingSync({
       store.ownVotes = []
       webExhausted.clear()
       await ensureEngineSubscribed()
-      await restartEngine({ pollInterval: getSetting().pollInterval })
+      await restartEngine({ pollInterval: getSetting().pollInterval, forceFull: true })
       const info = await waitEngineInfo(8000, { fresh: true })
       if (info && info.success) {
         await runInitialSync(info)
@@ -748,6 +899,9 @@ export function usePollingSync({
       s.keepLogin = false
       s.loginUsername = ''
       s.loginPassword = ''
+      if (s.credentialsByServer && s.serverId && s.credentialsByServer[s.serverId]) {
+        delete s.credentialsByServer[s.serverId]
+      }
     }
     await window.api.saveSetting(s)
     try {

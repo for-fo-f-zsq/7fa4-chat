@@ -9,7 +9,7 @@
 
 const USER_LINK_RE = /href=["']\/user\/(\d+)["']/i;
 const LOGIN_PAGE_RE = /请登录后继续|请先登录|name=["']username["']|name=["']password["']|\/login\?url=/i;
-const NEXT_PAGE_RE = /下一页|next/i;
+const NEXT_PAGE_LINK_RE = /<a\b[^>]*>[^<]*(?:下一页|\bnext\b)[^<]*<\/a>/i;
 
 function stripTags(html) {
   return String(html).replace(/<[^>]*>/g, '');
@@ -76,9 +76,9 @@ function parseRanklist(html, page) {
     });
   }
 
-  // 分页判定：pager 出现 page=N+1 或「下一页」即认为还有；没有分页器说明只有一页。
+  // 分页判定：pager 出现 page=N+1 或可点击的「下一页」链接即认为还有；忽略 disabled 按钮。
   const hasNext = new RegExp(`[?&]page=${pageNum + 1}(?:[^0-9]|$)`).test(text)
-    || NEXT_PAGE_RE.test(text);
+    || NEXT_PAGE_LINK_RE.test(text);
 
   return { users, hasNext };
 }

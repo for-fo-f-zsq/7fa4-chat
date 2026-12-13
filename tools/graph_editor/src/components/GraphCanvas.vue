@@ -121,6 +121,7 @@ const emit = defineEmits([
   'mousemove',
   'mouseup',
   'mouseleave',
+  'pinch',
   'dblclick',
   'update:mode',
   'toggleLock',
@@ -181,6 +182,20 @@ const inlineEditStyle = computed(() => {
 // mousedown/mousemove/mouseup 语义给 useGraphInteraction —— 触摸时浏览器不会给
 // 持续的 mousemove，这是安卓上「节点拖不动」的根因。
 // 触摸/手写笔按下时捕获指针，手指滑出画布仍能继续拖拽。
+const activePointers = new Map()
+let pinchPrev = null
+
+function getPinchMetrics(canvasEl) {
+  const pts = [...activePointers.values()]
+  if (pts.length < 2) return null
+  const [p1, p2] = pts
+  const cx = (p1.x + p2.x) / 2
+  const cy = (p1.y + p2.y) / 2
+  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y)
+  const rect = canvasEl.getBoundingClientRect()
+  return { cx, cy, sx: cx - rect.left, sy: cy - rect.top, dist }
+}
+
 function onPointerDown(e) {
   if (e.pointerType === 'touch' || e.pointerType === 'pen') {
     try {
@@ -190,18 +205,48 @@ function onPointerDown(e) {
     }
     e.preventDefault()
   }
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (activePointers.size >= 2) {
+    if (!pinchPrev) {
+      emit('mouseup', { button: 0, _cancelGesture: true })
+    }
+    pinchPrev = getPinchMetrics(e.currentTarget)
+    return
+  }
   emit('mousedown', e)
 }
 
 function onPointerMove(e) {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  }
+  if (activePointers.size >= 2) {
+    const next = getPinchMetrics(e.currentTarget)
+    if (pinchPrev && next && pinchPrev.dist > 1) {
+      const scaleFactor = next.dist / pinchPrev.dist
+      const dx = next.cx - pinchPrev.cx
+      const dy = next.cy - pinchPrev.cy
+      emit('pinch', { sx: next.sx, sy: next.sy, dx, dy, scaleFactor })
+    }
+    pinchPrev = next
+    return
+  }
   emit('mousemove', e)
 }
 
 function onPointerUp(e) {
+  activePointers.delete(e.pointerId)
   try {
     e.currentTarget.releasePointerCapture?.(e.pointerId)
   } catch {
     /* ignore */
+  }
+  if (activePointers.size < 2 && pinchPrev) {
+    pinchPrev = null
+    if (activePointers.size === 0) {
+      emit('mouseup', { button: 0, _cancelGesture: true })
+    }
+    return
   }
   emit('mouseup', e)
 }

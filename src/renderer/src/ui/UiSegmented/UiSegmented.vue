@@ -30,7 +30,9 @@
       @click="select(item)"
       @keydown="onKeydown($event, index)"
     >
-      <i v-if="item.icon" :class="item.icon" aria-hidden="true"></i>
+      <slot name="icon" :item="item" :active="index === activeIndex">
+        <i v-if="item.icon" :class="item.icon" aria-hidden="true"></i>
+      </slot>
       <span v-if="item.label" class="ui-segmented-label">{{ item.label }}</span>
     </button>
   </div>

@@ -5,13 +5,17 @@ import {
   getConvoKey,
   parseHHMM,
   isWithinQuietHours,
+  CLASS_DND_RANGES,
+  isWithinClassDnd,
   isDndActive,
+  isInDnd,
   isDndTime,
   shouldNotify,
   shouldNotifyDetailed,
   getNotifContent,
   buildNotificationPayload,
   buildTestNotificationPayload,
+  sendTestNotification,
 } from '../../src/renderer/src/utils/notify.js'
 
 const results = []
@@ -73,17 +77,8 @@ chk('默认 now 不抛异常', typeof isWithinQuietHours('22:00', '07:00') === '
 chk('dndEnabled=true 生效', isDndActive({ dndEnabled: true }, at(12, 0)) === true)
 chk('空 setting 不生效', isDndActive({}, at(23, 0)) === false)
 chk('undefined setting 不生效', isDndActive(undefined, at(23, 0)) === false)
-chk('dndEnabled=false 且无定时 -> false', isDndActive({ dndEnabled: false }, at(23, 0)) === false)
-chk(
-  'dndSchedule=true + 时段 @23:00 生效',
-  isDndActive({ dndSchedule: true, dndStart: '22:00', dndEnd: '07:00' }, at(23, 0)) === true,
-)
-chk(
-  'dndSchedule=true + 时段 @12:00 不生效',
-  isDndActive({ dndSchedule: true, dndStart: '22:00', dndEnd: '07:00' }, at(12, 0)) === false,
-)
-chk('dndSchedule=true 未填时段走默认 22:00-07:00', isDndActive({ dndSchedule: true }, at(23, 0)) === true)
-chk('dndSchedule=false 只填时段 -> false', isDndActive({ dndStart: '22:00', dndEnd: '07:00' }, at(23, 0)) === false)
+chk('dndEnabled=false 且无上课免打扰 -> false', isDndActive({ dndEnabled: false }, at(23, 0)) === false)
+chk('dndSchedule 已移除，忽略自定义时段 -> false', isDndActive({ dndSchedule: true, dndStart: '22:00', dndEnd: '07:00' }, at(23, 0)) === false)
 chk('isDndTime 与 isDndActive 等价', isDndTime({ dndEnabled: true }) === isDndActive({ dndEnabled: true }))
 
 // ===== shouldNotify / shouldNotifyDetailed =====
@@ -208,6 +203,28 @@ chk('隐私模式仍保留群名标题（与真实消息一致）', testPrivacy.
 const testStyled = buildTestNotificationPayload({ notifPosition: 'bl', notifDuration: 12000, theme: 'midnight', fontSize: 18 })
 chk('测试通知忽略旧 position/duration', !('position' in testStyled) && !('duration' in testStyled))
 chk('测试通知沿用 theme/fontSize', testStyled.theme === 'midnight' && testStyled.fontSize === 18)
+
+// ===== 上课时间免打扰（12 个时段边界） =====
+chk('CLASS_DND_RANGES 共 12 个时段', CLASS_DND_RANGES.length === 12)
+chk('上课免打扰：07:24 未进入', isWithinClassDnd(at(7, 24)) === false)
+chk('上课免打扰：07:25 进入第一节', isWithinClassDnd(at(7, 25)) === true)
+chk('上课免打扰：08:39 仍在第一节', isWithinClassDnd(at(8, 39)) === true)
+chk('上课免打扰：08:40 课间退出', isWithinClassDnd(at(8, 40)) === false)
+chk('上课免打扰：08:45 课间不触发', isWithinClassDnd(at(8, 45)) === false)
+chk('上课免打扰：08:50 进入第二节', isWithinClassDnd(at(8, 50)) === true)
+chk('上课免打扰：12:15 午休退出', isWithinClassDnd(at(12, 15)) === false)
+chk('上课免打扰：14:00 进入下午课', isWithinClassDnd(at(14, 0)) === true)
+chk('上课免打扰：17:40 晚饭退出', isWithinClassDnd(at(17, 40)) === false)
+chk('上课免打扰：18:30 进入晚自习', isWithinClassDnd(at(18, 30)) === true)
+chk('上课免打扰：21:05 课间退出', isWithinClassDnd(at(21, 5)) === false)
+chk('上课免打扰：21:10 进入末节', isWithinClassDnd(at(21, 10)) === true)
+chk('上课免打扰：21:59 仍在末节', isWithinClassDnd(at(21, 59)) === true)
+chk('上课免打扰：22:00 放学退出', isWithinClassDnd(at(22, 0)) === false)
+chk('isInDnd 开启 dndClassSchedule 且上课时返回 true', isInDnd({ dndClassSchedule: true }, at(10, 0)) === true)
+chk('isInDnd 关闭 dndClassSchedule 时上课时返回 false', isInDnd({ dndClassSchedule: false }, at(10, 0)) === false)
+
+const blockedRes = await sendTestNotification({ dndEnabled: true })
+chk('免打扰时 sendTestNotification 返回 false 并拦截', blockedRes === false)
 
 // ===== 汇总 =====
 let passed = 0

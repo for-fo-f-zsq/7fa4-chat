@@ -93,6 +93,206 @@
   max-height: 210px;
 }
 
+.input-footer .composer-card.is-voice-mode {
+  background: var(--surface-card);
+}
+
+.input-footer .composer-card.is-voice-mode.is-recording {
+  border-color: var(--status-danger-border, rgba(239, 68, 68, 0.4));
+  background: color-mix(in srgb, var(--status-danger-soft, rgba(239, 68, 68, 0.1)) 60%, var(--surface-card));
+}
+
+.input-footer .composer-card.is-voice-mode.is-pull-cancel {
+  border-color: var(--status-danger-ink, #dc2626);
+  background: var(--status-danger-soft, rgba(239, 68, 68, 0.14));
+}
+
+.input-footer .voice-composer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: 38px;
+  padding: 3px;
+  touch-action: none;
+  user-select: none;
+}
+
+.input-footer .voice-composer.is-pull-cancel {
+  justify-content: center;
+}
+
+.input-footer .voice-composer-cancel-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--status-danger-ink, #dc2626);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.input-footer .voice-pull-hint {
+  color: var(--fg-subtle);
+  font-weight: var(--weight-normal, 400);
+}
+
+.input-footer .voice-composer-trigger {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: calc(var(--radius-base) - 3px);
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    color var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+.input-footer .voice-composer-trigger:hover:not(:disabled) {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.input-footer .voice-composer-trigger:active:not(:disabled) {
+  transform: scale(0.995);
+}
+
+.input-footer .voice-composer-trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.input-footer .voice-trigger-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 11px;
+}
+
+.input-footer .voice-trigger-hint {
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
+  font-weight: var(--weight-normal, 400);
+}
+
+.input-footer .voice-composer-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: var(--space-1);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.input-footer .voice-composer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: var(--space-2);
+  color: var(--status-danger-ink, #dc2626);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.input-footer .voice-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+}
+
+.input-footer .voice-bars i {
+  display: block;
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: voice-bar 0.8s ease-in-out infinite;
+}
+
+.input-footer .voice-bars i:nth-child(2) { height: 12px; animation-delay: 0.15s; }
+.input-footer .voice-bars i:nth-child(3) { height: 9px; animation-delay: 0.3s; }
+.input-footer .voice-bars i:nth-child(4) { height: 13px; animation-delay: 0.45s; }
+
+@keyframes voice-bar {
+  0%, 100% { transform: scaleY(0.55); opacity: 0.7; }
+  50% { transform: scaleY(1.1); opacity: 1; }
+}
+
+.input-footer .voice-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+}
+
+.input-footer .voice-act-cancel,
+.input-footer .voice-act-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: none;
+  border-radius: calc(var(--radius-base) - 3px);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    opacity var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+.input-footer .voice-act-cancel {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.input-footer .voice-act-cancel:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.input-footer .voice-act-send {
+  background: var(--brand);
+  color: #fff;
+}
+
+.input-footer .voice-act-send:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.input-footer .fmt-toggle .ui-segmented-item {
+  min-width: 30px;
+  padding-inline: 8px;
+}
+
+.input-footer .fmt-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.input-footer .fmt-icon-md {
+  width: 16px;
+}
+
 .input-footer .input-split-left {
   flex: 1;
   display: flex;
@@ -657,4 +857,49 @@
   border: var(--border-width) solid var(--status-danger-border);
   color: var(--status-danger-ink);
   font-size: var(--text-sm);
+}
+
+.voice-record-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--status-danger-soft, rgba(239, 68, 68, 0.12));
+  border: var(--border-width) solid var(--status-danger-border, rgba(239, 68, 68, 0.35));
+  font-size: var(--text-xs);
+  color: var(--status-danger-ink, #dc2626);
+}
+
+.voice-record-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: voice-pulse 1s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+.voice-record-send,
+.voice-record-cancel {
+  border: none;
+  background: transparent;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.voice-record-send {
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.voice-record-cancel {
+  color: var(--fg-muted);
 }

@@ -13,6 +13,7 @@
         :aria-activedescendant="activeDescendant"
         @keydown="onKeydown"
       >
+        <slot name="header" />
         <template v-for="(item, index) in items" :key="item.key ?? index">
           <div v-if="item.divider" class="ui-menu__divider" role="separator" aria-hidden="true"></div>
           <button

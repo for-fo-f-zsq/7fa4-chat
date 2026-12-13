@@ -8,7 +8,8 @@ name: Build & Release
 #   2. 手动触发 (workflow_dispatch) -> 仅打包，产物在本次 Actions run 的 Artifacts 中下载
 #
 # 版本号唯一来源：package.json（tag 必须与之完全一致，见 preflight）。
-# 工具包不走本 CI：由开发者本机 `npm run publish:tools` 发布到 GitLab generic 包（TOOLS/latest），
+# 工具包不走本 CI：由开发者本机 `npm run build:tools` 生成可上架 zip（dist-tools/packages/），
+#   再按站点流程提交 POST /api/tools/submit（工具商店由站点管理）。
 #   应用 CI 只负责构建发布应用本体（Windows/macOS/Linux/Android）与网页端构建校验。
 # 网页版（out/web -> site/public/web）由服务器 deploy/auto-deploy.sh 自动构建上线，不随桌面安装包发布，
 #   本工作流的 build-web 仅做产物校验 + Artifacts 存档。
@@ -88,7 +89,7 @@ jobs:
             fail('build.publish 必须指向 GitLab generic 包的 latest/（electron-updater latest.yml 约定）');
           }
 
-          for (const name of ['build', 'dist', 'build:web', 'build:web:site', 'site:build', 'site:build:home', 'build:android:assets', 'sync:android', 'publish:tools', 'test:release']) {
+          for (const name of ['build', 'dist', 'build:web', 'build:web:site', 'site:build', 'site:build:home', 'build:android:assets', 'sync:android', 'test:release']) {
             if (!scripts[name]) fail(`缺少发布相关 npm script: ${name}`);
           }
           if (!String(scripts.build).includes('scripts/desktop/build-jsc.mjs')) fail('npm run build 必须包含 build-jsc（主进程字节码 + loader 入口）');
@@ -147,8 +148,8 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
-      - name: Run tests
-        run: npm test
+      - name: Run full test suite (tests/run-all.mjs)
+        run: node tests/run-all.mjs
 
   # ============ 构建校验：5.0.0 网页版（out/web → site/public/web）与官网主页 ============
   # 网页版/官网由服务器 deploy/auto-deploy.sh 从 main 自动构建上线，不属于桌面安装包发布资产；
@@ -421,7 +422,8 @@ jobs:
 
   # ============ 并行发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
   # GitHub Release (~16s) 与 GitLab 上传并发执行，互不阻塞。
-  # 工具包不进应用 CI：由开发者本机 `npm run publish:tools` 发布到 GitLab generic 包（TOOLS/latest），
+  # 工具包不进应用 CI：由开发者本机 `npm run build:tools` 产出 dist-tools/packages/<id>-<version>.zip
+  # 并提交站点 /api/tools/submit，
   # 此处不再重复运行 build-tools（本工作流只发布应用本体与 Android 安装包）。
   release-github:
     needs: [preflight, test, build, build-android]
@@ -540,7 +542,8 @@ jobs:
           fi
           node scripts/release/publish-gitlab.mjs --apply
 
-      # ---- 只读收尾核对：TOOLS 清单、官网 /api/downloads（含缓存等待）与 Actions 摘要 ----
+      # ---- 只读收尾核对：官网 /api/downloads（含缓存等待）与 Actions 摘要 ----
+      # 注意：verify-release.mjs 核对官网 /api/downloads 各平台覆盖与站点 /api/tools/catalog 工具版本；该 step 为 continue-on-error 不阻断发版。
       - name: Verify published endpoints & write summary
         continue-on-error: true
         env:

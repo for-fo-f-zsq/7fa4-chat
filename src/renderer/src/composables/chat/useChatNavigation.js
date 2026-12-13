@@ -240,7 +240,6 @@ export function useChatNavigation({
   // 首次打开会话只从本地库取最新 ENSURE_LIMIT 条，更早的历史按页补拉：
   // storeLoadMessages 支持 send_time 游标（before），但此前全仓没有调用者，
   // 库里的旧消息永远进不了内存。这里把「上滑到底」和「搜索跳转旧消息」两条路接上。
-  let olderLoading = false
 
   function convoKindOf(type) {
     return type === 'group' ? 'group' : 'user'
@@ -282,58 +281,99 @@ export function useChatNavigation({
   // 重建后变短，导致 before 游标不动、每次上滑都取回同一批（batch 里已存在 → loaded=0）。
   // 第一次无进展先记一笔，下一次上滑直接把内存里的都算作可见并停手（不再打 IPC）。
   const olderStall = new Set()
+  let olderLoadingKey = ''
+  let olderLoadingPromise = null
+
+  function waitUntil(predicate, timeoutMs = 8000, intervalMs = 50) {
+    return new Promise((resolve) => {
+      if (predicate()) { resolve(true); return }
+      const startedAt = Date.now()
+      const timer = setInterval(() => {
+        if (predicate()) { clearInterval(timer); resolve(true); return }
+        if (Date.now() - startedAt >= timeoutMs) { clearInterval(timer); resolve(false) }
+      }, intervalMs)
+    })
+  }
+
+  /** 本地库已无未加载消息，且引擎也确认没有更早历史。 */
+  function isLoadOlderExhausted(kind, cid) {
+    if (hasUnloadedLocal(kind, cid)) return false
+    const { polling } = getDeps()
+    if (!polling) return true
+    const key = (kind === 'group' ? 'g:' : 'u:') + cid
+    return polling.webExhausted.has(key)
+  }
+
+  /** 翻页锚定：只有拿到真实「插入前高度」时才改 scrollTop；预览等无高度调用不得把消息区滚到顶。 */
+  function anchorAfterOlderInsert(el, height) {
+    const anchorHeight = Number(height)
+    if (!el || !Number.isFinite(anchorHeight) || anchorHeight <= 0) return
+    nextTick(() => {
+      const target = el.scrollHeight - anchorHeight
+      const nextTop = target > 0 ? target : 0
+      if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(nextTop)
+      else el.scrollTop = nextTop
+    })
+  }
 
   async function loadOlderPage(kind, forPage, height) {
-    if (olderLoading) return
     const stallKey = kind + ':' + forPage
+    // 同一会话已有在途翻页：复用同一个 Promise，避免灯箱与上滑各发一次 IPC。
+    if (olderLoadingPromise && olderLoadingKey === stallKey) return olderLoadingPromise
     if (olderStall.has(stallKey)) {
       const len = getCurrentMessagesLength()
       if (len > 0) visibleCount.value = len
-      return
+      return { loaded: 0, exhausted: false, stalled: true }
     }
-    olderLoading = true
-    try {
-      const { persistence } = getDeps()
-      const r = await persistence?.loadOlderFromStore?.(kind, forPage, 50)
-      if (!r || !r.loaded) {
-        // 库里确实没有了，或本次一条都没新进内存 → 记为停摆，下次上滑不再请求
-        olderStall.add(stallKey)
-        if (!r || r.exhausted) {
-          const len = getCurrentMessagesLength()
-          if (len > 0) visibleCount.value = len
+    olderLoadingKey = stallKey
+    olderLoadingPromise = (async () => {
+      try {
+        const { persistence } = getDeps()
+        const r = await persistence?.loadOlderFromStore?.(kind, forPage, 50)
+        const loaded = Math.max(0, Number(r?.loaded) || 0)
+        if (!r || !r.loaded) {
+          // 库里确实没有了，或本次一条都没新进内存 → 记为停摆，后续交给引擎分页。
+          olderStall.add(stallKey)
+          if (!r || r.exhausted) {
+            const len = getCurrentMessagesLength()
+            if (len > 0) visibleCount.value = len
+          }
+          return { loaded: 0, exhausted: !r || r.exhausted === true, stalled: true }
         }
-        return
+        olderStall.delete(stallKey)
+        // 切了会话就丢弃这一页的滚动锚定（数据照常留在 store 里）
+        if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) {
+          return { loaded, exhausted: false, stalled: false }
+        }
+        visibleCount.value += loaded
+        anchorAfterOlderInsert(messageListRef.value?.messageAreaEl, height)
+        return { loaded, exhausted: false, stalled: false }
+      } finally {
+        olderLoadingPromise = null
+        olderLoadingKey = ''
       }
-      olderStall.delete(stallKey)
-      // 切了会话就丢弃这一页的滚动锚定（数据照常留在 store 里）
-      if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) return
-      visibleCount.value += r.loaded
-      const el = messageListRef.value?.messageAreaEl
-      if (!el) return
-      nextTick(() => {
-        // 与原有桌面端翻页同一口径：以插入前的高度为锚，保持当前视口内容不动
-        const target = el.scrollHeight - height
-        const nextTop = target > 0 ? target : 0
-        if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(nextTop)
-        else el.scrollTop = nextTop
-      })
-    } finally {
-      olderLoading = false
-    }
+    })()
+    return olderLoadingPromise
   }
 
-  async function loadOlderFromEngine(kind, forPage, done) {
+  async function loadOlderFromEngine(kind, forPage) {
     const { polling } = getDeps()
     const key = (kind === 'group' ? 'g:' : 'u:') + forPage
-    if (!polling || polling.webExhausted.has(key)) {
+    const before = getCurrentMessagesLength()
+    const finishWith = (loaded, exhausted) => {
       const len = getCurrentMessagesLength()
       if (len > 0) visibleCount.value = len
-      done?.()
-      return
+      return { loaded: Math.max(0, loaded), exhausted }
     }
+    if (!polling || polling.webExhausted.has(key)) return finishWith(0, true)
     if (polling.webLoadingOlder.has(key)) {
-      done?.()
-      return
+      // 已有在途请求：真正等它结束（轮询），而不是立刻空转让上层误判「没有更早」。
+      await waitUntil(() => !polling.webLoadingOlder.has(key), 8000)
+      if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) {
+        return { loaded: 0, exhausted: false }
+      }
+      if (polling.webExhausted.has(key)) return finishWith(0, true)
+      return finishWith(getCurrentMessagesLength() - before, false)
     }
     polling.webLoadingOlder.add(key)
     const el = messageListRef.value?.messageAreaEl
@@ -347,9 +387,12 @@ export function useChatNavigation({
     })() : null
     try {
       await polling.loadOlderLite(kind, forPage)
-      if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) return
-      visibleCount.value = getCurrentMessagesLength()
-      if (!el || !anchor) return
+      if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) {
+        return { loaded: 0, exhausted: false }
+      }
+      const after = getCurrentMessagesLength()
+      visibleCount.value = after
+      if (!el || !anchor) return { loaded: after - before, exhausted: polling.webExhausted.has(key) }
       nextTick(() => {
         const row = el.querySelector('[data-msg-id="' + anchor.id + '"]')
         if (!row) return
@@ -358,91 +401,77 @@ export function useChatNavigation({
         if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(target)
         else el.scrollTop = target
       })
+      return { loaded: after - before, exhausted: polling.webExhausted.has(key) }
+    } catch {
+      return { loaded: 0, exhausted: false }
     } finally {
       polling.webLoadingOlder.delete(key)
+    }
+  }
+
+  /**
+   * 上滑 / 灯箱「加载更早图片」统一入口。Promise<{ loaded, exhausted }>：
+   * - loaded：本次真正新进内存/新放出的消息条数；
+   * - exhausted：本地库与引擎都确认没有更早历史。
+   * 调用方（灯箱）必须 await 它，才能在加载完成后重建 gallery，而不是立即误报「已到最早」。
+   */
+  async function onMessageAreaScrollToTop(height, loadAll, done) {
+    try {
+      return await runScrollToTop(height, loadAll)
+    } catch {
+      // 翻页失败不能让调用方（上滑/灯箱）卡在 loading：done 照常释放，灯箱可重试。
+      return { loaded: 0, exhausted: false }
+    } finally {
       done?.()
     }
   }
 
-  function onMessageAreaScrollToTop(height, loadAll, done) {
+  async function runScrollToTop(height, loadAll) {
     const totalLen = getCurrentMessagesLength()
+    const kind = convoKindOf(pageType.value)
+    const forPage = pageId.value
+    if (forPage == null) return { loaded: 0, exhausted: true }
     if (isWeb) {
-      if (loadAll) { visibleCount.value = totalLen; done?.(); return }
-      const { polling } = getDeps()
-      const kind = pageType.value === 'group' ? 'group' : 'user'
-      const key = (kind === 'group' ? 'g:' : 'u:') + pageId.value
-      if (polling.webExhausted.has(key)) { visibleCount.value = totalLen; done?.(); return }
-      if (polling.webLoadingOlder.has(key)) { done?.(); return }
-      polling.webLoadingOlder.add(key)
-      const forPage = pageId.value
-      const el = messageListRef.value?.messageAreaEl
-      const anchor = el ? (() => {
-        const areaTop = el.getBoundingClientRect().top
-        for (const row of el.querySelectorAll('.msg-row')) {
-          const r = row.getBoundingClientRect()
-          if (r.bottom > areaTop + 1) return { id: row.getAttribute('data-msg-id'), top: r.top - areaTop }
-        }
-        return null
-      })() : null
-      polling.loadOlderLite(kind, forPage).then(() => {
-        polling.webLoadingOlder.delete(key)
-        if (pageId.value !== forPage) return
-        visibleCount.value = getCurrentMessagesLength()
-        if (!el || !anchor) return
-        nextTick(() => {
-          const row = el.querySelector('[data-msg-id="' + anchor.id + '"]')
-          if (!row) return
-          const delta = (row.getBoundingClientRect().top - el.getBoundingClientRect().top) - anchor.top
-          const target = Math.max(0, el.scrollTop + delta)
-          if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(target)
-          else el.scrollTop = target
-        })
-      }, () => { polling.webLoadingOlder.delete(key) }).finally(() => { done?.() })
-      return
+      if (loadAll) {
+        visibleCount.value = totalLen
+        return { loaded: 0, exhausted: false }
+      }
+      return loadOlderFromEngine(kind, forPage)
     }
     if (loadAll) {
       // 搜索跳转/「加载全部」：先把本地库里还没进内存的历史补齐，再一次性放出
-      const kind = convoKindOf(pageType.value)
-      const forPage = pageId.value
+      const before = getCurrentMessagesLength()
       if (hasUnloadedLocal(kind, forPage)) {
-        ensureAllLocal(kind, forPage).then(() => {
-          if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) return
-          visibleCount.value = getCurrentMessagesLength()
-        }).finally(() => { done?.() })
-        return
+        await ensureAllLocal(kind, forPage)
+        if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) {
+          return { loaded: 0, exhausted: false }
+        }
+        visibleCount.value = getCurrentMessagesLength()
+      } else {
+        visibleCount.value = totalLen
       }
-      visibleCount.value = totalLen
-      done?.()
-      return
+      return { loaded: Math.max(0, getCurrentMessagesLength() - before), exhausted: isLoadOlderExhausted(kind, forPage) }
     }
     if (visibleCount.value >= totalLen) {
-      // 已加载的都放出来了：先尝试从本地 SQLite 补拉；本地已空或停摆则向 主进程引擎分页拉更早历史
-      const kind = convoKindOf(pageType.value)
-      const forPage = pageId.value
+      // 已加载的都放出来了：先尝试从本地 SQLite 补拉；本地已空或停摆则向主进程引擎分页拉更早历史
       if (hasUnloadedLocal(kind, forPage)) {
-        const stallKey = kind + ':' + forPage
-        loadOlderPage(kind, forPage, height).then(() => {
-          if (olderStall.has(stallKey)) {
-            return loadOlderFromEngine(kind, forPage, done)
-          }
-          done?.()
-        }, () => { done?.() })
-        return
+        const r = await loadOlderPage(kind, forPage, height)
+        if (convoKindOf(pageType.value) !== kind || String(pageId.value) !== String(forPage)) {
+          return { loaded: 0, exhausted: false }
+        }
+        if (r.stalled && r.loaded === 0 && !r.exhausted) {
+          // 本地库停摆但 message_ids 仍有孤儿 id：交给引擎分页，避免上滑永远卡住
+          return loadOlderFromEngine(kind, forPage)
+        }
+        return { loaded: r.loaded, exhausted: r.exhausted || isLoadOlderExhausted(kind, forPage) }
       }
-      loadOlderFromEngine(kind, forPage, done)
-      return
+      return loadOlderFromEngine(kind, forPage)
     }
+    const beforeVisible = visibleCount.value
     visibleCount.value += 20
-    const el = messageListRef.value?.messageAreaEl
-    if (el) {
-      nextTick(() => {
-        const target = el.scrollHeight - height
-        const nextTop = target > 0 ? target : 0
-        if (messageListRef.value?.setScrollTopProgrammatic) messageListRef.value.setScrollTopProgrammatic(nextTop)
-        else el.scrollTop = nextTop
-      })
-    }
-    done?.()
+    anchorAfterOlderInsert(messageListRef.value?.messageAreaEl, height)
+    const loaded = Math.max(0, Math.min(20, totalLen - beforeVisible))
+    return { loaded, exhausted: isLoadOlderExhausted(kind, forPage) }
   }
 
   /** 目标消息不在内存里（早于本地首屏窗口）时先补拉，再跳转 */

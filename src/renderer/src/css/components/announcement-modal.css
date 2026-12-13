@@ -5,10 +5,14 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  height: 480px;
-  max-height: calc(86vh - 128px);
+  height: auto;
+  max-height: calc(84vh - 128px);
   overflow: hidden;
   text-align: center;
+}
+
+.announcement-page--changelog {
+  height: min(440px, calc(84vh - 128px));
 }
 
 /* ---------- 0. 封面页（全新起点） ---------- */
@@ -44,14 +48,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 140px;
-  height: 140px;
-  margin: var(--space-2) 0 var(--space-1);
+  width: 112px;
+  height: 112px;
+  margin: var(--space-1) 0;
 }
 
 .announcement-aura {
   position: absolute;
-  inset: var(--space-2);
+  inset: var(--space-1);
   border-radius: var(--radius-pill);
   background: radial-gradient(circle, var(--brand-gradient) 0%, var(--brand-glow) 52%, transparent 74%);
   pointer-events: none;
@@ -63,8 +67,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 108px;
-  height: 108px;
+  width: 92px;
+  height: 92px;
   padding: var(--space-2);
   background: var(--surface-card);
   border: var(--border-width) solid var(--line-hairline);

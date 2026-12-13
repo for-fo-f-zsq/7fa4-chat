@@ -70,12 +70,14 @@ function currentApiOrigin() {
   if (isWebBrowser() && typeof location !== 'undefined') {
     // 只取「协议 + 主机名」，不带端口：GitLab API / 更新包下载固定走 `:9080`（见 gitlabWebBase），
     // 公开站点 URL 由 officialSiteUrl() 用带端口的 location.origin 单独拼。
-    // （旧实现就是 location.hostname，迁移时误写成 location.origin，导致 https://host:8888:9080 这种非法地址。）
     return `${location.protocol}//${location.hostname}`
   }
-  return String(store.setting?.apiUrl || DEFAULT_API_URL)
-    .replace(/^http:\/\//, 'https://')
-    .replace(/\/+$/, '')
+  const raw = String(store.setting?.apiUrl || DEFAULT_API_URL).trim().replace(/\/+$/, '')
+  // 官方站点 / GitLab / 反馈 / 赞助等入口只认官方 OJ 镜像（jx / in），切到自建后端时不能被带偏
+  if (/^https?:\/\/(jx|in)\.7fa4\.cn$/i.test(raw)) {
+    return raw.replace(/^http:\/\//i, 'https://')
+  }
+  return DEFAULT_API_URL
 }
 
 export function gitlabWebBase() {

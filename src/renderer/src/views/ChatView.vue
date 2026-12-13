@@ -86,6 +86,7 @@
                 @batchForward="batchForward"
                 @openPreview="onOpenPreview"
                 @vote="onPollVote"
+                @react="onReact"
               />
               <InputFooter
                 ref="inputFooterRef"
@@ -222,7 +223,7 @@ const { groupActionProgress, muteModalVisible, onMuteMinutesConfirm, submitGroup
 const {
   forwardModalVisible, forwardMsgContent, imageSendPending, previewData,
   startForward, onForwardConfirm, closeForwardModal, onImageToolSend, onDropFile,
-  sendPat, onPollVote, batchForward, onOpenPreview, onPreviewStep, onPreviewCopy, onPreviewForward, onPreviewDownload, onPreviewEdit,
+  sendPat, onPollVote, onReact, batchForward, onOpenPreview, onPreviewStep, onPreviewCopy, onPreviewForward, onPreviewDownload, onPreviewEdit,
 } = chatActions
 
 // 安卓系统返回键：会话内先回列表，其它页面回聊天，列表页返回 false 交给系统（退到后台）。

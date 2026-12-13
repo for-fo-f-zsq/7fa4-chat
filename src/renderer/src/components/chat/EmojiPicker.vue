@@ -2,17 +2,17 @@
   <Transition name="dropdown">
     <div class="emoji-picker" v-if="visible" ref="pickerEl" data-placement="top" :style="pickerStyle">
       <div class="emoji-drag-bar" title="上下拖动调整高度" @mousedown.prevent="onDragStart"><i></i></div>
-      <UiSegmented class="emoji-mode-switch" v-model="mode" size="sm" :items="MODE_ITEMS" aria-label="表情类型" />
-      <template v-if="mode === 'emoji'">
-        <div class="emoji-search">
-          <UiSearchInput
-            ref="searchInput"
-            v-model="search"
-            size="sm"
-            placeholder="搜索 QQ 表情（输入 /微笑 或 /wx）..."
-            :autofocus="true"
-          />
-        </div>
+      <UiSegmented class="emoji-mode-switch" v-model="mode" size="sm" :items="modeItems" aria-label="表情类型" />
+      <div v-if="allowQqface && mode === 'emoji'" class="emoji-search">
+        <UiSearchInput
+          ref="searchInput"
+          v-model="search"
+          size="sm"
+          placeholder="搜索 QQ 表情（输入 /微笑 或 /wx）..."
+          :autofocus="true"
+        />
+      </div>
+      <template v-if="allowQqface && mode === 'emoji'">
         <div class="emoji-grid qqface-grid">
           <img
             v-for="f in filteredQqfaces"
@@ -27,6 +27,31 @@
           />
         </div>
         <UiEmptyState v-if="filteredQqfaces.length === 0" size="sm" icon="fas fa-face-meh" title="无匹配表情" />
+      </template>
+      <template v-else-if="mode === 'unicode'">
+        <div class="unicode-cats" role="tablist" aria-label="emoji 分类">
+          <button
+            v-for="(g, i) in unicodeGroups"
+            :key="g.id"
+            type="button"
+            role="tab"
+            class="unicode-cat"
+            :class="{ active: i === unicodeCat }"
+            :aria-selected="i === unicodeCat"
+            @click="unicodeCat = i"
+          >{{ g.name }}</button>
+        </div>
+        <div class="emoji-grid unicode-grid">
+          <div class="unicode-group-title">{{ activeUnicodeGroup.name }}</div>
+          <button
+            v-for="e in activeUnicodeGroup.items"
+            :key="e.c"
+            type="button"
+            class="emoji-item unicode-item"
+            :title="e.n"
+            @click="emit('selectUnicode', e.c)"
+          >{{ e.c }}</button>
+        </div>
       </template>
       <template v-if="mode === 'sticker'">
         <div class="sticker-toolbar">
@@ -67,21 +92,39 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { QQFACES, qqfaceUrl } from '../../qqface-data.js'
+import { UNICODE_EMOJI, UNICODE_EMOJI_GROUPS } from '../../unicode-emoji-data.js'
 import { UiButton, UiEmptyState, UiIconButton, UiSearchInput, UiSegmented } from '@/ui'
 
-const MODE_ITEMS = [{ value: 'emoji', label: 'QQ 表情' }, { value: 'sticker', label: '自定义表情' }]
+const MODE_ITEMS = [
+  { value: 'emoji', label: 'QQ 表情' },
+  { value: 'unicode', label: 'emoji 表情' },
+  { value: 'sticker', label: '自定义表情' }
+]
 
-defineProps({
+const props = defineProps({
   visible: Boolean,
   stickers: { type: Array, default: () => [] },
+  allowQqface: { type: Boolean, default: true },
 })
-const emit = defineEmits(['select', 'selectSticker', 'addSticker', 'removeSticker', 'previewSticker'])
+const emit = defineEmits(['select', 'selectUnicode', 'selectSticker', 'addSticker', 'removeSticker', 'previewSticker'])
 
-const mode = ref('emoji')
+const modeItems = computed(() =>
+  props.allowQqface ? MODE_ITEMS : MODE_ITEMS.filter((item) => item.value !== 'emoji')
+)
+
+const mode = ref(props.allowQqface ? 'emoji' : 'unicode')
+watch(
+  () => props.allowQqface,
+  (allowed) => {
+    if (!allowed && mode.value === 'emoji') mode.value = 'unicode'
+  },
+  { immediate: true },
+)
 const search = ref('')
 const searchInput = ref(null)
+const unicodeCat = ref(0)
 
 function faceTitle(f) {
   const parts = [f.name + '　' + f.code]
@@ -104,8 +147,16 @@ const filteredQqfaces = computed(() => {
   )
 })
 
+// unicode 面板：按分组展示，顶部一级分类标题切换（不提供搜索）
+const unicodeGroups = computed(() => {
+  const groups = UNICODE_EMOJI_GROUPS.map((g) => ({ id: g.id, name: g.name, items: [] }))
+  for (const e of UNICODE_EMOJI) groups[e.g].items.push(e)
+  return groups
+})
+const activeUnicodeGroup = computed(() => unicodeGroups.value[unicodeCat.value] || unicodeGroups.value[0])
+
 function onFocusEmojiSearch() {
-  if (mode.value !== 'emoji') mode.value = 'emoji'
+  if (mode.value === 'sticker') mode.value = 'emoji'
   searchInput.value?.focus()
 }
 

@@ -5,7 +5,7 @@
         <div class="announcement-welcome-inner">
           <div class="announcement-badge">
             <i class="fas fa-star" aria-hidden="true"></i>
-            <span>5.0.0 · 全新架构与工具生态</span>
+            <span>5.1.0 · 体验打磨与工具升级</span>
           </div>
 
           <div class="announcement-logo-stage">
@@ -15,8 +15,8 @@
             </div>
           </div>
 
-          <h1 class="announcement-version u-tabular-nums">V{{ appVersion || '5.0.0' }}</h1>
-          <p class="announcement-tagline">桌面端升级到 Electron 41 与全新本地引擎；工具模块重构并公开协议，欢迎一起开发</p>
+          <h1 class="announcement-version u-tabular-nums">V{{ appVersion || '5.1.0' }}</h1>
+          <p class="announcement-tagline">多后端独立隔离、扣表情与三态输入栏，应用内修改资料、存储清理与四大工具全面升级</p>
 
           <div class="announcement-pillars motion-stagger">
             <div v-for="pillar in PILLARS" :key="pillar.label" class="announcement-pillar">
@@ -32,8 +32,8 @@
 
       <div v-else-if="page === 1" key="arch" class="announcement-page announcement-page--spec">
         <div class="announcement-head">
-          <h2><i class="fas fa-rocket" aria-hidden="true"></i> 全新底座：Electron 41 + 本地引擎</h2>
-          <p class="announcement-head-sub">重点：更稳的桌面外壳，同步与缓存集中到主进程</p>
+          <h2><i class="fas fa-rocket" aria-hidden="true"></i> 体验与消息升级</h2>
+          <p class="announcement-head-sub">重点：界面更清爽，消息、通知与存储管理更顺手</p>
         </div>
 
         <div class="announcement-scroll">
@@ -53,16 +53,16 @@
 
           <div class="announcement-metrics motion-stagger">
             <div class="announcement-metric">
-              <strong>Electron 41</strong>
-              <span>桌面外壳</span>
+              <strong>12 时段</strong>
+              <span>上课免打扰</span>
             </div>
             <div class="announcement-metric">
-              <strong>主进程</strong>
-              <span>消息引擎</span>
+              <strong>声波气泡</strong>
+              <span>语音消息</span>
             </div>
             <div class="announcement-metric">
-              <strong>三端</strong>
-              <span>共用核心</span>
+              <strong>自定义清理</strong>
+              <span>存储分布图</span>
             </div>
           </div>
         </div>
@@ -70,8 +70,8 @@
 
       <div v-else-if="page === 2" key="tools" class="announcement-page announcement-page--timeline">
         <div class="announcement-head">
-          <h2><i class="fas fa-cubes" aria-hidden="true"></i> 工具模块重构 · 协议公开</h2>
-          <p class="announcement-head-sub">重点：公开工具协议（TP2），欢迎所有开发者参与开发</p>
+          <h2><i class="fas fa-cubes" aria-hidden="true"></i> 工具商店与四大工具重设计</h2>
+          <p class="announcement-head-sub">重点：一键下载更新、草稿自动缓存、320px 窄屏适配</p>
         </div>
 
         <div class="announcement-scroll">
@@ -159,7 +159,7 @@
       <div v-else key="changelog" class="announcement-page announcement-page--changelog">
         <div class="announcement-head">
           <h2><i class="fas fa-file-alt" aria-hidden="true"></i> 完整更新日志</h2>
-          <p class="announcement-head-sub">V{{ appVersion || '5.0.0' }} 及历代版本变更详情</p>
+          <p class="announcement-head-sub">V{{ appVersion || '5.1.0' }} 及历代版本变更详情</p>
         </div>
         <div class="announcement-changelog">
           <ChangelogViewer :auto-load="true" :prefer-local="true" :fallback-markdown="bundledChangelog" />
@@ -177,7 +177,7 @@
             下一页<template #trailing><i class="fas fa-chevron-right"></i></template>
           </UiButton>
           <UiButton v-else variant="primary" size="sm" @click="emit('close')">
-            开启 V{{ appVersion || '5.0.0' }}<template #trailing><i class="fas fa-check"></i></template>
+            开启 V{{ appVersion || '5.1.0' }}<template #trailing><i class="fas fa-check"></i></template>
           </UiButton>
         </div>
       </div>
@@ -198,69 +198,69 @@ import SponsorTable from '@/components/common/SponsorTable.vue'
 import StepDots from '@/components/common/StepDots.vue'
 
 const PILLARS = [
-  { icon: 'fas fa-rocket', label: '升级 Electron 41', sub: '桌面外壳更稳' },
-  { icon: 'fas fa-bolt', label: '主进程消息引擎', sub: '同步集中 · 页面不卡' },
-  { icon: 'fas fa-cubes', label: '工具协议开放', sub: '独立开发 · 自由发布' },
-  { icon: 'fas fa-heart', label: '感谢赞助者', sub: '继续免费 · 无广告' },
+  { icon: 'fas fa-server', label: '多后端支持', sub: '独立隔离 · 自动登录' },
+  { icon: 'fas fa-face-smile', label: '扣表情与语音', sub: '三态输入 · 全屏看图' },
+  { icon: 'fas fa-database', label: '存储与资料', sub: '按服分布 · 应用改密' },
+  { icon: 'fas fa-cubes', label: '工具全面升级', sub: '一键更新 · 草稿缓存' },
 ]
 
 const ARCH_HIGHLIGHTS = [
   {
-    icon: 'fas fa-rocket',
-    tag: '架构',
-    title: '桌面端升级到 Electron 41',
-    desc: '桌面外壳升级到 Electron 41，随内置 Chromium 获得更长的维护周期与更新的 Web 平台能力；桌面、Android 与网页版继续共用同一套前端代码。',
+    icon: 'fas fa-server',
+    tag: '后端',
+    title: '多后端隔离与「后端与服务」设置',
+    desc: '支持官方镜像与自建后端自由切换，展示协商能力（caps）与限流；数据库、工具、缓存与登录凭据均按后端隔离并支持切服自动登录。',
   },
   {
-    icon: 'fas fa-bolt',
-    tag: '性能',
-    title: '消息同步集中到主进程',
-    desc: '消息同步、增量拉取、本地缓存与连接状态集中到 Electron 主进程：渲染层不再承担轮询与网络调度，切页与滚动更稳，长时间挂机更省心。',
+    icon: 'fas fa-face-smile',
+    tag: '消息',
+    title: '扣表情、三态输入栏与语音增强',
+    desc: '右键消息可扣 QQ 表情；输入栏精简为语音 / 纯文本 / Markdown 三态切换，语音支持动态时长上限与上拉取消；图片预览支持全屏与左翻加载。',
   },
   {
-    icon: 'fas fa-gauge-high',
-    tag: '体验',
-    title: '加载、滚动与切换更顺畅',
-    desc: '重新梳理消息管线与首屏同步：打开会话、上滑历史与切换会话的等待更短；保留轻量模式，弱网环境依然可用。',
+    icon: 'fas fa-user-edit',
+    tag: '账号',
+    title: '应用内修改资料与上课免打扰',
+    desc: '在「设置 → 账号与安全」直接修改昵称、签名、邮箱与密码（兼容 OJ 与自建后端）；内置 12 个上课免打扰时段与解除自动补弹。',
   },
   {
-    icon: 'fas fa-shield-halved',
-    tag: '安全',
-    title: '能力与权限边界更清晰',
-    desc: '桌面壳不再暴露 Node 权限；工具页运行在独立 iframe 中、通过消息端口与宿主通信，网络、文件、剪贴板等能力按声明授权。',
+    icon: 'fas fa-chart-bar',
+    tag: '存储',
+    title: '存储分布图、附件缓存与快速跳转',
+    desc: '清晰区分当前后端、其他后端数据与配置文件，支持定向清理与彻底清除工具草稿；设置分类跳转优化至 220ms。',
   },
 ]
 
 const TOOL_HIGHLIGHTS = [
   {
-    icon: 'fas fa-cubes',
-    tag: '工具',
-    title: '工具模块重构为独立项目',
-    desc: '六个内置工具全部迁出为独立工程，可分别构建、独立发版；宿主只保留一套 ToolRuntime，独立窗口与应用内嵌行为一致。',
-  },
-  {
-    icon: 'fas fa-file-code',
-    tag: '协议',
-    title: '公开工具协议（TP2）',
-    desc: '发布工具协议 TP2：manifest 清单、权限声明、主题令牌、能力协商与调用模型全部公开，任何前端开发者都能按协议为 7FA4 Chat 开发自己的工具。',
-  },
-  {
     icon: 'fas fa-store',
     tag: '商店',
-    title: '官方工具商店',
-    desc: '审核通过的工具可直接在客户端安装与更新，支持搜索、分类、下载量与作者信息；工具包带 SHA-256 完整性校验，安装更放心。',
+    title: '一键下载 / 更新与草稿自动缓存',
+    desc: '官方工具商店支持一键下载与一键更新，无新增权限的更新简化确认流程；新增工具草稿自动缓存，切走不丢内容。',
+  },
+  {
+    icon: 'fas fa-palette',
+    tag: '重设计',
+    title: '四大工具 UI 与交互焕新',
+    desc: '图片编辑器、Markdown 编辑器、计算器与 Graph Editor（左键平移 / 双指缩放 / 固定原点向心力）全面重设计。',
+  },
+  {
+    icon: 'fas fa-mobile-screen',
+    tag: '适配',
+    title: '全部工具支持 320px 窄屏',
+    desc: '所有工具窗口最小宽度放宽至 320px，手机端与桌面窄窗均能顺畅操作。',
   },
   {
     icon: 'fas fa-code-branch',
-    tag: '参与',
-    title: '欢迎来开发工具',
-    desc: '工具源码全部开源；欢迎提交新工具、改进现有工具，或按 TP2 协议接入自己的插件——审核通过即可在官方商店发布。',
+    tag: '协议',
+    title: '公开工具协议持续扩展',
+    desc: '新增悬浮置顶、透明无边框、鼠标穿透、后台保活、自启动与音频通道能力，欢迎按协议开发独立工具。',
   },
 ]
 
 const MAINTAIN = {
   title: '开发者已 AFO',
-  desc: '开发者已 AFO（away from OI，退役），不再活跃于 OI 与高频日常维护，更新频率会降低；项目仍以开源方式继续维护。',
+  desc: '开发者已 AFO，不再活跃于 OI 与高频日常维护，更新频率会降低；项目仍以开源方式继续维护。',
 }
 
 const CONTRIBUTE_CHANNELS = [

@@ -6,12 +6,48 @@ import {
   compressBase64Image,
   copyMsgContent,
   downloadMsgContent,
+  markVoiceHeard,
 } from '../../utils.js'
 import { showToast } from '../useToast.js'
 
+let activeVoiceAudio = null
+let activeVoiceEl = null
+
+/**
+ * 指针按下即开始把「只有 url」的附件预下载到本地缓存（files-cache/<serverId>/），
+ * 这样紧接着的拖拽手势能直接命中缓存、拖出真实文件。
+ */
+const pendingFileCache = new WeakMap()
+
+export function handleFilePointerDown(e) {
+  const target = e?.target
+  if (!target || typeof target.closest !== 'function') return null
+  const fileEl = target.closest('.file-msg')
+  if (!fileEl) return null
+  const fileUrl = fileEl.dataset?.fileUrl || ''
+  if (!fileUrl || fileEl.dataset?.fileB64 || fileEl.dataset?.cachedPath) return null
+  if (pendingFileCache.has(fileEl)) return pendingFileCache.get(fileEl)
+  if (typeof window === 'undefined' || typeof window.api?.cacheFileFromUrl !== 'function') return null
+  fileEl.dataset.caching = '1'
+  const p = Promise.resolve(window.api.cacheFileFromUrl(fileUrl, fileEl.dataset?.name || 'file', fileEl.dataset?.mime || ''))
+    .then((r) => {
+      delete fileEl.dataset.caching
+      pendingFileCache.delete(fileEl)
+      if (r && r.success && r.path) fileEl.dataset.cachedPath = r.path
+      return r
+    })
+    .catch(() => {
+      delete fileEl.dataset.caching
+      pendingFileCache.delete(fileEl)
+      return null
+    })
+  pendingFileCache.set(fileEl, p)
+  return p
+}
+
 /**
  * 处理文件消息卡片（.file-msg）的拖出保存：
- * 桌面端调用 window.api.startFileDrag({ name, dataB64 })；
+ * 桌面端调用 window.api.startFileDrag({ name, dataB64 })（url 型附件走已缓存的绝对路径）；
  * 网页端设置 DataTransfer DownloadURL；
  * 内嵌图片预览（.msg-img / .chat-image / .sticker-msg / img）不误触发。
  */
@@ -24,10 +60,39 @@ export function handleFileDragStart(e) {
   const fileEl = target.closest('.file-msg')
   if (!fileEl) return false
   const dataB64 = fileEl.dataset?.fileB64 || ''
-  if (!dataB64) return false
   const name = fileEl.dataset?.name || 'download'
   const mime = fileEl.dataset?.mime || 'application/octet-stream'
 
+  if (!dataB64) {
+    const fileUrl = fileEl.dataset?.fileUrl || ''
+    if (!fileUrl) return false
+    const cachedPath = fileEl.dataset?.cachedPath || ''
+    if (cachedPath && typeof window !== 'undefined' && typeof window.api?.startFileDrag === 'function') {
+      e.preventDefault()
+      try {
+        Promise.resolve(window.api.startFileDrag({ path: cachedPath, name })).catch(() => {})
+      } catch {}
+      return true
+    }
+    // 还没进缓存：等待缓存完成（上限 2.5s）后立即触发拖出，减少二次拖动
+    e.preventDefault()
+    const cachePromise = handleFilePointerDown({ target: fileEl })
+    if (cachePromise && typeof window !== 'undefined' && typeof window.api?.startFileDrag === 'function') {
+      const timeout = new Promise((resolve) => setTimeout(() => resolve({ _timeout: true }), 2500))
+      Promise.race([cachePromise, timeout]).then((r) => {
+        if (r && r.success && r.path) {
+          Promise.resolve(window.api.startFileDrag({ path: r.path, name })).catch(() => {})
+        } else {
+          showToast('文件正在缓存，请稍后再拖一次即可拖出', 'info')
+        }
+      }).catch(() => {
+        showToast('文件正在缓存，请稍后再拖一次即可拖出', 'info')
+      })
+    } else {
+      showToast('文件正在缓存，稍后再拖一次即可拖出', 'info')
+    }
+    return true
+  }
   if (typeof window !== 'undefined' && typeof window.api?.startFileDrag === 'function') {
     e.preventDefault()
     try {
@@ -177,7 +242,12 @@ export function useMessageActions({
     msgCtx.y = e.clientY
     msgCtx.msgId = msg.id
     msgCtx.msgContent = msg.content
+    const cachedEl = e.currentTarget?.querySelector?.('[data-cached-path]')
+      || e.target?.closest?.('.bubble')?.querySelector?.('[data-cached-path]')
+    const cachedPath = cachedEl?.dataset?.cachedPath || ''
     msgCtx.canDownload = !!(isFile || isSticker)
+    msgCtx.canOpenFolder = !!(cachedPath && typeof window.api?.showItemInFolder === 'function')
+    msgCtx.cachedPath = cachedPath
     msgCtx.canCollect = !!(isSticker || isImage)
     msgCtx.isOwn = msg.sender == selfUid()
     setTimeout(() => { msgCtx.show = true }, 1)
@@ -193,6 +263,14 @@ export function useMessageActions({
   function downloadMsg() {
     downloadMsgContent(msgCtx.msgContent)
     msgCtx.show = false
+  }
+
+  function openFolderMsg() {
+    const p = msgCtx.cachedPath
+    msgCtx.show = false
+    if (p && typeof window.api?.showItemInFolder === 'function') {
+      window.api.showItemInFolder(p)
+    }
   }
 
   async function collectMsg() {
@@ -223,13 +301,19 @@ export function useMessageActions({
 
   function openPreview(obj) {
     if (obj.type === 'image') {
-      const src = obj.data && obj.mime ? `data:${obj.mime};base64,${obj.data}` : (obj.src || '')
+      const rawData = typeof obj.data === 'string' ? obj.data : ''
+      const src = rawData && /^data:/i.test(rawData)
+        ? rawData
+        : (rawData && obj.mime && !/^(blob:|https?:)/i.test(rawData)
+          ? `data:${obj.mime};base64,${rawData}`
+          : (obj.src || ''))
+      const cleanMediaData = rawData && !/^(data:|blob:|https?:)/i.test(rawData) ? rawData : ''
       onOpenPreview({
         type: 'image',
         title: obj.name || '图片预览',
         src,
         text: '',
-        mediaData: obj.data || '',
+        mediaData: cleanMediaData,
         mediaMime: obj.mime || '',
         gallery: Array.isArray(obj.gallery) ? obj.gallery : [],
         galleryIndex: Number.isInteger(obj.galleryIndex) ? obj.galleryIndex : -1,
@@ -246,30 +330,12 @@ export function useMessageActions({
           mediaData: obj.data,
           mediaMime: obj.mime || '',
         })
-      } else if (/\.pdf$/i.test(obj.name || '')) {
-        onOpenPreview({
-          type: 'pdf',
-          title: obj.name || 'PDF 预览',
-          src: `data:application/pdf;base64,${obj.data}`,
-          text: '',
-          mediaData: obj.data,
-          mediaMime: 'application/pdf',
-        })
-      } else if (/\.(txt|md|json|js|ts|css|html|xml|csv|log|py|java|c|cpp|h|sh|bat|yaml|yml|ini|cfg|conf|toml)$/i.test(obj.name || '')) {
-        try {
-          const binary = atob(obj.data)
-          const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
-          const decoded = new TextDecoder('utf-8').decode(bytes)
-          const isMd = /\.md$/i.test(obj.name || '')
-          onOpenPreview({
-            type: isMd ? 'html' : 'text',
-            title: obj.name || '文本预览',
-            src: '',
-            text: isMd ? renderMarkdown(decoded) : decoded,
-          })
-        } catch {
-          onOpenPreview({ type: 'error', title: '', src: '', text: '' })
-        }
+      } else if (typeof window.api?.openDownloadedFile === 'function') {
+        window.api.openDownloadedFile(obj.data, obj.name || 'download', obj.mime).then((res) => {
+          if (res && !res.success && res.error) {
+            showToast(`打开文件失败：${res.error}`, 'error')
+          }
+        }).catch(() => {})
       } else {
         window.api.downloadFile(obj.data, obj.name || 'download', obj.mime)
       }
@@ -313,11 +379,64 @@ export function useMessageActions({
       if (msgId) onJumpToMessage(msgId)
       return
     }
+    const audioEl = e.target.closest('.audio-msg')
+    if (audioEl) {
+      e.preventDefault()
+      e.stopPropagation()
+      const src = audioEl.dataset.audioSrc
+      if (!src) return
+      if (audioEl.dataset.audioId) {
+        markVoiceHeard(audioEl.dataset.audioId)
+      }
+      audioEl.classList.remove('is-unheard')
+      if (activeVoiceEl === audioEl && activeVoiceAudio) {
+        activeVoiceAudio.pause()
+        activeVoiceAudio.currentTime = 0
+        audioEl.classList.remove('is-playing')
+        activeVoiceAudio = null
+        activeVoiceEl = null
+        return
+      }
+      if (activeVoiceAudio) {
+        try { activeVoiceAudio.pause() } catch {}
+        activeVoiceEl?.classList.remove('is-playing')
+      }
+      const audio = new Audio(src)
+      activeVoiceAudio = audio
+      activeVoiceEl = audioEl
+      audioEl.classList.add('is-playing')
+      const cleanup = () => {
+        audioEl.classList.remove('is-playing')
+        if (activeVoiceAudio === audio) {
+          activeVoiceAudio = null
+          activeVoiceEl = null
+        }
+      }
+      audio.addEventListener('ended', cleanup)
+      audio.addEventListener('error', cleanup)
+      audio.play().catch(cleanup)
+      return
+    }
     const fileEl = e.target.closest('.file-msg')
     if (fileEl) {
       e.preventDefault()
       e.stopPropagation()
-      openPreview({ type: 'file', data: fileEl.dataset.fileB64, name: fileEl.dataset.name, mime: fileEl.dataset.mime })
+      const fileUrl = fileEl.dataset.fileUrl || ''
+      const fileB64 = fileEl.dataset.fileB64 || ''
+      if (!fileB64 && fileUrl) {
+        if (typeof window.api?.openFileFromUrl === 'function') {
+          window.api.openFileFromUrl(fileUrl, fileEl.dataset.name || 'file', fileEl.dataset.mime || '').then((r) => {
+            if (r && r.success && r.path) {
+              fileEl.dataset.cachedPath = r.path
+              if (r.revealed && r.message) showToast(r.message, 'info')
+            } else if (r && !r.success) showToast(r.error || '打开文件失败', 'error')
+          })
+        } else {
+          window.api.openExternal(fileUrl)
+        }
+        return
+      }
+      openPreview({ type: 'file', data: fileB64, name: fileEl.dataset.name, mime: fileEl.dataset.mime })
       return
     }
     const imgEl = e.target.closest('.chat-image')
@@ -330,20 +449,22 @@ export function useMessageActions({
         : [imgEl]
       const gallery = chatImgs.map((el) => {
         const elSrc = el.src
+        const elMedia = el.dataset.media || ''
         return {
           type: 'image',
           title: '图片',
           src: elSrc,
-          mediaData: elSrc.startsWith('blob:') ? '' : (el.dataset.media || ''),
+          mediaData: elSrc.startsWith('blob:') || /^(data:|blob:|https?:)/i.test(elMedia) ? '' : elMedia,
           mediaMime: el.dataset.mime || '',
         }
       })
       const galleryIndex = Math.max(0, chatImgs.indexOf(imgEl))
+      const rawMedia = imgEl.dataset.media || ''
       openPreview({
         type: 'image',
         src,
-        name: '图片',
-        data: src.startsWith('blob:') ? '' : imgEl.dataset.media,
+        name: imgEl.dataset.name || '图片',
+        data: src.startsWith('blob:') || /^(data:|blob:|https?:)/i.test(rawMedia) ? '' : rawMedia,
         mime: imgEl.dataset.mime,
         gallery,
         galleryIndex,
@@ -355,7 +476,14 @@ export function useMessageActions({
       e.preventDefault()
       e.stopPropagation()
       const src = stickerEl.src
-      openPreview({ type: 'image', src, name: '表情', data: src.startsWith('blob:') ? '' : stickerEl.dataset.media, mime: stickerEl.dataset.mime })
+      const rawMedia = stickerEl.dataset.media || ''
+      openPreview({
+        type: 'image',
+        src,
+        name: '表情',
+        data: src.startsWith('blob:') || /^(data:|blob:|https?:)/i.test(rawMedia) ? '' : rawMedia,
+        mime: stickerEl.dataset.mime,
+      })
     }
   }
 
@@ -374,6 +502,7 @@ export function useMessageActions({
     onMsgMenu,
     copyMsg,
     downloadMsg,
+    openFolderMsg,
     collectMsg,
     startForward,
     onMessageAreaClick,

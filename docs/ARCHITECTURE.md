@@ -1,6 +1,6 @@
-# 7FA4 Chat 架构说明（5.0.0 / Electron）
+# 7FA4 Chat 架构说明（5.1.0 / Electron）
 
-> 适用版本：5.0.0 及以后主线。桌面端由 Electron 构建，消息引擎为主进程 CommonJS JS 模块，前端与 Android / 网页端共用同一套 Vue 3 代码与引擎契约。
+> 适用版本：Electron 主线 5.1.0 及以后（5.0.0 是 Tauri 分支的历史版本，仅迁移参考）。桌面端由 Electron 构建，消息引擎为主进程 CommonJS JS 模块，前端与 Android / 网页端共用同一套 Vue 3 代码与引擎契约。
 >
 > 本文描述**现行实现**。阅读时配合源码：主进程入口 `src/main/index.js`、引擎 `src/main/engine/`、桥 `src/preload/index.js` 与 `src/renderer/src/engine/`。
 
@@ -124,6 +124,18 @@ app.whenReady()
 2. 关闭辅助窗口（工具窗、站点通知窗）；
 3. `will-quit`：清空 dev 端口握手文件 → `disposeEngine()`（`flush()` → `stop()` → `dispose()`）→ 清理文件拖出临时目录 → `UserStore.checkpoint()` + `close()`。
 
+### 3.5 站点切换与 chat.forfof.cloud（多后端）
+
+一个安装包可以连多个后端，靠 `settings.apiUrl`（「API 网址」）切换，不需要另外打包：
+
+- **协议子集**：chat.forfof.cloud 实现 OJ 的接口子集即可（`/api/login`、`/api/files`、`/chat/info`、`/chat/chat`、`/chat/users`、`/chat/group`、`/notices`），引擎 `src/main/engine/client.js` 以 `resolveBaseUrl(apiUrl)` 拼接所有请求（带端口则保留端口，无端口且是官方镜像才补 `:8888`），渲染层一律用相对路径。
+- **能力协商**：`/chat/info` 的 `caps`（如 `files`、`users`）决定差异功能是否出现（上传按钮、用户列表），`limit` 决定消息/文件大小上限；OJ 不带 caps 时按空数组处理，行为不变。
+- **数据分区**：`src/main/server-profile.js` 用 `deriveServerIdFromUrl(url, reportedServerId)` 生成分区 id（优先信任后端自报的 `server.id`，否则用 `host_port`），决定 `data-<serverId>.db`、`files-cache/<serverId>/`、工具子目录与商店缓存文件。后端在 `/chat/info` 回报 `server.id` 时，渲染层调用 `syncServerId` → 主进程 `sync-server-id`：写 `setting.serverId` → 关旧 `UserStore` → 按新分区开库 → 重启引擎 → 重载窗口。**同一后端换 http/https 或域名/IP 也会落到不同分区**，这是有意的（宁可多一个空库，也不让两份数据混在一个文件里）。
+- **登录信息分开**：cookie 按 host 存在 Chromium `session` 里（引擎与文件下载共用 `session.defaultSession`），切后端必须重新登录；主题、快捷键等与后端无关的偏好保持全局。
+- **切换时序**：`stopServer()`（等 close）→ `startServer(newPort)`（等 listening）→ `ensureEngineReady()` → `webContents.reload()`，避免重载请求落在旧引擎窗口期白屏。
+- **文件下载登录态**：消息只带 `url` 的附件（chat.forfof.cloud 上传的文件）由主进程 `download-file-from-url` / `open-file-from-url` 用 `session.defaultSession.fetch` 拉取（带 cookie），`cache-file-from-url` 预热缓存供拖出；三者都做私网地址拦截、32MB 上限与扩展名白名单，白名单外的文件只定位不执行。
+- **工具商店**：`toolsStoreBase()` 跟随当前后端，catalog 由各后端自己下发；工具包格式与安装路径不变。
+
 ## 4. 主进程 JS 消息引擎
 
 位置：`src/main/engine/`（CommonJS，11 个模块；构建时由 electron-vite 插件原样拷贝到 `out/main/engine/`，运行时通过 `require` 加载）。提供方：
@@ -223,7 +235,7 @@ const off = window.api.engine.listen('oj-chats', cb)     // 返回退订函数
 
 实现：`invoke` → `ipcRenderer.invoke('engine:rpc', { channel:'rpc', payload:{method,args} })`；主进程统一返回 `{ok:true,data}` / `{ok:false,error}`，preload 展开为 resolve / reject（错误带 `code`，默认 `rpc_failed`）。
 
-> **状态说明**：preload 中还有一组「工具平台 v2」方法（后台工具、更新/导入/提交、工具存储、权限、日志、窗口动作与关闭请求等），当前为 **P0 安全空实现**（返回空值、不发事件）；正式接线在工具平台 v2 后续阶段完成。文档与代码注释均以此为准，不要据此认为功能已上线。
+> **状态说明**：preload 中的「工具平台 v2」方法（后台工具、更新/导入/提交、工具存储、权限、日志、窗口动作与关闭请求）已由 `src/main/tool-platform.js` 实现，preload 只做 IPC 通道转发；工具存储位于 `userData/tool-data/<id>/storage.json`（单键 256KiB、500 键、总量 1MiB），更新/提交走官网 API。
 
 另外 preload 暴露 `window.__7FA4_ELECTRON__ = true`，供渲染层判断运行环境。
 
@@ -286,26 +298,28 @@ handleMainIpc(channel, handler)              // 等价于 targets: 'main'
 ### 8.1 包格式与清单
 
 - 工具源码位于 `tools/<id>/`，`tool.json` 描述 `id / name / desc / version / minAppVersion / entry / icon`；
-- 构建产物 `dist-tools/<id>/<version>/`（`config/tools.vite.config.mjs`，`base:'./'`、`assetsInlineLimit:0`、单入口）；
+- 构建产物 `dist-tools/<id>/<version>/`（`config/tools.vite.config.mjs`，`base:'./'`、`assetsInlineLimit:0`、单入口），供本地安装与联调；
+- 商店提交包 `dist-tools/packages/<id>-<version>.zip`（包内带 `manifest.json`，`files` 含相对路径、`size`、`sha256`），由 `scripts/tools/build-tools.mjs` 生成；
 - 清单 `dist-tools/tools.json` 由 `scripts/tools/build-tools.mjs` 生成，包含每个工具每个文件的 `size` 与 `sha256`；
 - 对外协议见 [docs/tools/工具开发协议.md](tools/工具开发协议.md)（ZIP 包、`manifest.json` Schema、权限、`tool:init` 握手、RPC 与事件目录）。
 
 ### 8.2 发布链路
 
 ```text
-tools/<id>/           ──build-tools──▶  dist-tools/<id>/<version>/
-tools/shared/  ──▶ 构建时抽成公共依赖                        │
-                                                             ▼
-                                     dist-tools/tools.json（含 sha256 清单）
-                                                             │
-                                        publish-tools  ──▶   GitLab 项目 886
-                                     Generic Package TOOLS/latest（扁平文件名）
-                                                             │
-                  客户端 tools-fetch-manifest / tools-install ─┘
+tools/<id>/           ──build-tools──▶  dist-tools/<id>/<version>/（本地安装）
+tools/shared/  ──▶ 构建时抽成公共依赖          │
+                                              ▼
+                    dist-tools/packages/<id>-<version>.zip（商店包，含 manifest.json）
+                                              │
+                     author token ──▶  POST /api/tools/submit（raw zip，审核后上架）
+                                              ▼
+                    GET /api/tools/catalog   ──▶  客户端取目录/详情，下载 zip 安装
+                    GET /api/tools/:id                （GET /api/tools/:id/download 流式下发）
 ```
 
-- CI：`Build & Publish Tools` 工作流在 `tools/**` 等路径变化时自动构建并发布；发布采用「上传优先」——先传全部工具文件，`tools.json` 最后上传作为清单切换开关，再清理旧条目，保证中途失败时线上仍是完整的旧版本；
-- 该 GitLab 实例的 Generic Package 不支持嵌套路径文件名，包内文件使用扁平名（相对路径中的 `/` 替换为 `__`，如 `calculator__1.1.1__index.html`），发布脚本与客户端使用同一映射规则；
+- 构建：`npm run build:tools` 生成所有商店 zip 与 `dist-tools/tools.json`；`npm run publish:tools` 仅为兼容旧习惯的历史脚本，只打印待提交包与提交流程，不再上传任何文件；
+- 商店服务端为站点进程（`site/tools-store.js`）：开发者先用 `POST /api/tools/dev/token` 换取令牌（生产可关闭），再 `POST /api/tools/submit` 提交 zip（raw / multipart / base64 均可）；新工具进入待审队列，同作者版本升级可直接发布；审核通过后由 `GET /api/tools/catalog` 暴露目录、`GET /api/tools/:id` 给出详情、`GET /api/tools/:id/download` 下发 zip；上架包由服务端按包内文件重新计算 `size` / `sha256` 并写回清单，客户端安装时逐文件校验；
+- 该链路与 Tauri 时代（5.0.0）的 GitLab 扁平文件名包完全解耦：不再上传 `calculator__1.1.1__index.html` 这类扁平名，也不再由应用 CI 发布工具；
 - 本地开发用 `npm run tools:local`（构建 + 安装到本机 `userData/tools/`）。
 
 ### 8.3 安装与本地布局
@@ -386,7 +400,7 @@ kv(key, value)                             -- 全局键值（引擎基线、seq�
 `npm test` 串联上述检查。CI：
 
 - `.github/workflows/release.yml`：tag `v*` 或手动触发 → 版本与 CHANGELOG 前置校验 → `npm test` 门禁 → Windows（x64/arm64）、Linux、macOS 并行打包 → GitHub Releases（全历史）+ GitLab `latest/`（仅最新）；
-- `.github/workflows/tools.yml`：`tools/**` 变化 → 构建全部工具 → 上传优先发布到 GitLab `TOOLS/latest`。
+- 工具包不在应用 CI 中发布：由开发者本机 `npm run build:tools` 打出商店 zip，再取令牌提交到站点工具商店 `POST /api/tools/submit`，审核通过后客户端从 `GET /api/tools/catalog` 获取目录。
 
 ## 14. 数据目录
 
@@ -408,7 +422,7 @@ kv(key, value)                             -- 全局键值（引擎基线、seq�
 
 ## 15. 已知限制
 
-- 工具平台 v2（后台工具、工具存储、权限、导入/提交/上架、工具更新）尚未接线，preload 为 P0 空实现；当前可用的是「清单 + 安装/更新/卸载 + `tool://` + 独立工具窗」；
+- 工具平台 v2 已接线（`src/main/tool-platform.js`）：工具存储（单键 256KiB、500 键、总量 1MiB）、单工具/批量更新、本地 zip 导入、提交审核与投稿列表、权限授予、窗口标题/未保存状态与关闭确认、工具日志（环形缓冲 + 限速）；后台工具（keepAlive）在 Electron 端暂为空实现；
 - 网页版为轻客户端：不持久化聊天记录、不保存密码、不支持工具商店与自动更新；
 - 本地数据加密密钥随客户端分发，属混淆级防护，不能替代系统级磁盘加密；
 - 主进程入口为单文件 `index.js`（按区块组织），后续重构为多模块时需同步更新本文与 `docs/PROJECT-GUIDE.md`；
@@ -427,6 +441,7 @@ kv(key, value)                             -- 全局键值（引擎基线、seq�
 | `src/renderer/src/engine/apply.js` | 引擎事件与 RPC 结果的统一落 store 层 |
 | `src/renderer/src/engine/web-engine.js` | 浏览器内的同契约引擎 |
 | `config/electron.vite.config.js` | electron-vite 三端构建配置与 dev 代理 |
-| `scripts/tools/build-tools.mjs` / `publish-tools.mjs` | 工具构建与发布 |
-| `.github/workflows/release.yml` / `tools.yml` | 发布与工具发布流水线 |
+| `scripts/tools/build-tools.mjs` | 工具构建（目录 + 商店 zip `dist-tools/packages/<id>-<version>.zip`） |
+| `scripts/tools/publish-tools.mjs` | 历史兼容脚本：只打印待提交 zip 与站点提交流程（真实提交 `POST /api/tools/submit`） |
+| `.github/workflows/release.yml` | 应用发布流水线（工具包不走应用 CI，由作者提交到站点商店） |
 | `docs/tools/工具开发协议.md` | 工具扩展开放协议规范 |

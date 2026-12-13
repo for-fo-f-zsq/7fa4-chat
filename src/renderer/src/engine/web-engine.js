@@ -19,7 +19,7 @@ const FAILED_POLL_MS = 10000
 const DEFAULT_TIME_LIMIT = 2400
 const INFO_INTERVAL_MS = 60000
 const TOKEN_INTERVAL_MS = 15000
-const NOTICES_INTERVAL_MS = 60000
+const NOTICES_EVERY_ROUNDS = 2
 const DEFAULT_TAKE = 10
 const PAGE_TAKE = 100
 const MAX_PAGES = 200
@@ -84,15 +84,19 @@ function failResult(message, code) {
  * @param {Function} [options.setTimeoutImpl]
  * @param {Function} [options.clearTimeoutImpl]
  * @param {string} [options.baseUrl] 同源部署时留空；单测可传 'http://oj.test'
+ * @param {Function} [options.getBaseUrl] 动态返回 baseUrl（如 Android 切换服务器）
  * @param {string} [options.scope] `/chat/target-times` 的 scope 参数（与旧网页版一致，可留空）
+ * @param {boolean} [options.fullCrawl] 为 true 时启用桌面端全量首爬（3 类 take=100）并轮询全部会话
  */
 export function createWebEngine(options = {}) {
   const fetchImpl = options.fetchImpl || ((url, init) => fetch(url, init))
   const now = options.now || nowDefault
   const setTimeoutImpl = options.setTimeoutImpl || ((fn, delay) => setTimeout(fn, delay))
   const clearTimeoutImpl = options.clearTimeoutImpl || ((id) => clearTimeout(id))
-  const baseUrl = String(options.baseUrl || '').replace(/\/+$/, '')
+  const staticBaseUrl = String(options.baseUrl || '').replace(/\/+$/, '')
+  const getBaseUrl = typeof options.getBaseUrl === 'function' ? options.getBaseUrl : null
   const scope = options.scope || ''
+  const fullCrawl = !!options.fullCrawl
 
   const state = {
     running: false,
@@ -131,7 +135,8 @@ export function createWebEngine(options = {}) {
   let tickPromise = Promise.resolve()
 
   function apiUrl(path) {
-    return `${baseUrl}${path}`
+    const base = getBaseUrl ? String(getBaseUrl() || '').replace(/\/+$/, '') : staticBaseUrl
+    return `${base}${path}`
   }
 
   function emit(name, payload) {
@@ -438,12 +443,33 @@ export function createWebEngine(options = {}) {
     return changed
   }
 
+  function takeNewChats(list) {
+    const fresh = []
+    for (const chat of list || []) {
+      const id = chat && chat.id
+      if (id != null) {
+        if (state.delivered.has(id)) continue
+        state.delivered.add(id)
+      }
+      fresh.push(chat)
+    }
+    return fresh
+  }
+
   async function pullTarget(kindName, id, sec) {
     const kindParam = kindName === 'group' ? 'group' : 'user'
     const kinds = kindParam === 'group' ? ['group'] : ['user', 'send_user']
     const combined = []
     for (const k of kinds) {
-      const r = await collectMessages({ kindParam: k, cid: id, endMs: Math.max(0, sec) * 1000, take: WEB_PULL_TAKE, allowPage: true, maxPages: WEB_PULL_MAX_PAGES, nextTake: WEB_PULL_TAKE })
+      const r = await collectMessages({
+        kindParam: k,
+        cid: id,
+        endMs: Math.max(0, sec) * 1000,
+        take: WEB_PULL_TAKE,
+        allowPage: true,
+        maxPages: fullCrawl ? MAX_PAGES : WEB_PULL_MAX_PAGES,
+        nextTake: fullCrawl ? PAGE_TAKE : WEB_PULL_TAKE,
+      })
       if (r.error) return r.error
       combined.push(...r.chats)
     }
@@ -475,7 +501,7 @@ export function createWebEngine(options = {}) {
       const kindName = change.kind
       const active = state.active
       const isActive = !!active && active.kind === kindName && Number(active.id) === Number(change.id)
-      if (!isActive) {
+      if (!fullCrawl && !isActive) {
         // 非当前会话：只推进时间基线并通知前端排序，不拉消息（旧网页版行为）。
         state.lastSendTimes[kindName][change.id] = change.sec
         times.push({ kind: kindName === 'group' ? 'group' : 'user', id: change.id, sec: change.sec })
@@ -523,6 +549,58 @@ export function createWebEngine(options = {}) {
       noteSessionInvalid(times.message)
     } else {
       noteNetworkError(times.message)
+    }
+
+    if (fullCrawl) {
+      let allOk = true
+      const crawlKinds = [
+        ['user', 'user'],
+        ['send_user', 'user'],
+        ['group', 'group'],
+      ]
+      for (const [chatKind, eventKind] of crawlKinds) {
+        const r = await collectMessages({
+          kindParam: chatKind,
+          cid: null,
+          endMs: now(),
+          take: INITIAL_TAKE,
+          allowPage: true,
+          onPage(list) {
+            const fresh = takeNewChats(list)
+            if (!fresh.length) return
+            state.initialFetchCount += fresh.length
+            emit('oj-chats', {
+              seq: ++state.seq,
+              kind: eventKind,
+              id: 0,
+              chats: fresh,
+              page: 'new',
+              initial: true,
+              totalFetched: state.initialFetchCount,
+            })
+          },
+        })
+        if (r.error) {
+          if (r.error.code === 'session_invalid') {
+            noteSessionInvalid(r.error.message)
+            state.pendingInitial = true
+            state.initialDone = false
+            emit('oj-initial-done', { ok: false, totalFetched: state.initialFetchCount })
+            return
+          }
+          allOk = false
+          noteNetworkError(r.error.message)
+        }
+      }
+      if (!allOk) {
+        state.lastSendTimes = { user: {}, group: {} }
+        state.sameSecond = { user: {}, group: {} }
+      }
+      state.lastInfoAt = state.lastInfoAt == null ? now() : state.lastInfoAt
+      state.initialDone = true
+      state.pendingInitial = false
+      emit('oj-initial-done', { ok: allOk, totalFetched: state.initialFetchCount })
+      return
     }
 
     // 网页版首屏不拉任何消息：只建 target-times 基线，并把各会话 lastSendTime 推给前端用于列表排序。
@@ -620,7 +698,7 @@ export function createWebEngine(options = {}) {
     if (state.failCount < FAIL_COUNT_THRESHOLD && isDue(state.lastTokenAt, TOKEN_INTERVAL_MS, now())) {
       await refreshTokenQuiet()
     }
-    if (state.failCount < FAIL_COUNT_THRESHOLD && isDue(state.lastNoticesAt, NOTICES_INTERVAL_MS, now())) {
+    if (state.failCount < FAIL_COUNT_THRESHOLD && state.round % NOTICES_EVERY_ROUNDS === 1) {
       await refreshNoticesQuiet()
     }
   }
@@ -848,8 +926,15 @@ export function createWebEngine(options = {}) {
     })
     if (!result.ok) return handleFailure(result)
     const data = result.data || {}
-    if (data.success === false) return failResult(data.message || '发送失败', 'bad_response')
-    const chats = Array.isArray(data.chats) ? data.chats : []
+    if (data.success === false) {
+      const serverMsg = data.message
+        || (data.err && typeof data.err === 'object' ? data.err.message : (typeof data.err === 'string' ? data.err : ''))
+        || (data.error && typeof data.error === 'object' ? data.error.message : (typeof data.error === 'string' ? data.error : ''))
+        || data.error_message
+        || data.msg
+      return failResult(serverMsg || '发送失败', 'bad_response')
+    }
+    const chats = Array.isArray(data.chats) ? data.chats : data.chat ? [data.chat] : []
     const token = tokenFromResponse(data)
     if (chats.length) {
       emit('oj-chats', {

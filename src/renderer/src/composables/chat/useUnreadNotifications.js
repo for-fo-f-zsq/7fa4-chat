@@ -1,8 +1,10 @@
+import { watch } from 'vue'
 import { store } from '../../store.js'
 import { parseMsgContent } from '../../utils/format.js'
 import { getMessagePlainText } from '../../utils/message.js'
 import {
   getConvoKey,
+  isInDnd,
   shouldNotifyDetailed,
   getNotifContent,
   buildNotificationPayload,
@@ -12,6 +14,11 @@ import { getUsername, isUserHiddenBySetting } from '../../utils/users.js'
 
 // 同一会话 4 秒内只弹一次，其余消息只累加计数，弹窗里以「(+N)」体现。
 const NOTIF_COOLDOWN_MS = 4000
+const DEFERRED_MAX = 30
+const DND_CHECK_INTERVAL_MS = 15000
+// 免打扰结束后补弹时逐条间隔发送，避免一次涌出几十条系统通知。
+const DEFERRED_REPLAY_GAP_MS = 250
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
  * 未读计数、系统托盘角标、全部已读、免打扰/隐藏会话及多通道消息提醒。
@@ -20,6 +27,7 @@ const NOTIF_COOLDOWN_MS = 4000
 export function useUnreadNotifications({ saveAll, getSetting } = {}) {
   const notifCooldown = {}
   const notifPendingCount = {}
+  const deferredNotifs = []
   // 托盘/Dock 角标是跨进程 RPC（桌面壳：setBadgeCount → 主进程 → 系统），
   // 而 updateBadgeCount 会在每次 fetchMessages 之后被调用（一轮同步里好几次）。
   // 记住上一次真正下发的数字：没变就不再打穿进程边界，也不再重复置 0。
@@ -33,13 +41,14 @@ export function useUnreadNotifications({ saveAll, getSetting } = {}) {
     return uid == null ? 'anon|' : String(uid) + '|'
   }
 
-  /** 账号变化时清空上一账号的冷却与聚合计数 */
+  /** 账号变化时清空上一账号的冷却、聚合计数与延后队列 */
   function syncNotifOwner() {
     const uid = store.self?.uid ?? null
     if (uid === notifOwnerUid) return
     notifOwnerUid = uid
     for (const k of Object.keys(notifPendingCount)) delete notifPendingCount[k]
     for (const k of Object.keys(notifCooldown)) delete notifCooldown[k]
+    deferredNotifs.length = 0
   }
 
   // getSetting 未接入时退回 store.setting（useChatLifecycle 会同步一份），再退回 {}。
@@ -47,6 +56,87 @@ export function useUnreadNotifications({ saveAll, getSetting } = {}) {
     const s = typeof getSetting === 'function' ? getSetting() : null
     return s || store.setting || {}
   }
+
+  let lastInDnd = isInDnd(currentSetting())
+
+  function enqueueDeferredNotif(entry) {
+    const idx = deferredNotifs.findIndex((item) => item.convoKey === entry.convoKey)
+    if (idx >= 0) {
+      const prev = deferredNotifs[idx]
+      deferredNotifs[idx] = {
+        ...entry,
+        count: prev.count + 1,
+        mention: prev.mention || entry.mention,
+      }
+      return
+    }
+    if (deferredNotifs.length >= DEFERRED_MAX) {
+      deferredNotifs.shift()
+    }
+    deferredNotifs.push({ ...entry, count: 1 })
+  }
+
+  async function flushDeferredNotifications(setting) {
+    if (deferredNotifs.length === 0) return 0
+    const s = setting || currentSetting()
+    const batch = deferredNotifs.splice(0, deferredNotifs.length)
+    let hasMention = false
+
+    for (const item of batch) {
+      if (item.mention) hasMention = true
+      if (s.notifDesktop !== false && window.api?.notify) {
+        const content = getNotifContent(item.raw, s)
+        const contentWithCount = item.count > 1 ? `${content} (+${item.count - 1})` : content
+        const body =
+          item.chatType === 'group' && !s.notifPrivacy
+            ? `${item.senderName}：${contentWithCount}`
+            : contentWithCount
+        const payload = buildNotificationPayload({
+          chatType: item.chatType,
+          targetId: item.targetId,
+          title: item.title,
+          subtitle: item.subtitle,
+          body,
+          mention: item.mention,
+          count: item.count,
+          setting: s,
+          timestamp: item.timestamp,
+        })
+        try {
+          await window.api.notify({ ...payload, silent: true })
+        } catch {}
+        await sleep(DEFERRED_REPLAY_GAP_MS)
+      }
+    }
+
+    if (s.notifSound !== false) {
+      playNotificationSound(hasMention ? 'mention' : 'default', s.notifSoundVolume ?? 60)
+    }
+    return batch.length
+  }
+
+  function checkDndTransition(setting, now = new Date()) {
+    const s = setting || currentSetting()
+    const nowInDnd = isInDnd(s, now)
+    const released = lastInDnd && !nowInDnd
+    lastInDnd = nowInDnd
+    if (released && deferredNotifs.length > 0) {
+      flushDeferredNotifications(s)
+    }
+    return released
+  }
+
+  if (typeof window !== 'undefined') {
+    const dndTimer = setInterval(() => checkDndTransition(), DND_CHECK_INTERVAL_MS)
+    if (dndTimer && typeof dndTimer.unref === 'function') dndTimer.unref()
+  }
+  watch(
+    () => [
+      store.setting?.dndEnabled,
+      store.setting?.dndClassSchedule,
+    ],
+    () => checkDndTransition(),
+  )
 
   function updateBadgeCount(force = false) {
     const enabled = currentSetting().notifBadge !== false
@@ -183,6 +273,24 @@ export function useUnreadNotifications({ saveAll, getSetting } = {}) {
       // 2. 统一闸门：会话免打扰 / 全局 DND / 仅提醒提及我的
       const policy = shouldNotifyDetailed(chatType, targetId, s, { mention, chatType })
       if (!policy.ok) {
+        if (policy.reason === 'dnd' && !isCurrentPage) {
+          lastInDnd = true
+          const raw = getMessagePlainText(msgContent)
+          const senderName = getUsername(senderId, store.users)
+          const title = chatType === 'group' ? store.groups?.[targetId]?.name || '群聊' : senderName || '新消息'
+          const subtitle = chatType === 'group' ? senderName : ''
+          enqueueDeferredNotif({
+            convoKey,
+            chatType,
+            targetId,
+            title,
+            subtitle,
+            raw,
+            senderName,
+            mention,
+            timestamp: Date.now(),
+          })
+        }
         notifPendingCount[convoKey] = 0
         return
       }
@@ -234,7 +342,7 @@ export function useUnreadNotifications({ saveAll, getSetting } = {}) {
           else {
             // 主进程/白名单可能在 resolve 里返回 { success:false }，web-api 则直接返回布尔 false：
             // 两者都算没发出去，不能清聚合计数，否则被闸门拒掉的提醒会让「(+N)」凭空消失。
-            const res = await window.api.notify(payload)
+            const res = await window.api.notify({ ...payload, silent: true })
             ok = res !== false && res?.success !== false
           }
         } catch {
@@ -259,5 +367,8 @@ export function useUnreadNotifications({ saveAll, getSetting } = {}) {
     toggleRead,
     clearPendingNotifications,
     notifyIncomingMessage,
+    flushDeferredNotifications,
+    checkDndTransition,
+    getDeferredCount: () => deferredNotifs.length,
   }
 }

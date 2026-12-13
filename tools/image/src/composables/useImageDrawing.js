@@ -248,11 +248,28 @@ export function useImageDrawing({
     render()
   }
 
+  function cancelDrawing() {
+    if (!isDrawing.value) return
+    isDrawing.value = false
+    const editCtx = getEditCtx()
+    if (editCtx) {
+      if (activeStrokeSnapshot) {
+        editCtx.putImageData(activeStrokeSnapshot, 0, 0)
+      }
+      editCtx.globalCompositeOperation = 'source-over'
+    }
+    activeStrokeSnapshot = null
+    mosaicSource = null
+    mosaicVisitedBlocks.clear()
+    render()
+  }
+
   return {
     isDrawing,
     startDrawing,
     continueDrawing,
     stopDrawing,
+    cancelDrawing,
     drawArrow
   }
 }

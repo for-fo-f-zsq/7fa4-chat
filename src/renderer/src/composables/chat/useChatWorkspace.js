@@ -87,6 +87,17 @@ export function useChatWorkspace({
     onExitMultiSelect: () => messageListRef.value?.exitMultiSelect(),
     onOpenTool: nav.onOpenTool,
     openToolsPage: () => nav.switchPage('tools'),
+    onLoadOlderImages: async () => {
+      if (typeof nav.onMessageAreaScrollToTop !== 'function') return { loaded: 0, exhausted: true }
+      // 传「插入前消息区总高」作为翻页锚点，避免缺失 height 时 target=NaN 把消息区滚到顶。
+      const areaEl = messageListRef.value?.messageAreaEl
+        || messageListRef.value?.$el?.querySelector?.('.message-area')
+        || document.querySelector('.message-area')
+      const height = areaEl && Number.isFinite(areaEl.scrollHeight) ? areaEl.scrollHeight : undefined
+      // 必须 await：等更早消息真正入内存/进 DOM 后，灯箱才能重建 gallery 判定是否真的到最早。
+      return await nav.onMessageAreaScrollToTop(height, false)
+    },
+    getMessageAreaEl: () => messageListRef.value?.messageAreaEl || document.querySelector('.message-area'),
   })
   chatActions.forwardModalRef.value = { focus: () => modalHostRef.value?.focusForward?.() }
 

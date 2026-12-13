@@ -47,20 +47,20 @@ const currentFuncs = computed(() => CATEGORY_FUNCS[activeCategory.value] || [])
   background: var(--surface-1);
   border: var(--border-width) solid var(--line-hairline);
   border-radius: var(--radius-xl);
-  padding: var(--space-2) var(--space-3) var(--space-3);
+  padding: 8px 12px 10px;
   box-shadow: var(--elev-1);
   flex-shrink: 0;
 }
 
 .calc-func-tabs :deep(.ui-tabs__list) {
-  margin-bottom: var(--space-2);
+  margin-bottom: 8px;
   border-bottom: 0;
 }
 
 .calc-func-grid {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: var(--space-2);
+  gap: 6px;
 }
 
 .calc-func-grid.narrow {

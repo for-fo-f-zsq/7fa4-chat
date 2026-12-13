@@ -3,6 +3,7 @@ import { store } from '../../store.js'
 import { applyChatToStore, sendChatMessage } from '../../utils/chatSync.js'
 import { compressImage, compressBase64Image } from '../../utils/media.js'
 import { makeVoteContent } from '../../utils/poll.js'
+import { hasUserReacted, makeReactionContent, resolveQqface } from '../../utils/reaction.js'
 import { copyMsgContent, downloadMsgContent } from '../../utils/message.js'
 import { showToast } from '../useToast.js'
 import { engineImageProxy, isEngineMode } from '../../engine/bridge.js'
@@ -39,6 +40,8 @@ export function useChatActions({
   onExitMultiSelect,
   onOpenTool,
   openToolsPage,
+  onLoadOlderImages,
+  getMessageAreaEl,
 }) {
   const forwardModalVisible = ref(false)
   const forwardMsgContent = ref('')
@@ -257,6 +260,36 @@ export function useChatActions({
     if (f2) f2.sending = false
   }
 
+  async function onReact({ msg, emoji }) {
+    if (!msg || msg.id == null) return
+    const face = resolveQqface(emoji)
+    if (!face) return
+    const selfUid = store.self && store.self.uid
+    if (hasUserReacted(msg.reactions, face.code, selfUid)) return
+    const content = makeReactionContent(msg.id, face.code)
+    if (!content) return
+    const { pageType, pageId } = getPage()
+    const msgObj = JSON.parse(content)
+    try {
+      const r = await sendChatMessage({ type: pageType, targetId: pageId, msgObj })
+      if (r.success) {
+        setFooterError('')
+        const { tokenInfo, free } = applyChatToStore(r, pageType, pageId)
+        applyTokenInfo(tokenInfo)
+        const chat = r.chat || {}
+        recordOwnVote({
+          id: chat.id ?? `react_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          send_time: Number(chat.send_time) || Math.floor(Date.now() / 1000),
+          free,
+        })
+      } else {
+        setFooterError(r.err?.message || '扣表情失败')
+      }
+    } catch {
+      setFooterError('扣表情失败')
+    }
+  }
+
   activeToolImageHandler = onImageToolSend
   if (getCurrentInstance()) {
     onUnmounted(() => {
@@ -291,18 +324,100 @@ export function useChatActions({
     previewData.show = true
   }
 
-  function onPreviewStep(delta) {
+  let loadingOlderForPreview = false
+  const PREVIEW_OLDER_TIMEOUT_MS = 8000
+  const PREVIEW_OLDER_DEADLINE_MS = 20000
+  const PREVIEW_OLDER_MAX_ATTEMPTS = 8
+
+  function collectPreviewGallery() {
+    const candidate = typeof getMessageAreaEl === 'function' ? getMessageAreaEl() : null
+    const root = candidate && typeof candidate.querySelectorAll === 'function'
+      ? candidate
+      : document.querySelector('.message-area')
+    const els = root && typeof root.querySelectorAll === 'function' ? Array.from(root.querySelectorAll('.chat-image')) : []
+    if (!els.length) return []
+    return els.map((el) => ({
+      type: 'image',
+      title: '图片',
+      src: el.src,
+      mediaData: el.src.startsWith('blob:') ? '' : (el.dataset?.media || ''),
+      mediaMime: el.dataset?.mime || '',
+    }))
+  }
+
+  /** 单次加载更早消息；IPC 悬挂时超时返回，避免灯箱永远停在「加载中」。 */
+  async function loadOlderImagesOnce() {
+    let timer = null
+    try {
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ loaded: 0, exhausted: false, timeout: true }), PREVIEW_OLDER_TIMEOUT_MS)
+      })
+      const r = await Promise.race([Promise.resolve(onLoadOlderImages()), timeout])
+      return r && typeof r === 'object' ? r : { loaded: 0, exhausted: false }
+    } catch {
+      return { loaded: 0, exhausted: false }
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  async function onPreviewStep(delta) {
     const list = previewData.gallery
-    if (!Array.isArray(list) || list.length <= 1) return
+    if (!Array.isArray(list) || list.length === 0) return
     const nextIdx = previewData.galleryIndex + delta
-    if (nextIdx < 0 || nextIdx >= list.length) return
-    const item = list[nextIdx]
-    if (!item) return
-    previewData.galleryIndex = nextIdx
-    previewData.title = item.title || '图片'
-    previewData.src = item.src || ''
-    previewData.mediaData = item.mediaData || ''
-    previewData.mediaMime = item.mediaMime || ''
+    if (nextIdx >= 0) {
+      if (nextIdx >= list.length) return
+      const item = list[nextIdx]
+      if (!item) return
+      previewData.galleryIndex = nextIdx
+      previewData.title = item.title || '图片'
+      previewData.src = item.src || ''
+      previewData.mediaData = item.mediaData || ''
+      previewData.mediaMime = item.mediaMime || ''
+      return
+    }
+    // 已经是 gallery 第一张：加载更早消息，等它们真正进内存/进 DOM 后再重建 gallery 判定是否到最早。
+    if (typeof onLoadOlderImages !== 'function' || loadingOlderForPreview) return
+    loadingOlderForPreview = true
+    try {
+      // 基线取「当前 DOM 里实际渲染的缩略图数」，与下面 nextGallery 的来源保持一致；
+      // 传入的 gallery 可能来自 store 全量（含尚未渲染进 DOM 的图片），直接用会误判「没有新增」。
+      const baseLen = collectPreviewGallery().length || list.length
+      const curSrc = previewData.src
+      const curData = previewData.mediaData
+      const deadline = Date.now() + PREVIEW_OLDER_DEADLINE_MS
+      let last = { loaded: 0, exhausted: false }
+      let nextGallery = null
+      let curIdx = -1
+      for (let attempt = 0; attempt < PREVIEW_OLDER_MAX_ATTEMPTS && Date.now() < deadline; attempt++) {
+        last = await loadOlderImagesOnce()
+        if (!previewData.show) return // 用户已关闭灯箱
+        await nextTick()
+        nextGallery = collectPreviewGallery()
+        if (!nextGallery.length) break
+        curIdx = nextGallery.findIndex((item) => item.src === curSrc || (curData && item.mediaData === curData))
+        if (curIdx < 0) curIdx = Math.max(0, nextGallery.length - baseLen)
+        if (last.exhausted) break
+        // 有更早图片进 DOM 且当前图已不在第一张 → 可以左移；否则继续加载（这一页可能没有图片）
+        if (nextGallery.length > baseLen && curIdx > 0) break
+      }
+      if (!nextGallery || !nextGallery.length || curIdx < 0) return
+      previewData.gallery = nextGallery
+      if (curIdx > 0) {
+        const target = nextGallery[curIdx - 1]
+        previewData.galleryIndex = curIdx - 1
+        previewData.title = target.title || '图片'
+        previewData.src = target.src || ''
+        previewData.mediaData = target.mediaData || ''
+        previewData.mediaMime = target.mediaMime || ''
+        return
+      }
+      previewData.galleryIndex = 0
+      // 只有确认「本地库与引擎都没有更早历史」才提示到最早；超时/仍有隐藏历史时不能误报
+      if (last.exhausted) showToast('已到最早的图片', 'info')
+    } finally {
+      loadingOlderForPreview = false
+    }
   }
 
   function onPreviewCopy() {
@@ -444,6 +559,7 @@ export function useChatActions({
     onDropFile,
     sendPat,
     onPollVote,
+    onReact,
     batchForward,
     onOpenPreview,
     onPreviewStep,

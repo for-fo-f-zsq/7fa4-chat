@@ -706,3 +706,177 @@
 .multi-select-bar .msb-btn {
   flex: none;
 }
+
+.msg-row .bubble-content .audio-msg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 4px;
+  min-height: 22px;
+  cursor: pointer;
+  user-select: none;
+  color: inherit;
+}
+
+.msg-row.right .bubble-content .audio-msg {
+  flex-direction: row-reverse;
+}
+
+.msg-row .bubble-content .audio-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+
+.msg-row .bubble-content .audio-wave i {
+  display: block;
+  width: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.78;
+}
+
+.msg-row .bubble-content .audio-wave i:nth-child(1) { height: 7px; }
+.msg-row .bubble-content .audio-wave i:nth-child(2) { height: 14px; }
+.msg-row .bubble-content .audio-wave i:nth-child(3) { height: 10px; }
+
+.msg-row .bubble-content .audio-msg.is-playing .audio-wave i {
+  opacity: 1;
+  animation: audio-wave-bounce 0.85s ease-in-out infinite;
+}
+
+.msg-row .bubble-content .audio-msg.is-playing .audio-wave i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.msg-row .bubble-content .audio-msg.is-playing .audio-wave i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes audio-wave-bounce {
+  0%, 100% { transform: scaleY(0.5); }
+  50% { transform: scaleY(1.1); }
+}
+
+.msg-row .bubble-content .audio-msg-dur {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+  flex-shrink: 0;
+}
+
+.msg-row .bubble-content .audio-msg-unread {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex-shrink: 0;
+  margin-left: 2px;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.18);
+}
+
+.msg-row .bubble-content .audio-msg:not(.is-unheard) .audio-msg-unread {
+  display: none;
+}
+
+/* 扣表情（Reaction）快捷栏与气泡下方胶囊 */
+.msg-react-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+}
+
+.msg-react-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  padding: 4px 6px 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.06));
+}
+
+.msg-react-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-secondary, #64748b);
+  transition: background-color 0.12s ease, transform 0.12s ease;
+}
+
+.msg-react-btn:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.06));
+  transform: scale(1.12);
+}
+
+.msg-react-btn img.qqface {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.msg-react-more.is-open {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.08));
+}
+
+.msg-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.bubble-wrap-self .msg-reactions {
+  justify-content: flex-end;
+}
+
+.msg-reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.1));
+  border-radius: 999px;
+  background: var(--surface-elevated, #ffffff);
+  color: var(--text-secondary, #475569);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.msg-reaction-pill:hover:not(:disabled) {
+  background: var(--bg-hover, rgba(59, 130, 246, 0.08));
+  border-color: var(--accent, #3b82f6);
+}
+
+.msg-reaction-pill.is-reacted {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: var(--accent, #2563eb);
+  cursor: default;
+}
+
+.msg-reaction-pill img.qqface {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.msg-reaction-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}

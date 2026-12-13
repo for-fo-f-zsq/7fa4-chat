@@ -8,7 +8,7 @@ import vue from '@vitejs/plugin-vue';
 const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
 
 const DEV_PORT_FILE = resolve(tmpdir(), '7fa4-chat-dev-port');
-const API_PREFIXES = ['/api', '/chat', '/image-proxy', '/user', '/ranklist', '/notices', '/notice'];
+const API_PREFIXES = ['/api', '/logout', '/chat', '/image-proxy', '/user', '/ranklist', '/notices', '/notice'];
 // 主进程端口不固定（1145 可能被别人的进程长期占用），只能每次请求读它写的握手文件
 function readDevPort() {
   try {
@@ -45,7 +45,7 @@ const devApiProxyPlugin = () => ({
 
 // 主进程使用 CJS require('./storage') / require('./tool-windows')，vite 不会打包相对 CJS 依赖，
 // 该插件在构建产物中原样输出这些文件，保证运行时 require 可解析（新增主进程 CJS 模块要加到这里）。
-const MAIN_CJS_MODULES = ['storage.js', 'tool-windows.js'];
+const MAIN_CJS_MODULES = ['storage.js', 'tool-windows.js', 'tool-platform.js', 'server-profile.js'];
 const copyStoragePlugin = () => ({
   name: 'copy-storage-file',
   generateBundle() {

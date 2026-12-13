@@ -81,6 +81,8 @@ const updateStatusText = computed(() => {
       return `v${updateInfo.value?.version || ''} 已就绪`
     case 'error':
       return `更新失败: ${updateError.value}`
+    case 'not-packaged':
+      return '开发模式不检查更新'
     default:
       return '未知'
   }
@@ -92,6 +94,7 @@ const STATUS_ICONS = {
   downloading: 'fas fa-download',
   downloaded: 'fas fa-check-circle',
   'not-available': 'fas fa-check-circle',
+  'not-packaged': 'fas fa-info-circle',
   error: 'fas fa-times-circle',
 }
 

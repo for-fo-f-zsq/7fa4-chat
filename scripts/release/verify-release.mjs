@@ -3,16 +3,18 @@
  * scripts/release/verify-release.mjs —— 发布后只读收尾校验与 GitHub Actions Step Summary 输出。
  *
  * 校验项（只读告警，不破坏已完成发布）：
- *   1. GitLab TOOLS/latest/tools.json 与本地 tools/*\/tool.json 版本核对；
- *   2. 官网 /api/downloads（带 30s 缓存等待窗口）、/api/changelog、/api/status 在线检查；
+ *   1. 站点工具商店目录 /api/tools/catalog 与本地 tools/*\/tool.json 版本核对；
+ *   2. 官网 /api/downloads（带 30s 缓存等待窗口，并断言 windows/macos/linux/android
+ *      各平台至少一条下载项）、/api/changelog、/api/status 在线检查；
  *   3. 写入 $GITHUB_STEP_SUMMARY（安装包大小汇总 + 校验状态）。
  */
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const TOOLS_MANIFEST_URL = process.env.GITLAB_TOOLS_MANIFEST
-  || 'https://jx.7fa4.cn:9080/api/v4/projects/886/packages/generic/TOOLS/latest/tools.json';
 const SITE_BASE = (process.env.SITE_BASE || 'https://jx.7fa4.cn:8888/7fa4-chat').replace(/\/+$/, '');
+const TOOLS_CATALOG_URL = process.env.SITE_TOOLS_CATALOG || `${SITE_BASE}/api/tools/catalog`;
+// 下载区必须覆盖的平台：任一平台缺失都说明站点映射或发布产物有问题
+const REQUIRED_PLATFORMS = ['windows', 'macos', 'linux', 'android'];
 const VERSION = String(process.env.VERSION || '').replace(/^v/i, '');
 const DIST_DIR = process.env.DIST_DIR || 'dist';
 const SUMMARY_FILE = process.env.GITHUB_STEP_SUMMARY || '';
@@ -31,7 +33,7 @@ async function fetchJson(url, timeoutMs = 20_000) {
   return { ok: res.ok, status: res.status, text, json };
 }
 
-async function checkToolsManifest() {
+async function checkToolsCatalog() {
   const local = {};
   if (existsSync('tools')) {
     for (const id of readdirSync('tools')) {
@@ -43,13 +45,13 @@ async function checkToolsManifest() {
   }
   const rows = [];
   try {
-    const res = await fetchJson(TOOLS_MANIFEST_URL);
+    const res = await fetchJson(TOOLS_CATALOG_URL);
     if (!res.ok || !res.json) {
-      warn(`线上工具清单不可达（HTTP ${res.status}）`);
+      warn(`线上工具目录（/api/tools/catalog）不可达（HTTP ${res.status}）`);
       return { status: `HTTP ${res.status}`, rows };
     }
     const remote = {};
-    for (const item of Array.isArray(res.json) ? res.json : res.json.tools || []) {
+    for (const item of Array.isArray(res.json) ? res.json : res.json.items || []) {
       if (item?.id) remote[item.id] = String(item.version || '');
     }
     let mismatch = 0;
@@ -63,7 +65,7 @@ async function checkToolsManifest() {
     }
     return { status: mismatch ? `${mismatch} 项待同步` : '全部一致', rows };
   } catch (e) {
-    warn(`检查线上工具清单异常：${e.message}`);
+    warn(`检查线上工具目录异常：${e.message}`);
     return { status: `异常: ${e.message}`, rows };
   }
 }
@@ -72,14 +74,20 @@ async function checkSiteDownloads() {
   if (!VERSION) return { downloads: '未指定 VERSION', changelog: '跳过', status: '跳过' };
   // 官网 /api/downloads 有 30s 内存缓存，若刚发完包最多等 36s 再复检一次
   let dlText = '不可达';
+  let missingPlatforms = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const res = await fetchJson(`${SITE_BASE}/api/downloads`);
       if (res.ok && res.json) {
         const remoteVer = String(res.json.version || '');
-        const count = Array.isArray(res.json.items) ? res.json.items.length : 0;
-        dlText = `version=${remoteVer || '?'}, items=${count}`;
-        if (remoteVer === VERSION && count > 0) break;
+        const items = Array.isArray(res.json.items) ? res.json.items : [];
+        const covered = new Set(items.map((item) => (item && item.platform) || '').filter(Boolean));
+        missingPlatforms = REQUIRED_PLATFORMS.filter((platform) => !covered.has(platform));
+        const coverage = missingPlatforms.length
+          ? `缺平台 ${missingPlatforms.join('/')}`
+          : '平台覆盖完整';
+        dlText = `version=${remoteVer || '?'}, items=${items.length}, ${coverage}`;
+        if (remoteVer === VERSION && items.length > 0) break;
         if (attempt === 1) {
           console.log(`[verify] 官网下载区缓存中（${dlText}），等待 35s 缓存过期后复检…`);
           await sleep(35_000);
@@ -96,6 +104,10 @@ async function checkSiteDownloads() {
       warn(`访问官网 /api/downloads 失败：${e.message}`);
       break;
     }
+  }
+  // 平台覆盖断言：任一平台缺失即明确告警，避免 P1-12 这类产物名映射不一致被静默漏掉
+  if (missingPlatforms.length > 0) {
+    warn(`官网 /api/downloads 缺少平台条目：${missingPlatforms.join(', ')}（期望 ${REQUIRED_PLATFORMS.join('/')} 各至少一条）`);
   }
 
   let clText = '不可达';
@@ -139,10 +151,10 @@ function collectDistList() {
 }
 
 async function main() {
-  const [tools, site] = await Promise.all([checkToolsManifest(), checkSiteDownloads()]);
+  const [tools, site] = await Promise.all([checkToolsCatalog(), checkSiteDownloads()]);
   const files = collectDistList();
 
-  console.log(`[verify] 工具清单：${tools.status}`);
+  console.log(`[verify] 工具目录（/api/tools/catalog）：${tools.status}`);
   for (const r of tools.rows) {
     console.log(`[verify]   ${r.ok ? 'ok' : '!!'} ${r.id} local=${r.local} remote=${r.remote}`);
   }
@@ -156,7 +168,7 @@ async function main() {
       '',
       `- **GitHub Release**: 已创建（${files.length} 个构建文件）`,
       `- **GitLab Generic Package (latest)** & **GitLab Release**: 已发布并通过匿名下载抽检`,
-      `- **工具清单 (\`TOOLS/latest\`)**: ${tools.status}`,
+      `- **工具商店目录 (\`/api/tools/catalog\`)**: ${tools.status}`,
       `- **官网 \`/api/downloads\`**: ${site.downloads}`,
       `- **官网 \`/api/changelog\`**: ${site.changelog}`,
       `- **官网 \`/api/status\`**: ${site.status}`,

@@ -32,7 +32,7 @@ website-dev/
 # Linux AppImage 本地打包产物（Docker 构建输出，体积大）
 /artifacts/
 
-# 工具包构建产物（由 scripts/build-tools.mjs 生成，发布到 GitLab 包仓库，不入库）
+# 工具包构建产物（由 scripts/tools/build-tools.mjs 生成，供站点工具商店提交，不入库）
 /dist-tools/
 
 # 本地环境变量（含 GITLAB_TOKEN 等发布凭据，严禁入库）
@@ -61,5 +61,4 @@ tmp-*
 
 # 站点本地静态托管的网页端同步产物（由 build:web --copy-to-site 生成，避免重复大文件入库）
 /site/public/web/
-
 

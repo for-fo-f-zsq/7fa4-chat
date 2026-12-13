@@ -206,3 +206,84 @@
   height: 100%;
   object-fit: contain;
 }
+
+/* ===== unicode emoji 面板（系统 emoji 字体，一级分类标题切换 + 自适应列宽） ===== */
+.unicode-cats {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3) 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.unicode-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.unicode-cats .unicode-cat {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--radius-pill);
+  transition:
+    background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    color var(--motion-dur-fast) var(--motion-ease-standard);
+}
+
+.unicode-cats .unicode-cat:hover {
+  color: var(--fg-primary);
+  background: var(--surface-hover);
+}
+
+.unicode-cats .unicode-cat.active {
+  color: var(--on-brand);
+  background: var(--brand);
+}
+
+.unicode-grid {
+  grid-template-columns: repeat(auto-fill, 40px);
+  grid-auto-rows: 40px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  align-content: start;
+  justify-content: center;
+}
+
+.unicode-grid .unicode-group-title {
+  grid-column: 1 / -1;
+  padding: var(--space-2) var(--space-1) var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-align: left;
+}
+
+.unicode-grid .unicode-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+  color: inherit;
+  background: none;
+  border: none;
+}
+
+@media (hover: hover) {
+  .unicode-grid .unicode-item:hover {
+    background: var(--surface-hover);
+    transform: none;
+  }
+}

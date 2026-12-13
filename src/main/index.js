@@ -994,6 +994,13 @@ if (!gotTheLock) {
                     const url = new URL(request.url);
                     const id = url.hostname;
                     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+                    // 一次性清理工具源 localStorage 中的 7fa4_tool_draft:*（遵循 script-src 'self' CSP）
+                    if (rel === '__7fa4_clear_drafts.js') {
+                        return new Response(
+                            "try{Object.keys(localStorage).forEach(function(k){if(k.indexOf('7fa4_tool_draft:')===0)localStorage.removeItem(k);});}catch(e){}",
+                            { status: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' } }
+                        );
+                    }
                     const installed = await toolPlatform.readInstalledMeta(id);
                     if (!installed) return new Response('Not Found', { status: 404 });
                     const entry = rel || toolPlatform.pickToolEntry(installed);
@@ -1018,6 +1025,19 @@ if (!gotTheLock) {
                     if (mime && mime.startsWith('text/html')) {
                         const manifest = toolPlatform.getToolManifestSync(id);
                         headers.set('Content-Security-Policy', toolPlatform.buildToolCsp(manifest));
+                        if (pendingToolDraftClear.has(id)) {
+                            pendingToolDraftClear.delete(id);
+                            const rawHtml = await response.text();
+                            const tag = '<script src="/__7fa4_clear_drafts.js"></script>';
+                            const patched = /<head[^>]*>/i.test(rawHtml)
+                                ? rawHtml.replace(/<head[^>]*>/i, (m) => m + tag)
+                                : tag + rawHtml;
+                            return new Response(patched, {
+                                status: response.status,
+                                statusText: response.statusText,
+                                headers
+                            });
+                        }
                     }
                     return new Response(response.body, {
                         status: response.status,
@@ -1228,23 +1248,62 @@ function decryptPassword(value) {
     }
 }
 
+function cloneCredsMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [sid, rec] of Object.entries(raw)) {
+        if (!sid || !rec || typeof rec !== 'object') continue;
+        out[sid] = {
+            keepLogin: !!rec.keepLogin,
+            username: typeof rec.username === 'string' ? rec.username : '',
+            password: typeof rec.password === 'string' ? rec.password : '',
+        };
+    }
+    return out;
+}
+
 async function loadSettingFromFile() {
     try {
         const filePath = path.join(app.getPath('userData'), 'setting.7c');
         const content = await fs.readFile(filePath, 'utf8');
         const parsed = JSON.parse(content);
         if (parsed.loginPassword) parsed.loginPassword = decryptPassword(parsed.loginPassword);
+        const creds = cloneCredsMap(parsed.credentialsByServer);
+        for (const sid of Object.keys(creds)) {
+            if (creds[sid].password) creds[sid].password = decryptPassword(creds[sid].password);
+        }
+        // 迁移旧版全局凭据到对应 serverId 槽位
+        const legacySid = deriveServerIdFromUrl(normalizeServerUrl(parsed.apiUrl || DEFAULT_OJ_URL));
+        if (!creds[legacySid] && (parsed.loginUsername || parsed.loginPassword)) {
+            creds[legacySid] = {
+                keepLogin: !!parsed.keepLogin,
+                username: typeof parsed.loginUsername === 'string' ? parsed.loginUsername : '',
+                password: typeof parsed.loginPassword === 'string' ? parsed.loginPassword : '',
+            };
+        }
+        parsed.credentialsByServer = creds;
         cachedSetting = parsed;
-    } catch { cachedSetting = {}; }
+    } catch { cachedSetting = { credentialsByServer: {} }; }
     return cachedSetting;
 }
 
 async function saveSettingToFile(data) {
-    cachedSetting = data;
+    const nextData = { ...(data || {}) };
+    nextData.credentialsByServer = cloneCredsMap(nextData.credentialsByServer || (cachedSetting && cachedSetting.credentialsByServer));
+    cachedSetting = nextData;
     try {
         const filePath = path.join(app.getPath('userData'), 'setting.7c');
-        const toSave = { ...data };
+        const toSave = { ...nextData };
         if (toSave.loginPassword) toSave.loginPassword = encryptPassword(toSave.loginPassword);
+        const encCreds = {};
+        for (const [sid, rec] of Object.entries(nextData.credentialsByServer || {})) {
+            encCreds[sid] = {
+                keepLogin: !!rec.keepLogin,
+                username: rec.username || '',
+                password: rec.password ? encryptPassword(rec.password) : '',
+            };
+        }
+        toSave.credentialsByServer = encCreds;
         await fs.writeFile(filePath, JSON.stringify(toSave), 'utf8');
         return true;
     } catch { return false; }
@@ -1256,11 +1315,44 @@ handleMainIpc('load-setting', async () => {
 });
 
 handleMainIpc('save-setting', async (event, data) => {
+    const prevSetting = cachedSetting ? JSON.parse(JSON.stringify(cachedSetting)) : { credentialsByServer: {} };
     const oldMinimizeToTray = minimizeToTray;
-    const oldApiUrl = (cachedSetting || {}).apiUrl;
+    const oldApiUrl = prevSetting.apiUrl;
     const oldAutoUpdate = autoUpdateEnabled;
-    const oldLaunchAtStartup = (cachedSetting || {}).launchAtStartup !== false;
-    const result = await saveSettingToFile(data);
+    const oldLaunchAtStartup = prevSetting.launchAtStartup !== false;
+    const apiChanged = data && data.apiUrl !== undefined && data.apiUrl !== oldApiUrl;
+    const nextApiUrl = apiChanged ? normalizeServerUrl(data.apiUrl) : oldApiUrl;
+    const nextServerId = apiChanged ? deriveServerIdFromUrl(nextApiUrl) : currentServerId;
+    const serverChanged = apiChanged && nextServerId !== currentServerId;
+
+    // 合并按 serverId 隔离的凭据：
+    // - 同 server 保存时，把顶层 keepLogin/loginUsername/loginPassword 同步进 credentialsByServer[currentServerId]
+    // - 切换 server 时，先把旧 server 的凭据保留在 prevServerId 下，再用 nextServerId 的凭据回填顶层字段
+    const merged = { ...(data || {}) };
+    const creds = cloneCredsMap(prevSetting.credentialsByServer);
+    const incomingCreds = cloneCredsMap(data && data.credentialsByServer);
+    Object.assign(creds, incomingCreds);
+    if (!serverChanged) {
+        if (merged.keepLogin === false && !merged.loginUsername && !merged.loginPassword) {
+            delete creds[currentServerId];
+        } else if (merged.keepLogin || merged.loginUsername || merged.loginPassword) {
+            creds[currentServerId] = {
+                keepLogin: !!merged.keepLogin,
+                username: merged.loginUsername || '',
+                password: merged.loginPassword || '',
+            };
+        }
+    } else {
+        const nextCred = creds[nextServerId] || { keepLogin: false, username: '', password: '' };
+        merged.keepLogin = !!nextCred.keepLogin;
+        merged.loginUsername = nextCred.username || '';
+        merged.loginPassword = nextCred.password || '';
+        merged.apiUrl = nextApiUrl;
+        merged.serverId = nextServerId;
+    }
+    merged.credentialsByServer = creds;
+
+    const result = await saveSettingToFile(merged);
     if (data && data.minimizeToTray !== undefined && data.minimizeToTray !== oldMinimizeToTray) {
         minimizeToTray = data.minimizeToTray;
     }
@@ -1271,22 +1363,36 @@ handleMainIpc('save-setting', async (event, data) => {
     if (data && data.launchAtStartup !== undefined && (data.launchAtStartup !== false) !== oldLaunchAtStartup) {
         await applyLaunchAtStartup(data.launchAtStartup !== false);
     }
-    if (data && data.apiUrl !== undefined && data.apiUrl !== oldApiUrl) {
-        const nextApiUrl = normalizeServerUrl(data.apiUrl);
-        // apiUrl 变更时绝不能复用旧 setting.serverId（否则会错连旧 server 的 data.db）
-        const nextServerId = deriveServerIdFromUrl(nextApiUrl);
-        const serverChanged = nextServerId !== currentServerId;
+    if (apiChanged) {
+        const prevApiUrl = currentApiUrl;
+        const prevServerId = currentServerId;
         currentApiUrl = nextApiUrl;
-        if (data.apiUrl !== nextApiUrl || data.serverId !== nextServerId) {
-            await saveSettingToFile({ ...data, apiUrl: nextApiUrl, serverId: nextServerId });
-        }
         try {
             await stopServer();
             await startServer(serverPort);
         } catch (e) {
-            console.error('[Server] 切换后端重启代理失败:', e && e.message);
+            console.error('[Server] 切换后端重启代理失败，已回滚:', e && e.message);
+            currentApiUrl = prevApiUrl;
+            currentServerId = prevServerId;
+            await saveSettingToFile({ ...prevSetting, apiUrl: prevApiUrl, serverId: prevServerId }).catch(() => {});
+            try { await startServer(serverPort); } catch {}
+            return { success: false, error: `切换后端失败，已回滚至原地址: ${(e && e.message) || '未知错误'}` };
         }
         if (serverChanged) {
+            // 清理上一后端的会话 Cookie 与前端登录态；若新后端保存了密码则标记自动登录
+            const hasSavedCred = !!(merged.keepLogin && merged.loginUsername && merged.loginPassword);
+            try {
+                if (session.defaultSession && typeof session.defaultSession.clearStorageData === 'function') {
+                    await session.defaultSession.clearStorageData({ storages: ['cookies'] });
+                }
+            } catch {}
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                try {
+                    await mainWindow.webContents.executeJavaScript(
+                        `try{localStorage.removeItem('7fa4_logined');localStorage.removeItem('7fa4_self');localStorage.removeItem('7fa4_last_uid');${hasSavedCred ? "localStorage.setItem('7fa4_auto_login','1');" : "localStorage.removeItem('7fa4_auto_login');"}}catch(e){}`
+                    );
+                } catch {}
+            }
             usersDbPromise = null;
             disposeEngine();
             try { if (userStore && typeof userStore.close === 'function') userStore.close(); } catch {}
@@ -1300,14 +1406,15 @@ handleMainIpc('save-setting', async (event, data) => {
             }
             engineLoadError = null;
             await ensureEngineReady();
+            // 自动更新源始终走官方 GitLab（jx），仅刷新检查
+            applyUpdateFeedUrl();
             if (mainWindow && !mainWindow.isDestroyed()) {
                 try { mainWindow.webContents.reload(); } catch {}
             }
         } else if (engineInstance && typeof engineInstance.rpc === 'function') {
             engineInstance.rpc('oj-reconnect', {}).catch(() => {});
+            applyUpdateFeedUrl();
         }
-        // 自动更新源始终走官方 GitLab（jx），仅刷新检查
-        applyUpdateFeedUrl();
         if (app.isPackaged && autoUpdater) {
             autoUpdater.checkForUpdates().catch(err => console.error('[Updater] API变更后检查更新失败:', err.message));
         }
@@ -2871,53 +2978,135 @@ handleMainIpc('get-cache-size', async () => {
             }
         }
 
-        const chatFiles = ['data', 'data.db', 'data.db-wal', 'data.db-shm'];
-        const toolPkgFiles = ['tools'];
-        const toolDataFiles = ['tools-data', 'tools-catalog-cache.json'];
+        const sid = currentServerId || OFFICIAL_SERVER_ID;
+        const dbFile = resolveDbFilename(sid);
+        const isOfficial = sid === OFFICIAL_SERVER_ID;
+        const chatFiles = isOfficial
+            ? ['data', dbFile, `${dbFile}-wal`, `${dbFile}-shm`]
+            : [dbFile, `${dbFile}-wal`, `${dbFile}-shm`];
+        const chatFileSet = new Set(chatFiles);
+        const toolPkgFiles = isOfficial
+            ? ['tools']
+            : [path.join('tools', sid)];
+        const toolDataFiles = isOfficial
+            ? ['tools-data', 'tools-catalog-cache.json']
+            : [path.join('tools-data', sid), `tools-catalog-cache-${sid}.json`];
+        const filesCacheFiles = [path.join('files-cache', sid)];
         const updateLogFiles = ['pending-updates', 'logs'];
         const webCacheFiles = [
             'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
             'Local Storage', 'IndexedDB', 'Session Storage', 'Shared Dictionary',
         ];
-        const knownSet = new Set([...chatFiles, ...toolPkgFiles, ...toolDataFiles, ...updateLogFiles, ...webCacheFiles]);
+        const webCacheSet = new Set(webCacheFiles);
+        const updateLogSet = new Set(updateLogFiles);
 
+        // 聊天记录与数据库（仅当前后端）
         let chatSize = 0;
         for (const f of chatFiles) chatSize += await calcPathSize(path.join(userDataDir, f));
 
-        let toolsPkgSize = 0;
-        for (const f of toolPkgFiles) toolsPkgSize += await calcPathSize(path.join(userDataDir, f));
+        // 附件与图片缓存（仅当前后端）
+        let filesCacheSize = 0;
+        for (const f of filesCacheFiles) filesCacheSize += await calcPathSize(path.join(userDataDir, f));
 
+        // 已安装工具包（官方为 tools 根目录直属项；自定义后端为 tools/<sid>）
+        let toolsPkgSize = 0;
+        let otherBackendsSize = 0;
+        if (isOfficial) {
+            try {
+                const entries = await fs.readdir(path.join(userDataDir, 'tools'), { withFileTypes: true });
+                for (const entry of entries) {
+                    const sz = await calcPathSize(path.join(userDataDir, 'tools', entry.name));
+                    // 含点的子目录通常是自定义后端域名（如 chat.forfof.cloud）
+                    if (entry.isDirectory() && entry.name.includes('.')) otherBackendsSize += sz;
+                    else toolsPkgSize += sz;
+                }
+            } catch {}
+        } else {
+            toolsPkgSize = await calcPathSize(path.join(userDataDir, 'tools', sid));
+            try {
+                const entries = await fs.readdir(path.join(userDataDir, 'tools'), { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.name === sid) continue;
+                    otherBackendsSize += await calcPathSize(path.join(userDataDir, 'tools', entry.name));
+                }
+            } catch {}
+        }
+
+        // 工具草稿缓存与插件数据（仅当前后端的 tools-data，不含会自动重建的商店目录缓存 tools-catalog-cache*.json）
         let toolsDataSize = 0;
-        for (const f of toolDataFiles) toolsDataSize += await calcPathSize(path.join(userDataDir, f));
+        if (isOfficial) {
+            try {
+                const entries = await fs.readdir(path.join(userDataDir, 'tools-data'), { withFileTypes: true });
+                for (const entry of entries) {
+                    const sz = await calcPathSize(path.join(userDataDir, 'tools-data', entry.name));
+                    if (entry.isDirectory()) otherBackendsSize += sz;
+                    else toolsDataSize += sz;
+                }
+            } catch {}
+        } else {
+            toolsDataSize += await calcPathSize(path.join(userDataDir, 'tools-data', sid));
+            try {
+                const entries = await fs.readdir(path.join(userDataDir, 'tools-data'), { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.name === sid) continue;
+                    otherBackendsSize += await calcPathSize(path.join(userDataDir, 'tools-data', entry.name));
+                }
+            } catch {}
+        }
+
+        // 其他后端的附件缓存
+        try {
+            const entries = await fs.readdir(path.join(userDataDir, 'files-cache'), { withFileTypes: true });
+            for (const entry of entries) {
+                if (entry.name === sid) continue;
+                otherBackendsSize += await calcPathSize(path.join(userDataDir, 'files-cache', entry.name));
+            }
+        } catch {}
 
         let updatesSize = 0;
         for (const f of updateLogFiles) updatesSize += await calcPathSize(path.join(userDataDir, f));
 
         let webCacheSize = 0;
         for (const f of webCacheFiles) webCacheSize += await calcPathSize(path.join(userDataDir, f));
+        const currentCatalogName = isOfficial ? 'tools-catalog-cache.json' : `tools-catalog-cache-${sid}.json`;
+        webCacheSize += await calcPathSize(path.join(userDataDir, currentCatalogName));
 
+        // 其余顶层项：其他后端 DB / catalog 归入 otherBackendsSize，真正配置/状态文件归入 otherSize
         let otherSize = 0;
+        const handledTop = new Set(['tools', 'tools-data', 'files-cache', currentCatalogName, ...chatFileSet, ...updateLogSet, ...webCacheSet]);
         try {
             const topEntries = await fs.readdir(userDataDir, { withFileTypes: true });
             for (const entry of topEntries) {
-                if (knownSet.has(entry.name)) continue;
-                otherSize += await calcPathSize(path.join(userDataDir, entry.name));
+                if (handledTop.has(entry.name)) continue;
+                const sz = await calcPathSize(path.join(userDataDir, entry.name));
+                if (
+                    entry.name === 'data' ||
+                    /^data(-.*)?\.db(-wal|-shm)?$/i.test(entry.name) ||
+                    /^tools-catalog-cache.*\.json$/i.test(entry.name)
+                ) {
+                    otherBackendsSize += sz;
+                } else {
+                    otherSize += sz;
+                }
             }
         } catch {}
 
-        const totalSize = chatSize + toolsPkgSize + toolsDataSize + updatesSize + webCacheSize + otherSize;
+        const totalSize = chatSize + toolsPkgSize + toolsDataSize + filesCacheSize + updatesSize + webCacheSize + otherBackendsSize + otherSize;
         const categories = [
             { key: 'chat', label: '聊天记录与数据库', size: chatSize, color: '#4f7cf7', clearable: true },
+            { key: 'files-cache', label: '附件与图片缓存', size: filesCacheSize, color: '#06b6d4', clearable: true },
             { key: 'tools-pkg', label: '已安装工具包', size: toolsPkgSize, color: '#22c55e', clearable: false },
             { key: 'tools-data', label: '工具草稿缓存与插件数据', size: toolsDataSize, color: '#14b8a6', clearable: true },
             { key: 'webcache', label: '界面与网页缓存', size: webCacheSize, color: '#8b5cf6', clearable: true },
             { key: 'updates', label: '更新包与日志', size: updatesSize, color: '#f59e0b', clearable: true },
+            { key: 'other-backends', label: '其他后端数据', size: otherBackendsSize, color: '#64748b', clearable: false },
             { key: 'other', label: '配置与状态文件', size: otherSize, color: '#94a3b8', clearable: false },
         ];
-        return { success: true, size: chatSize, totalSize, categories };
+        return { success: true, serverId: sid, size: chatSize, totalSize, categories };
     } catch (e) { return { success: false, error: e.message }; }
 });
 
+const pendingToolDraftClear = new Set();
 // 定向清理指定分类缓存
 handleMainIpc('clear-cache-categories', async (event, payload) => {
     try {
@@ -2971,10 +3160,74 @@ handleMainIpc('clear-cache-categories', async (event, payload) => {
             cleared.push('chat');
         }
 
+        if (cats.includes('files-cache')) {
+            const sid = currentServerId || OFFICIAL_SERVER_ID;
+            const fcDir = path.join(userDataDir, 'files-cache', sid);
+            await removeUnlockedContents(fcDir);
+            await fs.rm(fcDir, { recursive: true, force: true }).catch(() => {});
+            cleared.push('files-cache');
+        }
+
         if (cats.includes('tools-data') || cats.includes('tools')) {
-            await removeUnlockedContents(path.join(userDataDir, 'tools-data'));
-            await fs.rm(path.join(userDataDir, 'tools-data'), { recursive: true, force: true }).catch(() => {});
-            await fs.rm(path.join(userDataDir, 'tools-catalog-cache.json'), { force: true }).catch(() => {});
+            // 1) 关闭正在运行的独立工具窗口，防止内存里的草稿在关闭时又写回磁盘
+            try {
+                if (toolWindowManager && typeof toolWindowManager.closeAll === 'function') {
+                    toolWindowManager.closeAll();
+                }
+            } catch {}
+            const sid = currentServerId || OFFICIAL_SERVER_ID;
+            const clearedToolIds = new Set(['calculator', 'image', 'markdown', 'graph_editor', 'math', 'timer']);
+            if (sid === OFFICIAL_SERVER_ID) {
+                // 官方工具数据在 tools-data 根目录，只删文件不删其他后端的子目录
+                const tdRoot = path.join(userDataDir, 'tools-data');
+                try {
+                    const entries = await fs.readdir(tdRoot, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (!entry.isDirectory()) {
+                            if (entry.name.endsWith('.json')) clearedToolIds.add(entry.name.slice(0, -5));
+                            await fs.rm(path.join(tdRoot, entry.name), { force: true }).catch((e) => console.error('[cache] 删除失败:', entry.name, e.message));
+                        }
+                    }
+                } catch {}
+                try {
+                    const toolDirs = await fs.readdir(path.join(userDataDir, 'tools'), { withFileTypes: true });
+                    for (const entry of toolDirs) {
+                        if (entry.isDirectory() && !entry.name.includes('.')) clearedToolIds.add(entry.name);
+                    }
+                } catch {}
+            } else {
+                const tdDir = path.join(userDataDir, 'tools-data', sid);
+                try {
+                    const entries = await fs.readdir(tdDir, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (!entry.isDirectory() && entry.name.endsWith('.json')) {
+                            clearedToolIds.add(entry.name.slice(0, -5));
+                        }
+                    }
+                } catch {}
+                try {
+                    const toolDirs = await fs.readdir(path.join(userDataDir, 'tools', sid), { withFileTypes: true });
+                    for (const entry of toolDirs) {
+                        if (entry.isDirectory()) clearedToolIds.add(entry.name);
+                    }
+                } catch {}
+                await removeUnlockedContents(tdDir);
+                await fs.rm(tdDir, { recursive: true, force: true }).catch((e) => console.error('[cache] 删除失败:', tdDir, e.message));
+            }
+            // 2) 标记待清理工具 ID：下次打开 tool://<id> 时注入同源脚本同步清除 localStorage 中的 7fa4_tool_draft:*
+            //    （Chromium BrowsingDataRemover 对自定义 tool:// 协议可能静默忽略 clearStorageData）
+            for (const id of clearedToolIds) {
+                if (id && /^[a-z0-9][a-z0-9_-]*$/i.test(id)) pendingToolDraftClear.add(id);
+            }
+            if (session.defaultSession && typeof session.defaultSession.clearStorageData === 'function') {
+                for (const id of clearedToolIds) {
+                    if (!id || !/^[a-z0-9][a-z0-9_-]*$/i.test(id)) continue;
+                    await session.defaultSession.clearStorageData({
+                        origin: `tool://${id}`,
+                        storages: ['localstorage', 'indexdb', 'cachestorage'],
+                    }).catch(() => {});
+                }
+            }
             cleared.push('tools-data');
         }
 

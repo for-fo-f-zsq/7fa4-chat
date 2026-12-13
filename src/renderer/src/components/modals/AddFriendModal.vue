@@ -54,8 +54,8 @@
     </div>
     <UiEmptyState
       v-else
-      :icon="query || gradeFilter ? 'fas fa-search' : 'fas fa-spinner fa-spin'"
-      :title="query || gradeFilter ? '无匹配结果' : '加载中...'"
+      :icon="query || gradeFilter ? 'fas fa-search' : (isLoaded ? 'fas fa-user-friends' : 'fas fa-spinner fa-spin')"
+      :title="query || gradeFilter ? '无匹配结果' : (isLoaded ? '暂无其他用户' : '加载中...')"
     />
   </UiModal>
 </template>
@@ -85,6 +85,7 @@ const query = ref('')
 const gradeFilter = ref('')
 const searchRef = ref(null)
 const modalOpen = ref(false)
+const isLoaded = computed(() => store.userListLoaded || Object.keys(store.users).length > 0 || Object.keys(usersJson || {}).length > 0)
 
 const gradeOptions = [
   { value: '', label: '全部年级' },
@@ -148,6 +149,23 @@ const users = computed(() => {
     const uid = Number(uidStr)
     if (!uid || rankSet.has(uid)) continue
     processUser(uid, user)
+  }
+
+  // 支持 users 能力的自建后端：store.users 仅含已建立关注的好友，
+  // 还需合并 usersJson 中的全部已注册账号，避免「添加好友」显示暂无其他用户。
+  if (store.serverCaps.includes('users')) {
+    const selfId = Number(store.self?.id || 0)
+    const seen = new Set(results.map((r) => r.uid))
+    for (const [uidStr, info] of Object.entries(usersJson || {})) {
+      const uid = Number(uidStr)
+      if (!uid || uid === selfId || seen.has(uid)) continue
+      seen.add(uid)
+      processUser(uid, {
+        username: info?.username || '',
+        nickname: info?.nickname || '',
+        watchee: false,
+      })
+    }
   }
 
   return results

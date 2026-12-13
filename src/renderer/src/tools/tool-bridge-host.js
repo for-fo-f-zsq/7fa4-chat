@@ -151,6 +151,10 @@ export function assertOptionalString(value, label, fallback = '') {
   return assertString(value, label)
 }
 
+/** 工具桥单文件上限 32MiB：与主进程 save-file-to 限额一致，超限在宿主侧直接拒绝，
+ *  避免把几百 MB 的 base64 通过 MessagePort → IPC 搬运两次（P1-1）。 */
+export const TOOL_BRIDGE_MAX_FILE_BYTES = 32 * 1024 * 1024
+
 /* ------------------------------------------------------------------ */
 /* 主题                                                                 */
 /* ------------------------------------------------------------------ */
@@ -467,7 +471,42 @@ export function createAppHostHandlers(options = {}) {
       return requireApi('downloadFile')(base64, name, mime)
     },
 
+    // P1-1：工具窗口「Ctrl+S 写回原文件」断链修复。
+    // 之前 api 故意不提供 saveFileTo，工具只能每次走另存为对话框。现在补齐：
+    // 宿主校验 path / base64 类型与 32MiB 限额后转发 preload.saveFileTo → 主进程
+    // 'save-file-to'（主进程仍做 writableFilePaths 白名单 + 权限 files.write 校验）。
+    // 返回形状与 filesSave/downloadFile 一致：{ success, path?, error?, code? }；
+    // 旧版主进程只返回裸值时兜底成 { success, path }，保证工具侧判断分支不崩。
+    saveFileTo: async (params) => {
+      const filePath = assertNonEmptyString(
+        paramAt(params, 0, 'path') ?? paramAt(params, 0, 'filePath'),
+        'path'
+      )
+      const base64 = assertNonEmptyString(
+        paramAt(params, 1, 'base64') ?? paramAt(params, 1, 'data'),
+        'base64'
+      )
+      if (Math.floor((base64.length / 4) * 3) > TOOL_BRIDGE_MAX_FILE_BYTES) {
+        return { success: false, error: '文件超过 32MiB 上限', code: 'file_too_large' }
+      }
+      const result = await requireApi('saveFileTo')(filePath, base64)
+      if (result && typeof result === 'object') return result
+      return { success: result !== false, path: filePath }
+    },
+
+    // P1-11：剪贴板读取必须走主进程 'clipboard-read-text'（按 clipboard.read 逐方法
+    // 校验）。此前直接调 navigator.clipboard.readText()，绕过权限体系且与桌面端行为不一致。
     clipboardReadText: async () => {
+      const fn = optionalApi('clipboardReadText')
+      if (fn) {
+        const res = await fn()
+        if (res && typeof res === 'object') {
+          if (res.success === false) return ''
+          return typeof res.value === 'string' ? res.value : ''
+        }
+        return typeof res === 'string' ? res : ''
+      }
+      // 旧宿主（无该 IPC）才退回浏览器剪贴板：只读能力，不构成权限升级。
       if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
         return navigator.clipboard.readText()
       }
@@ -503,6 +542,52 @@ export function createAppHostHandlers(options = {}) {
       const allow = raw === undefined ? true : !!raw
       const fn = optionalApi('confirmToolWindowClose')
       return fn ? fn(toolId, allow) : { success: true }
+    },
+
+    windowSetOptions: (params) => {
+      const opts = objectParam(paramAt(params, 0, 'options'), 'options')
+      return requireApi('setToolWindowOptions')(toolId, opts)
+    },
+
+    windowShow: () => requireApi('showToolWindow')(toolId),
+
+    windowHide: () => requireApi('hideToolWindow')(toolId),
+
+    windowSetBounds: (params) => {
+      const bounds = objectParam(paramAt(params, 0, 'bounds'), 'bounds')
+      return requireApi('setToolWindowOptions')(toolId, { bounds })
+    },
+
+    windowSetAlwaysOnTop: (params) => {
+      const flag = !!paramAt(params, 0, 'enabled')
+      const level = paramAt(params, 1, 'level')
+      return requireApi('setToolWindowOptions')(toolId, {
+        alwaysOnTop: level ? { enabled: flag, level: String(level) } : flag,
+      })
+    },
+
+    windowSetIgnoreMouseEvents: (params) => {
+      const ignore = !!paramAt(params, 0, 'ignore')
+      const opts = paramAt(params, 1, 'options')
+      const forward = !!(opts && typeof opts === 'object' && opts.forward)
+      return requireApi('setToolWindowOptions')(toolId, {
+        ignoreMouseEvents: { ignore, forward },
+      })
+    },
+
+    getDisplayInfo: () => requireApi('getToolDisplayInfo')(),
+
+    autostartGet: () => requireApi('getToolAutostart')(toolId),
+
+    autostartSet: (params) => {
+      const enabled = !!paramAt(params, 0, 'enabled')
+      const opts = paramAt(params, 1, 'options')
+      return requireApi('setToolAutostart')(toolId, enabled, opts && typeof opts === 'object' ? opts : undefined)
+    },
+
+    playSound: (params) => {
+      const opts = paramAt(params, 0, 'options')
+      return requireApi('playToolSound')(opts && typeof opts === 'object' ? opts : { type: 'beep' })
     },
 
     chatShareImage: (params) => {

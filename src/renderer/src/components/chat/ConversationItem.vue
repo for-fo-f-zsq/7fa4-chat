@@ -114,8 +114,8 @@ const previewText = computed(() => {
 const lastTimeText = computed(() => {
   const it = props.item
   const t = typeof it.lastTime === 'number'
-    ? Math.max(it.lastTime, it.lastSendTime || 0)
-    : Math.max(getLastMessageTime(it.message_ids, props.messages), it.lastSendTime || 0)
+    ? it.lastTime
+    : getLastMessageTime(it.message_ids, props.messages)
   return t ? gettime1(t) : ''
 })
 

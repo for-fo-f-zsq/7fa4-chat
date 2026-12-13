@@ -12,11 +12,33 @@
         更新于 {{ updatedAtText }}
       </span>
       <UiButton
+        v-if="batchUpdateCount > 0"
+        variant="soft"
+        size="sm"
+        icon="fas fa-arrow-up"
+        :loading="batchRunning"
+        :disabled="batchRunning || loading"
+        @click="() => batchInstall('update')"
+      >
+        {{ batchRunning ? `处理中 ${batchDone}/${batchTotal}` : `一键更新 (${batchUpdateCount})` }}
+      </UiButton>
+      <UiButton
+        v-if="batchDownloadCount > 0"
+        variant="primary"
+        size="sm"
+        icon="fas fa-download"
+        :loading="batchRunning"
+        :disabled="batchRunning || loading"
+        @click="() => batchInstall('download')"
+      >
+        {{ batchRunning ? `处理中 ${batchDone}/${batchTotal}` : `一键下载 (${batchDownloadCount})` }}
+      </UiButton>
+      <UiButton
         variant="secondary"
         size="sm"
         icon="fas fa-rotate-right"
         :loading="loading"
-        :disabled="loading"
+        :disabled="loading || batchRunning"
         @click="() => refresh()"
       >
         {{ loading ? '刷新中' : '刷新商店' }}
@@ -30,12 +52,20 @@
           placeholder="搜索工具名称、简介或作者…"
           style="flex:1;min-width:180px;"
         />
-        <div v-if="categories.length > 2" style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div
+          v-if="categories.length > 2"
+          class="tools-category-filter"
+          role="group"
+          aria-label="按分类筛选工具"
+          style="display:flex;gap:6px;flex-wrap:wrap;"
+        >
           <UiButton
             v-for="cat in categories"
             :key="cat"
             size="sm"
             :variant="selectedCategory === cat ? 'primary' : 'ghost'"
+            :aria-pressed="selectedCategory === cat ? 'true' : 'false'"
+            :title="cat === 'all' ? '显示全部工具' : `只看「${cat}」分类`"
             @click="selectedCategory = cat"
           >
             {{ cat === 'all' ? '全部' : cat }}
@@ -77,9 +107,17 @@
         v-else
         class="tools-empty"
         icon="fas fa-store-slash"
-        title="暂无匹配商店工具"
-        description="尝试调整搜索词或分类，或点击右上角「刷新商店」重试。"
-      />
+        :title="hasActiveFilter ? '暂无匹配商店工具' : '商店暂无可用工具'"
+        :description="
+          hasActiveFilter
+            ? '当前搜索词或分类没有结果，可清除筛选后重试。'
+            : '商店目录还没有可用工具，可点击右上角「刷新商店」重新获取。'
+        "
+      >
+        <template v-if="hasActiveFilter" #action>
+          <UiButton variant="secondary" size="sm" @click="clearFilters">清除筛选</UiButton>
+        </template>
+      </UiEmptyState>
     </div>
 
     <!-- 工具详情弹窗 -->
@@ -128,6 +166,7 @@
 </template>
 
 <script setup>
+import { computed, watch } from 'vue'
 import {
   UiBadge,
   UiBanner,
@@ -164,10 +203,32 @@ const {
   isCatalogCached,
   updatedAtText,
   manifestBuiltAtText,
+  batchRunning,
+  batchDone,
+  batchTotal,
+  batchDownloadCount,
+  batchUpdateCount,
+  batchInstall,
   refresh,
   installTool,
   dismissError,
 } = useToolsManager((payload) => emit('openTool', payload))
+
+const hasActiveFilter = computed(
+  () => searchQuery.value.trim() !== '' || selectedCategory.value !== 'all',
+)
+
+function clearFilters() {
+  searchQuery.value = ''
+  selectedCategory.value = 'all'
+}
+
+// 目录刷新后原分类可能已消失（空分类），回落到「全部」，避免筛出空列表却看不到回归入口。
+watch(categories, (list) => {
+  if (!Array.isArray(list) || !list.includes(selectedCategory.value)) {
+    selectedCategory.value = 'all'
+  }
+})
 </script>
 
 <style src="../css/components/tools.css"></style>

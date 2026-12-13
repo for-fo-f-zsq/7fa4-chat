@@ -147,7 +147,21 @@ function createClient(options = {}) {
       if (status === 401 || status === 403) {
         return { ok: false, code: 'session_invalid', message: `HTTP ${status}` };
       }
-      return { ok: false, code: 'network', message: `HTTP ${status || '请求失败'}` };
+      let bodyMsg = '';
+      if (res && typeof res.json === 'function') {
+        try {
+          const body = await res.json();
+          if (body && typeof body === 'object') {
+            bodyMsg = body.message
+              || (body.err && typeof body.err === 'object' ? body.err.message : (typeof body.err === 'string' ? body.err : ''))
+              || (body.error && typeof body.error === 'object' ? body.error.message : (typeof body.error === 'string' ? body.error : ''))
+              || body.error_message
+              || body.msg
+              || '';
+          }
+        } catch {}
+      }
+      return { ok: false, code: 'network', message: bodyMsg || `HTTP ${status || '请求失败'}` };
     }
     let data;
     try {
@@ -170,7 +184,21 @@ function createClient(options = {}) {
       if (status === 401 || status === 403) {
         return { ok: false, code: 'session_invalid', message: `HTTP ${status}` };
       }
-      return { ok: false, code: 'network', message: `HTTP ${status || '请求失败'}` };
+      let bodyMsg = '';
+      if (res && typeof res.json === 'function') {
+        try {
+          const body = await res.json();
+          if (body && typeof body === 'object') {
+            bodyMsg = body.message
+              || (body.err && typeof body.err === 'object' ? body.err.message : (typeof body.err === 'string' ? body.err : ''))
+              || (body.error && typeof body.error === 'object' ? body.error.message : (typeof body.error === 'string' ? body.error : ''))
+              || body.error_message
+              || body.msg
+              || '';
+          }
+        } catch {}
+      }
+      return { ok: false, code: 'network', message: bodyMsg || `HTTP ${status || '请求失败'}` };
     }
     try {
       const text = await res.text();
@@ -334,6 +362,49 @@ function createClient(options = {}) {
     }, SEND_TIMEOUT_MS);
   }
 
+  /** GET /chat/users（caps 包含 'users' 的后端提供的全量用户表） */
+  async function fetchUsers() {
+    const r = await requestJson('/chat/users');
+    if (!r.ok) return r;
+    const data = r.data || {};
+    if (data.success === false) {
+      return { ok: false, code: 'bad_response', message: data.message || '获取用户列表失败' };
+    }
+    return { ok: true, users: Array.isArray(data.users) ? data.users : [] };
+  }
+
+  /** POST /api/files（caps 包含 'files' 的后端上传文件，最大由服务端 file_limit 控制） */
+  async function uploadFile({ kind, targetId, name, mime, base64Data }) {
+    let buffer
+    try {
+      buffer = Buffer.from(String(base64Data || ''), 'base64')
+    } catch {
+      return { ok: false, code: 'invalid_args', message: '无效的文件数据' }
+    }
+    if (!buffer.length) return { ok: false, code: 'invalid_args', message: '不能上传空文件' }
+    const res = await rawFetch('/api/files', {
+      method: 'POST',
+      headers: {
+        'Content-Type': mime || 'application/octet-stream',
+        'X-Target-Type': kind === 'group' ? 'group' : 'user',
+        'X-Target-Id': String(targetId || ''),
+        'X-File-Name': encodeURIComponent(String(name || 'file')),
+      },
+      body: buffer,
+    }, SEND_TIMEOUT_MS)
+    if (res && res.__error) {
+      return { ok: false, code: 'network', message: res.__error.message || '上传失败' }
+    }
+    let data = null
+    try { data = await res.json() } catch {}
+    if (!res || !res.ok || !data || data.success === false) {
+      const msg = (data && (data.message || (data.err && data.err.message) || (typeof data.err === 'string' && data.err)))
+        || `上传失败（HTTP ${res ? res.status : '?'}）`
+      return { ok: false, code: res && (res.status === 401 || res.status === 403) ? 'session_invalid' : 'network', message: msg }
+    }
+    return { ok: true, id: data.id, url: data.url, name: data.name, mime: data.mime, size: data.size }
+  }
+
   /** GET /notices */
   async function fetchNotices() {
     const r = await requestJson('/notices');
@@ -363,6 +434,48 @@ function createClient(options = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ q: String(q || '') }),
     });
+  }
+
+  /** POST /user/:uid/edit（兼容自建后端 JSON 返回与 OJ user_edit HTML error_info 返回） */
+  async function editProfile({ uid, nickname, information, email, oldPasswordHash, newPasswordHash }) {
+    const params = new URLSearchParams();
+    if (nickname !== undefined) params.set('nickname', String(nickname));
+    if (information !== undefined) params.set('information', String(information));
+    if (email !== undefined) params.set('email', String(email));
+    if (newPasswordHash) {
+      params.set('old_password', String(oldPasswordHash || ''));
+      params.set('new_password', String(newPasswordHash));
+    }
+    const res = await rawFetch(`/user/${Number(uid)}/edit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    }, SEND_TIMEOUT_MS);
+    if (res && res.__error) {
+      return { ok: false, code: 'network', message: res.__error.message || '保存失败' };
+    }
+    const ctype = String((res && res.headers && res.headers.get('content-type')) || '').toLowerCase();
+    if (ctype.includes('application/json')) {
+      let data = null;
+      try { data = await res.json(); } catch {}
+      if (!res.ok || !data || data.success === false) {
+        return {
+          ok: false,
+          code: res.status === 401 || res.status === 403 ? 'session_invalid' : 'bad_request',
+          message: (data && (data.error || data.message)) || `保存失败（HTTP ${res.status}）`,
+        };
+      }
+      return { ok: true, user: data.user || null, passwordChanged: !!data.passwordChanged };
+    }
+    // OJ 后端渲染 HTML（user_edit.ejs）：提取 .ui.error.message 文本，空则表示成功
+    const text = await res.text().catch(() => '');
+    if (!res.ok) return { ok: false, code: 'network', message: `保存失败（HTTP ${res.status}）` };
+    const m = text.match(/class="ui\s+error\s+message"[^>]*>([\s\S]*?)<\/div>/i);
+    if (m) {
+      const cleaned = m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (cleaned) return { ok: false, code: 'bad_request', message: cleaned };
+    }
+    return { ok: true, user: null, passwordChanged: !!newPasswordHash };
   }
 
   /** GET /ranklist?page=N → HTML 文本 */
@@ -433,9 +546,12 @@ function createClient(options = {}) {
     logout,
     sendChat,
     fetchNotices,
+    fetchUsers,
+    uploadFile,
     setNotice,
     groupAction,
     addFriend,
+    editProfile,
     fetchRanklistPage,
     fetchImageAsDataUrl,
     tokenFromResponse,

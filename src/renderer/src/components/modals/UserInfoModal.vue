@@ -96,7 +96,10 @@ onMounted(async () => {
   })
   try {
     const setting = await window.api.loadSetting()
-    apiUrl.value = (setting.apiUrl || 'https://jx.7fa4.cn').replace(/^http:\/\//, 'https://') + ':8888'
+    const raw = String(setting.apiUrl || 'https://jx.7fa4.cn').trim().replace(/\/+$/, '')
+    apiUrl.value = /^https?:\/\/(jx|in)\.7fa4\.cn$/i.test(raw)
+      ? `${raw.replace(/^http:\/\//i, 'https://')}:8888`
+      : ''
   } catch (err) {
     console.error('获取设置失败:', err)
   }

@@ -1,5 +1,6 @@
 (function () {
   const rootEl = document.getElementById('root');
+  const titleEl = document.getElementById('title');
   const timeEl = document.getElementById('time');
   const testBadgeEl = document.getElementById('test-badge');
   const countBadgeEl = document.getElementById('count-badge');
@@ -44,24 +45,29 @@
     }
   }
 
-  function renderBody(segments) {
+  function renderBody(segments, fallbackText) {
     bodyEl.textContent = '';
-    if (!Array.isArray(segments)) return;
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      if (!seg) continue;
-      if (seg.type === 'link' && seg.url) {
-        const a = document.createElement('a');
-        a.textContent = String(seg.text || seg.url);
-        a.href = '#';
-        a.addEventListener('click', function (e) {
-          e.preventDefault();
-          window.siteNotice && window.siteNotice.openJump(seg.url);
-        });
-        bodyEl.appendChild(a);
-      } else {
-        bodyEl.appendChild(document.createTextNode(String(seg.text || '')));
+    if (Array.isArray(segments) && segments.length > 0) {
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        if (!seg) continue;
+        if (seg.type === 'link' && seg.url) {
+          const a = document.createElement('a');
+          a.textContent = String(seg.text || seg.url);
+          a.href = '#';
+          a.addEventListener('click', function (e) {
+            e.preventDefault();
+            window.siteNotice && window.siteNotice.openJump(seg.url);
+          });
+          bodyEl.appendChild(a);
+        } else {
+          bodyEl.appendChild(document.createTextNode(String(seg.text || '')));
+        }
       }
+      return;
+    }
+    if (fallbackText) {
+      bodyEl.textContent = String(fallbackText);
     }
   }
 
@@ -72,6 +78,9 @@
     currentNotice = notice;
     if (!notice) return;
 
+    if (titleEl) {
+      titleEl.textContent = String(notice.title || '未读通知');
+    }
     timeEl.textContent = notice.relTimeText || '';
     timeEl.title = notice.fullTimeText || '';
     testBadgeEl.style.display = notice.isTest ? '' : 'none';
@@ -84,7 +93,7 @@
       countBadgeEl.style.display = 'none';
     }
 
-    renderBody(notice.segments);
+    renderBody(notice.segments, notice.content || notice.body || notice.text || '');
     jumpBtn.style.display = notice.jumpHref ? '' : 'none';
 
     if (data.error) {
@@ -98,11 +107,11 @@
     const checkedDone = Boolean(notice.checked);
     const checkPending = Boolean(data.checkPending);
     checkBtn.disabled = checkedDone || checkPending;
-    checkBtn.textContent = checkPending ? '确认中…' : (checkedDone ? '已确认' : '确认');
+    checkBtn.textContent = checkPending ? '确认中…' : (checkedDone ? '已确认' : '我知道了');
 
     const readPending = Boolean(data.readPending);
     readBtn.disabled = readPending;
-    readBtn.textContent = readPending ? '处理中…' : '已读';
+    readBtn.textContent = readPending ? '处理中…' : '标为已读';
 
     requestAnimationFrame(reportSize);
   }

@@ -1,8 +1,23 @@
-// 媒体缓存与 Canvas 图片压缩（与服务端 syzoj.config.chat.length_limit 一致）
+// 媒体缓存与 Canvas 图片压缩（动态跟随 /chat/info 返回的 limit.length_limit）
 
 export const MAX_MSG_LENGTH = 102400
 const MEDIA_ENVELOPE_MARGIN = 1024
-const DEFAULT_MAX_B64 = MAX_MSG_LENGTH - MEDIA_ENVELOPE_MARGIN
+let dynamicMaxMsgLength = MAX_MSG_LENGTH
+
+export function setMaxMsgLength(limit) {
+  const n = Number(limit)
+  if (Number.isFinite(n) && n >= 1024) {
+    dynamicMaxMsgLength = Math.floor(n)
+  }
+}
+
+export function getMaxMsgLength() {
+  return dynamicMaxMsgLength
+}
+
+function getDefaultMaxB64() {
+  return Math.max(1024, dynamicMaxMsgLength - MEDIA_ENVELOPE_MARGIN)
+}
 
 /**
  * 把画布编码成 base64，保证字符数不超过 maxB64：
@@ -125,7 +140,7 @@ function readRawFileBase64(file) {
 
 export function compressImage(file, opts = {}) {
   const maxDim = Number(opts.maxDim) > 0 ? Number(opts.maxDim) : 1280
-  const maxB64 = Number(opts.maxB64) > 0 ? Number(opts.maxB64) : DEFAULT_MAX_B64
+  const maxB64 = Number(opts.maxB64) > 0 ? Number(opts.maxB64) : getDefaultMaxB64()
   if (!file || !file.type?.startsWith('image/')) {
     return readRawFileBase64(file)
   }
@@ -146,7 +161,7 @@ export function compressImage(file, opts = {}) {
 
 export function compressBase64Image(base64Data, mime, opts = {}) {
   const maxDim = Number(opts.maxDim) > 0 ? Number(opts.maxDim) : 1280
-  const maxB64 = Number(opts.maxB64) > 0 ? Number(opts.maxB64) : DEFAULT_MAX_B64
+  const maxB64 = Number(opts.maxB64) > 0 ? Number(opts.maxB64) : getDefaultMaxB64()
   return new Promise((resolve) => {
     if (!mime?.startsWith('image/')) {
       resolve({ data: base64Data, size: Math.round((base64Data.length * 3) / 4) })

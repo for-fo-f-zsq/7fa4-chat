@@ -3,9 +3,13 @@ import { renderDocument } from '../markdown/index.js'
 import { useDialog } from '@shared/composables/useDialog.js'
 import { useToast } from '@shared/composables/useToast.js'
 import { useFileDrop } from '@shared/composables/useFileDrop.js'
-import { useToolFile, b64ToText, textToBase64 } from '@shared/ui/useToolFile.js'
+import { toolOpenFile, toolSaveFile } from '@shared/composables/useToolFile.js'
 
 const TEXT_EXT = /\.(md|markdown|txt|text)$/i
+const MD_FILTERS = [
+  { name: 'Markdown / 文本文件', extensions: ['md', 'markdown', 'txt', 'text'] },
+  { name: '所有文件', extensions: ['*'] },
+]
 
 const esc = (s) =>
   String(s ?? '').replace(
@@ -13,25 +17,45 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
   )
 
-export function useMdFileSession({ content, loadDocument }) {
+function b64ToUtf8(b64) {
+  if (!b64) return ''
+  try {
+    const bin = atob(b64)
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+    return new TextDecoder('utf-8').decode(bytes)
+  } catch {
+    return ''
+  }
+}
+
+export function useMdFileSession({ content, loadDocument, onStateChange }) {
   const dialog = useDialog()
   const toast = useToast()
 
+  const fileName = ref('')
+  const savedName = ref('')
+  const savedPath = ref('')
   const savedContent = ref('')
+  const saving = ref(false)
   const exporting = ref(false)
+  const saveState = ref('idle') // 'idle' | 'saving' | 'saved' | 'error'
   const dirty = computed(() => content.value !== savedContent.value)
 
-  const {
-    fileName,
-    savedName,
-    savedPath,
-    saving,
-    saveState,
-    saveBase64File
-  } = useToolFile({
-    defaultName: '',
-    dirtyRef: dirty
-  })
+  function notifyStateChange() {
+    if (typeof onStateChange === 'function') onStateChange()
+  }
+
+  function restoreDraft(draft) {
+    if (!draft || typeof draft !== 'object') return false
+    const text = typeof draft.content === 'string' ? draft.content : ''
+    if (!text && !draft.fileName && !draft.savedPath) return false
+    fileName.value = typeof draft.fileName === 'string' ? draft.fileName : ''
+    savedName.value = typeof draft.savedName === 'string' ? draft.savedName : fileName.value
+    savedPath.value = typeof draft.savedPath === 'string' ? draft.savedPath : ''
+    savedContent.value = typeof draft.savedContent === 'string' ? draft.savedContent : text
+    loadDocument(text)
+    return true
+  }
 
   // 打开 / 拖入都会整体替换正文：未保存时必须先问一句，否则本次编辑直接蒸发。
   async function confirmDiscard(msg) {
@@ -41,18 +65,27 @@ export function useMdFileSession({ content, loadDocument }) {
 
   async function openFile() {
     if (!(await confirmDiscard())) return
-    const r = await window.api.selectFile()
-    if (!r.success || !r.data) return
-    try {
-      const text = b64ToText(r.data)
-      fileName.value = r.name
-      savedName.value = r.name
-      savedPath.value = r.path || ''
-      savedContent.value = text
-      loadDocument(text)
-    } catch (e) {
-      await dialog.alert({ title: '读取失败', message: '读取文件失败：' + e.message })
+    const r = await toolOpenFile({
+      mode: 'text',
+      accept: '.md,.markdown,.txt,.text,text/markdown,text/plain',
+      title: '打开 Markdown 文件',
+      filters: MD_FILTERS,
+    })
+    if (!r || r.canceled) return
+    if (!r.success) {
+      await dialog.alert({ title: '读取失败', message: '读取文件失败：' + (r.error || '未知错误') })
+      return
     }
+    const text = typeof r.text === 'string' && r.text.length > 0 ? r.text : b64ToUtf8(r.base64)
+    const name = r.name || (r.path ? String(r.path).split(/[\\/]/).pop() : '') || '未命名.md'
+    fileName.value = name
+    savedName.value = name
+    savedPath.value = r.path || ''
+    savedContent.value = text
+    saveState.value = 'idle'
+    loadDocument(text)
+    notifyStateChange()
+    toast.showToast(`已打开：${name}`, 'success', 2000)
   }
 
   async function newFile() {
@@ -64,21 +97,48 @@ export function useMdFileSession({ content, loadDocument }) {
     savedName.value = ''
     savedPath.value = ''
     savedContent.value = ''
+    saveState.value = 'idle'
     loadDocument('')
+    notifyStateChange()
+    toast.showToast('已新建文档', 'info', 1600)
   }
 
   async function save(forceDialog = false) {
     if (saving.value) return
-    const name = (fileName.value && fileName.value.trim()) || '未命名.md'
-    await saveBase64File({
-      base64: textToBase64(content.value),
-      name,
-      mime: 'text/markdown',
-      forceDialog,
-      onSuccess: () => {
-        savedContent.value = content.value
+    const rawName = (fileName.value && fileName.value.trim()) || '未命名.md'
+    const name = /\.[a-z0-9]+$/i.test(rawName) ? rawName : `${rawName}.md`
+    saving.value = true
+    saveState.value = 'saving'
+    try {
+      const r = await toolSaveFile({
+        name,
+        savedPath: forceDialog ? '' : savedPath.value,
+        text: content.value,
+        mime: 'text/markdown',
+      })
+      if (r && r.canceled) {
+        saveState.value = 'idle'
+        return
       }
-    })
+      if (!r || !r.success) {
+        saveState.value = 'error'
+        await dialog.alert({ title: '保存失败', message: '保存失败：' + ((r && r.error) || '未知错误') })
+        return
+      }
+      const finalName = r.name || name
+      fileName.value = finalName
+      savedName.value = finalName
+      savedPath.value = r.path || (forceDialog ? '' : savedPath.value)
+      savedContent.value = content.value
+      saveState.value = 'saved'
+      notifyStateChange()
+      toast.showToast(r.path ? `已保存：${finalName}` : `已导出：${finalName}`, 'success', 2000)
+    } catch (e) {
+      saveState.value = 'error'
+      await dialog.alert({ title: '保存失败', message: '保存失败：' + ((e && e.message) || '未知错误') })
+    } finally {
+      saving.value = false
+    }
   }
 
   function saveAs() {
@@ -87,7 +147,14 @@ export function useMdFileSession({ content, loadDocument }) {
 
   async function exportPng() {
     if (exporting.value) return
-    if (!content.value.trim()) return
+    if (!content.value.trim()) {
+      toast.showToast('文档内容为空', 'warning', 1800)
+      return
+    }
+    if (typeof window === 'undefined' || typeof window.api?.exportMarkdownPng !== 'function') {
+      toast.showToast('当前环境暂不支持导出图片，请使用导出 HTML', 'warning', 2400)
+      return
+    }
     exporting.value = true
     try {
       const r = await window.api.exportMarkdownPng(fileName.value || '未命名.md', renderDocument(content.value))
@@ -111,7 +178,9 @@ export function useMdFileSession({ content, loadDocument }) {
     }
     const html = renderDocument(content.value)
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      if (typeof window !== 'undefined' && window.tool7fa4?.clipboard?.writeText) {
+        await window.tool7fa4.clipboard.writeText(html)
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(html)
       } else if (typeof document !== 'undefined') {
         const ta = document.createElement('textarea')
@@ -138,7 +207,7 @@ export function useMdFileSession({ content, loadDocument }) {
     exporting.value = true
     try {
       const docHtml = renderDocument(content.value)
-      const title = (fileName.value || '未命名').replace(/\.(md|markdown|txt)$/i, '')
+      const title = (fileName.value || '未命名').replace(/\.(md|markdown|txt|text)$/i, '')
       const fullHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -183,12 +252,12 @@ hr { height: 0.25em; padding: 0; margin: 24px 0; background-color: #d0d7de; bord
 ${docHtml}
 </body>
 </html>`
-      const base64 = textToBase64(fullHtml)
-      const baseName = title + '.html'
-      const r = await window.api.downloadFile(base64, baseName, 'text/html')
+      const baseName = `${title}.html`
+      const r = await toolSaveFile({ name: baseName, text: fullHtml, mime: 'text/html' })
+      if (r && r.canceled) return
       if (r && r.success) {
-        toast.showToast('已导出 HTML 文件', 'success', 2000)
-      } else if (!r || !r.canceled) {
+        toast.showToast(`已导出：${r.name || baseName}`, 'success', 2000)
+      } else {
         await dialog.alert({ title: '导出失败', message: '导出 HTML 失败：' + ((r && r.error) || '未知错误') })
       }
     } catch (e) {
@@ -211,27 +280,32 @@ ${docHtml}
         savedName.value = file.name
         savedPath.value = ''
         savedContent.value = text
+        saveState.value = 'idle'
         loadDocument(text)
+        notifyStateChange()
+        toast.showToast(`已打开：${file.name}`, 'success', 2000)
       }
       reader.readAsText(file, 'utf-8')
-    }
+    },
   })
 
   return {
     fileName,
     savedName,
     savedPath,
+    savedContent,
     saving,
     exporting,
     dirty,
     saveState,
     dropZoneProps,
+    restoreDraft,
     openFile,
     newFile,
     save,
     saveAs,
     exportPng,
     copyHtml,
-    exportHtml
+    exportHtml,
   }
 }

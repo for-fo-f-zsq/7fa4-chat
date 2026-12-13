@@ -21,6 +21,13 @@ export const diagnostics = reactive({
   events: [],
 })
 
+export function resetDiagnostics() {
+  diagnostics.stage = '启动同步引擎'
+  diagnostics.stageAt = Date.now()
+  diagnostics.rpc.splice(0, diagnostics.rpc.length)
+  diagnostics.events.splice(0, diagnostics.events.length)
+}
+
 export function recordStage(name, detail = '') {
   diagnostics.stage = detail ? `${name}（${detail}）` : name
   diagnostics.stageAt = Date.now()

@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { store } from '../../store.js'
 import { getConvoKey } from '../../utils.js'
+import { persistNow, schedulePersistSave } from './useChatPersistence.js'
 
 /**
  * 会话草稿自动保存与恢复（文字 + 待发送文件列表）。
@@ -13,6 +14,10 @@ export function useInputDrafts({ pageType, pageId, inputText, pendingFiles }) {
 
   function syncDraftToStore(key) {
     if (!key) return
+    const prevText = store.drafts[key]
+    const prevFiles = store.drafts[key + '_files']
+    const prevFilesJson = prevFiles ? JSON.stringify(prevFiles) : ''
+
     if (inputText.value.trim()) store.drafts[key] = inputText.value
     else delete store.drafts[key]
 
@@ -27,6 +32,11 @@ export function useInputDrafts({ pageType, pageId, inputText, pendingFiles }) {
       if (store.drafts[key] && store.drafts[key].startsWith('📄 ')) {
         delete store.drafts[key]
       }
+    }
+
+    const nextFilesJson = store.drafts[key + '_files'] ? JSON.stringify(store.drafts[key + '_files']) : ''
+    if (store.drafts[key] !== prevText || nextFilesJson !== prevFilesJson) {
+      schedulePersistSave(800)
     }
   }
 
@@ -57,8 +67,12 @@ export function useInputDrafts({ pageType, pageId, inputText, pendingFiles }) {
   })
 
   function clearCurrentDraft() {
-    delete store.drafts[convoKey.value]
-    delete store.drafts[convoKey.value + '_files']
+    const key = convoKey.value
+    const hadDraft = key && (key in store.drafts || (key + '_files') in store.drafts)
+    delete store.drafts[key]
+    delete store.drafts[key + '_files']
+    if (hadDraft) void persistNow()
+    else void schedulePersistSave(150)
   }
 
   return {

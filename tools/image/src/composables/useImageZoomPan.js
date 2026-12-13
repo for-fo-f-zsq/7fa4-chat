@@ -76,7 +76,10 @@ export function useImageZoomPan() {
   }
 
   function onWheel(e) {
-    if (!e.ctrlKey && !e.metaKey) return
+    if (!e.ctrlKey && !e.metaKey) {
+      const wrap = wrapEl.value
+      if (!wrap || (e.target && !wrap.contains(e.target))) return
+    }
     e.preventDefault()
     const factor = e.deltaY < 0 ? 1.1 : 0.9
     zoomTo(zoomScale.value * factor, { clientX: e.clientX, clientY: e.clientY })

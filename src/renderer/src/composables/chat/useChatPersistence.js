@@ -218,6 +218,9 @@ export function useChatPersistence() {
   let activeSavePromise = null
   let rerunRequested = false
   let debounceTimer = null
+  let retryTimer = null
+  let retryCount = 0
+  const MAX_SAVE_RETRIES = 3
 
   function resetLoadedUid() {
     loadedDataUid.value = null
@@ -227,6 +230,11 @@ export function useChatPersistence() {
       clearTimeout(debounceTimer)
       debounceTimer = null
     }
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+    retryCount = 0
   }
 
   function clearDirtyState() {
@@ -286,7 +294,10 @@ export function useChatPersistence() {
       if (!obj) return
       const meta = plainCopy(obj)
       const ckey = kind + ':' + id
-      const sig = JSON.stringify(meta)
+      // 忽略易变的内部刷新时间戳 _fetchedAt，避免排行榜轮询触发全量会话反复落盘
+      const sigMeta = meta && typeof meta === 'object' ? { ...meta } : meta
+      if (sigMeta && typeof sigMeta === 'object') delete sigMeta._fetchedAt
+      const sig = JSON.stringify(sigMeta)
       if (savedConvoSig.get(ckey) === sig) return
       pendingConvoSig.set(ckey, sig)
       convos.push({ kind, cid: Number(id), meta })
@@ -365,6 +376,10 @@ export function useChatPersistence() {
       clearTimeout(debounceTimer)
       debounceTimer = null
     }
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
     const uid = store.self.uid
     if (!uid) return
     if (activeSavePromise) {
@@ -377,8 +392,16 @@ export function useChatPersistence() {
         rerunRequested = false
         try {
           await saveAllOnce()
+          retryCount = 0
         } catch (e) {
           console.error('[Persistence] saveAll 失败:', e)
+          if (!rerunRequested && store.self.uid && retryCount < MAX_SAVE_RETRIES) {
+            const delay = 1000 * Math.pow(2, retryCount++)
+            retryTimer = setTimeout(() => {
+              retryTimer = null
+              saveAll()
+            }, delay)
+          }
         }
       } while (rerunRequested && store.self.uid)
     })().finally(() => {
@@ -576,6 +599,7 @@ export function useChatPersistence() {
   activePersistFns = { saveAll, scheduleSave }
 
   return {
+    loadedDataUid,
     saveAll,
     scheduleSave,
     ensureConvoMessages,

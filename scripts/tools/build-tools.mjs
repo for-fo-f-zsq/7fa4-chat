@@ -1,21 +1,27 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
- * scripts/tools/build-tools.mjs —— 逐个构建 tools/<id> 并生成 dist-tools/tools.json。
+ * scripts/tools/build-tools.mjs —— 逐个构建 tools/<id>，产出商店 zip 并生成 dist-tools/tools.json。
  *
  * 用法：
  *   node scripts/tools/build-tools.mjs                 # 构建全部工具
  *   node scripts/tools/build-tools.mjs --only calculator            # 只构建一个
- *   node scripts/tools/build-tools.mjs --only calculator,timer      # 只构建多个
+ *   node scripts/tools/build-tools.mjs --only calculator,markdown      # 只构建多个
  *   node scripts/tools/build-tools.mjs --clean         # 先清空 dist-tools/ 再构建
  *
  * 流程：
- *   1. 读 tools/<id>/tool.json（id/name/desc/version/minAppVersion/entry）；
+ *   1. 读 tools/<id>/tool.json（id/name/desc/version/minAppVersion/entry），并校验同目录 manifest.json
+ *      的 id/version/entry 与之一致（防止「版本只 bump 一个文件」导致商店包版本错位）；
  *   2. 对每个工具调用本地 vite：`node node_modules/vite/bin/vite.js build --config tools.vite.config.mjs`，
  *      通过环境变量传 TOOL_ID / TOOL_VERSION（tools.vite.config.mjs 负责 root/outDir/base 等）；
  *   3. math 工具构建后把 tools/math/geogebra/（GeoGebra 官方 calculator.html + HTML5 运行时）原样复制到
  *      dist-tools/math/<version>/geogebra/ —— 它不经过 Vite 打包，只是静态资源；
- *   4. 扫描 dist-tools/ 生成 dist-tools/tools.json（spec §2 schema，含每个文件的 size 与 sha256）；
- *   5. 打印逐工具体积表与总耗时/总体积。
+ *   4. 把 dist-tools/<id>/<version>/ 打成可上架商店包 dist-tools/packages/<id>-<version>.zip
+ *      （zip 内为 manifest.json + 全部产物文件，manifest 内写入 files 完整性清单，客户端可直接安装）；
+ *   5. 扫描 dist-tools/ 生成 dist-tools/tools.json（spec §2 schema，含每个文件的 size/sha256 与
+ *      商店包的 path/size/sha256）；
+ *   6. 打印逐工具体积表与总耗时/总体积。
+ *
+ * 提交：构建完成后按站点流程提交 zip（POST /api/tools/submit），不再走 GitLab TOOLS 通道。
  *
  * 依赖约束：只用 Node 标准库 + 本地 node_modules 里已有的 vite，不新增任何依赖，也不依赖 bash。
  * Windows / Linux / macOS 均可直接运行（CI 里是 ubuntu + node 22）。
@@ -34,6 +40,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createZipBuffer } from './zip-util.mjs'
 
 const MANIFEST_SCHEMA = 1
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
@@ -42,6 +49,7 @@ const TOOL_ID_RE = /^[a-z0-9][a-z0-9_-]*$/
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const toolsDir = resolve(rootDir, 'tools')
 const distDir = resolve(rootDir, 'dist-tools')
+const packagesDir = join(distDir, 'packages')
 const manifestPath = join(distDir, 'tools.json')
 const viteBin = join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js')
 const viteConfig = join(rootDir, 'config', 'tools.vite.config.mjs')
@@ -79,6 +87,16 @@ function toPosix(p) {
 
 function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+}
+
+/**
+ * 读取 JSON 文件（容忍 Windows 编辑器常见 UTF-8 BOM，否则 JSON.parse 会抛
+ * "Unexpected token '\uFEFF'" 导致构建中断；历史 manifest 里确实出现过 BOM）。
+ */
+function readJsonFile(filePath) {
+  let text = readFileSync(filePath, 'utf8')
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+  return JSON.parse(text)
 }
 
 /** 递归列出目录下所有文件（返回绝对路径 + 相对目录的 posix 路径） */
@@ -147,6 +165,32 @@ function parseArgs(argv) {
  * 工具清单
  * ------------------------------------------------------------------ */
 
+/** 校验 tools/<id>/manifest.json 与 tool.json 的关键字段一致（防止版本只 bump 一处） */
+function assertManifestConsistent(toolRoot, dirName, tool) {
+  const manifestSrc = join(toolRoot, 'manifest.json')
+  if (!existsSync(manifestSrc)) {
+    log(`[warn] tools/${dirName} 缺少 manifest.json：商店包将缺少名称/权限等元数据`)
+    return
+  }
+  let manifest
+  try {
+    manifest = readJsonFile(manifestSrc)
+  } catch (e) {
+    fail(`tools/${dirName}/manifest.json 不是合法 JSON：${e.message}`)
+  }
+  const mismatches = []
+  if (manifest.id !== undefined && manifest.id !== tool.id) mismatches.push(`id=${manifest.id}（tool.json ${tool.id}）`)
+  if (manifest.version !== undefined && manifest.version !== tool.version) {
+    mismatches.push(`version=${manifest.version}（tool.json ${tool.version}）`)
+  }
+  if (manifest.entry !== undefined && manifest.entry !== tool.entry) {
+    mismatches.push(`entry=${manifest.entry}（tool.json ${tool.entry}）`)
+  }
+  if (mismatches.length > 0) {
+    fail(`tools/${dirName}/manifest.json 与 tool.json 不一致：${mismatches.join('，')}。请同步两处后再构建。`)
+  }
+}
+
 function listTools() {
   if (!existsSync(toolsDir)) fail(`工具源码目录不存在：${toolsDir}`)
 
@@ -166,7 +210,7 @@ function listTools() {
 
     let meta
     try {
-      meta = JSON.parse(readFileSync(metaPath, 'utf8'))
+      meta = readJsonFile(metaPath)
     } catch (e) {
       fail(`tools/${dirName}/tool.json 不是合法 JSON：${e.message}`)
     }
@@ -197,6 +241,8 @@ function listTools() {
       // Vite 以 root 下的 index.html 作为唯一入口，缺了它构建必然失败，提前报错更清晰
       fail(`tools/${dirName}/index.html 不存在（Vite 构建入口）`)
     }
+
+    assertManifestConsistent(toolRoot, dirName, { id: meta.id, version: meta.version, entry })
 
     tools.push({
       id: meta.id,
@@ -254,6 +300,12 @@ function buildTool(tool) {
     copied = copyGeogebra(outDir)
   }
 
+  // 把完整 manifest.json 一并打进工具包产物目录，确保本地构建包与商店包结构完全一致
+  const manifestSrc = join(toolsDir, tool.id, 'manifest.json')
+  if (existsSync(manifestSrc)) {
+    cpSync(manifestSrc, join(outDir, 'manifest.json'))
+  }
+
   return {
     durationMs: Date.now() - startedAt,
     geogebra: copied
@@ -271,6 +323,71 @@ function copyGeogebra(outDir) {
   const size = files.reduce((sum, file) => sum + statSync(file.full).size, 0)
   log(`[math] 已复制 GeoGebra 运行时：${files.length} 个文件，${formatBytes(size)} → ${toPosix(relative(rootDir, dest))}/`)
   return { files: files.length, size }
+}
+
+/* ------------------------------------------------------------------ *
+ * 商店包（zip）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 把 dist-tools/<id>/<version>/ 打成可上架商店包 dist-tools/packages/<id>-<version>.zip。
+ * zip 内为 manifest.json + 全部产物文件；manifest.json 里写入 files 完整性清单，
+ * 使该 zip 既能被站点 /api/tools/submit 接收，也能被客户端 installFromZipBytes 直接校验安装。
+ * @returns {{path: string, size: number, sha256: string}} 相对 dist-tools/ 的包路径与哈希
+ */
+function buildToolPackage(tool, files, {
+  versionDir = resolve(distDir, tool.id, tool.version),
+  outDir = packagesDir
+} = {}) {
+  const versionManifestPath = join(versionDir, 'manifest.json')
+
+  let manifest = { id: tool.id, name: tool.name, version: tool.version, entry: tool.entry }
+  if (existsSync(versionManifestPath)) {
+    try {
+      manifest = readJsonFile(versionManifestPath)
+    } catch (e) {
+      fail(`[${tool.id}] 产物中的 manifest.json 不是合法 JSON：${e.message}`)
+    }
+  } else {
+    log(`[warn] [${tool.id}] 产物缺少 manifest.json，商店包使用 tool.json 生成的最小 manifest`)
+  }
+
+  const payloadFiles = files.filter((file) => file.path !== 'manifest.json')
+  if (payloadFiles.length === 0) fail(`[${tool.id}] 除 manifest.json 外没有可打包的产物文件`)
+
+  const zipManifest = {
+    ...manifest,
+    id: tool.id,
+    name: manifest.name || tool.name,
+    version: tool.version,
+    entry: tool.entry,
+    files: payloadFiles.map((file) => ({ path: file.path, size: file.size, sha256: file.sha256 }))
+  }
+
+  const entries = [
+    {
+      rel: 'manifest.json',
+      data: Buffer.from(`${JSON.stringify(zipManifest, null, 2)}\n`, 'utf8')
+    },
+    ...payloadFiles.map((file) => ({ rel: file.path, full: join(versionDir, file.path) }))
+  ]
+  const zipBuf = createZipBuffer(entries)
+
+  mkdirSync(outDir, { recursive: true })
+  // 同一工具的旧版本包直接清掉，避免把过期 zip 误提交到站点
+  for (const name of readdirSync(outDir)) {
+    if (name.startsWith(`${tool.id}-`) && name.endsWith('.zip')) {
+      rmSync(join(outDir, name), { force: true })
+    }
+  }
+
+  const fileName = `${tool.id}-${tool.version}.zip`
+  writeFileSync(join(outDir, fileName), zipBuf)
+  return {
+    path: `packages/${fileName}`,
+    size: zipBuf.length,
+    sha256: createHash('sha256').update(zipBuf).digest('hex')
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -311,14 +428,16 @@ function buildManifest(tools) {
       entry: tool.entry,
       size,
       minAppVersion: tool.minAppVersion,
-      files
+      files,
+      // 可上架商店包（zip 内含 manifest.json + 全部文件），path 相对 dist-tools/
+      package: buildToolPackage(tool, files)
     })
   }
 
   if (missing.length > 0) {
     log('')
     log(`[warn] 以下工具尚未构建，未写入 tools.json：${missing.join(', ')}`)
-    log('[warn] 如果这是 --only 局部构建可以忽略；要发布到 GitLab 前请执行一次全量构建。')
+    log('[warn] 如果这是 --only 局部构建可以忽略；要提交到站点前请执行一次全量构建（会重新打包 zip）。')
   }
 
   const manifest = {
@@ -388,26 +507,37 @@ function main() {
   log('产物汇总')
   log('==============================================================')
   const idWidth = Math.max(10, ...manifest.tools.map((item) => item.id.length))
-  log(`${'工具'.padEnd(idWidth)}  ${'版本'.padEnd(8)} ${'文件数'.padStart(6)}  ${'体积'.padStart(10)}`)
+  log(
+    `${'工具'.padEnd(idWidth)}  ${'版本'.padEnd(8)} ${'文件数'.padStart(6)}  ${'体积'.padStart(10)}  ${'商店包'.padStart(10)}`
+  )
   for (const item of manifest.tools) {
     log(
-      `${item.id.padEnd(idWidth)}  ${item.version.padEnd(8)} ${String(item.files.length).padStart(6)}  ${formatBytes(item.size).padStart(10)}`
+      `${item.id.padEnd(idWidth)}  ${item.version.padEnd(8)} ${String(item.files.length).padStart(6)}  ${formatBytes(item.size).padStart(10)}  ${formatBytes(item.package.size).padStart(10)}`
     )
   }
   const totalFiles = manifest.tools.reduce((sum, item) => sum + item.files.length, 0)
   const totalSize = manifest.tools.reduce((sum, item) => sum + item.size, 0)
+  const totalPackageSize = manifest.tools.reduce((sum, item) => sum + item.package.size, 0)
   log('--------------------------------------------------------------')
-  log(`${'合计'.padEnd(idWidth)}  ${''.padEnd(8)} ${String(totalFiles).padStart(6)}  ${formatBytes(totalSize).padStart(10)}`)
+  log(
+    `${'合计'.padEnd(idWidth)}  ${''.padEnd(8)} ${String(totalFiles).padStart(6)}  ${formatBytes(totalSize).padStart(10)}  ${formatBytes(totalPackageSize).padStart(10)}`
+  )
   if (missing.length > 0) log(`未构建：${missing.join(', ')}（tools.json 未包含）`)
   log('')
   log(`清单：${toPosix(relative(rootDir, manifestPath))}（schema ${manifest.schema}，${manifest.tools.length} 个工具）`)
+  log(`商店包：${toPosix(relative(rootDir, packagesDir))}/（${manifest.tools.length} 个 zip，可直接提交站点 /api/tools/submit）`)
   log(`总耗时：${((Date.now() - startedAt) / 1000).toFixed(1)}s`)
 }
 
-try {
-  main()
-} catch (error) {
-  console.error('')
-  console.error(`[tools] 构建失败：${error && error.message ? error.message : error}`)
-  process.exitCode = 1
+export { buildManifest, buildToolPackage, listTools }
+
+const invokedPath = process.argv[1] ? resolve(process.argv[1]) : ''
+if (invokedPath && invokedPath === resolve(fileURLToPath(import.meta.url))) {
+  try {
+    main()
+  } catch (error) {
+    console.error('')
+    console.error(`[tools] 构建失败：${error && error.message ? error.message : error}`)
+    process.exitCode = 1
+  }
 }

@@ -1,4 +1,4 @@
-# 7FA4 Chat 开发指南（5.0.0 / Electron）
+# 7FA4 Chat 开发指南（5.1.0 / Electron）
 
 > 面向仓库贡献者的实操手册：环境、目录约定、命令、调试、工具开发、打包发布与常见坑。
 > 架构与设计说明见 [ARCHITECTURE.md](ARCHITECTURE.md)；工具扩展的对外规范见 [tools/工具开发协议.md](tools/工具开发协议.md)。
@@ -78,7 +78,7 @@ npm run dev
 | `npm run build:tools` | 构建全部工具到 `dist-tools/`（可加 `-- --only <id>`） |
 | `npm run install:tools:local` | 只安装 `dist-tools/` 到本机 `userData` |
 | `npm run tools:local` | `build:tools` + 安装到本机，工具开发最常用 |
-| `npm run publish:tools` | 发布工具包（默认 dry-run，`--apply` 才真正上传） |
+| `npm run publish:tools` | 历史兼容脚本：只打印待提交的商店 zip 与站点提交流程，不再上传（真实提交为 `POST /api/tools/submit`） |
 | `npm run build:web` | 网页版构建到 `out/web/` |
 | `npm run build:web:site` | 网页版构建并同步到 `site/public/web/` |
 | `npm run build:android:assets` | 构建 Android 使用的渲染层产物 |
@@ -142,7 +142,7 @@ tools/<id>/
 ```bash
 npm run build:tools -- --only calculator   # 只构建一个工具
 npm run tools:local                        # 构建全部 + 安装到本机 userData
-npm run install:tools:local -- --only timer --dry-run   # 只看会做什么
+npm run install:tools:local -- --only calculator --dry-run   # 只看会做什么
 ```
 
 安装目标是 `userData/tools/<id>/<version>/` + `installed.json`（与线上安装落盘形状一致）；工具中心打开工具时通过 `tool://` 加载当前 `installed.json` 记录的版本。
@@ -151,8 +151,8 @@ npm run install:tools:local -- --only timer --dry-run   # 只看会做什么
 
 - 从工具中心打开工具窗；关闭有未保存改动的工具窗会弹确认；主题切换应实时下发；
 - 工具单测放在 `tools/<id>/src/__tests__/`，并挂入 `npm test` 的 `test:tools`；
-- 发布：`npm run publish:tools` 默认 dry-run，确认计划无误后由 CI（`.github/workflows/tools.yml`）用 `--apply` 发布到 GitLab `TOOLS/latest`；
-- 发布脚本会生成带 `size` / `sha256` 的 `tools.json`，客户端安装时逐文件校验 —— 手动改 `dist-tools/` 产物会导致校验失败，请改源码重新构建。
+- 发布：`npm run build:tools` 打出商店 zip 后，先 `POST /api/tools/dev/token` 换取作者令牌，再以 raw zip（`Authorization: Bearer <token>`、`Content-Type: application/zip`）提交到 `POST /api/tools/submit`；新工具进入待审队列，同作者版本升级可直接发布，审核通过后由 `GET /api/tools/catalog` 公开目录、`GET /api/tools/:id/download` 下发 zip，客户端据此安装；`npm run publish:tools` 仅为历史兼容脚本（只打印清单与提交流程，不再上传）；
+- 商店包为 `dist-tools/packages/<id>-<version>.zip`，包内 `manifest.json` 的 `files` 带 `size` / `sha256`，商店端与客户端都会校验 —— 手动改 `dist-tools/` 产物会导致校验失败，请改源码重新构建。
 
 ## 7. 主进程与引擎改动
 
@@ -196,8 +196,8 @@ npm run dist   # 安装包（Windows NSIS/zip，Linux AppImage/deb，macOS dmg/z
 ### 9.2 CI 发布
 
 1. 修改 `package.json` 版本号，并在 `CHANGELOG` 顶部补对应版本段落（CI 会校验两者与 tag 一致，不一致直接拦截）；
-2. 推送 `v5.0.0` 形式的 tag（或手动触发 `Build & Release`）；
-3. 流水线：前置校验 → `npm test` → 三平台打包 → GitHub Releases（保留全部历史）+ GitLab 项目 886 `latest/`（只保留最新）；
+2. 推送 `v5.1.0` 形式的 tag（或手动触发 `Build & Release`）；
+3. 流水线：前置校验 → `npm test` → 三平台打包 → GitHub Releases（保留全部历史）+ GitLab 项目 886 `latest/`（只保留最新）；工具包不随应用发版，本机 `npm run build:tools` 打出 zip 后提交到站点工具商店（`POST /api/tools/submit`，与应用 CI 解耦）；
 4. 服务器自动部署见 [deploy/README.md](../deploy/README.md)（systemd + 拉取脚本 + `/healthz` 校验）。
 
 > 自动更新只在打包态（`app.isPackaged`）生效；验证更新流程请用 `npm run dist` 的产物，而不是 `npm run dev`。

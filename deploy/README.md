@@ -2,7 +2,7 @@
 
 本目录提供一套免人工 SSH 的服务端自动部署方案：服务器通过 `systemd timer` 每分钟检查一次 GitHub `origin/main` 是否有新提交，发现更新后自动拉取、按需增量安装依赖与构建网页端（官网 `/` 与网页版 `/7fa4-chat/web/`），重启 `7fa4-chat-site` 并做健康校验；若新提交导致启动或健康检查失败，会自动回滚到上一个可用提交（并在必要时恢复构建前静态文件快照）。
 
-> 5.0.0 主线为 **Electron 桌面端 + 网页版（同一套渲染层代码）** 的纯 Node 方案。服务端**不构建 Electron 桌面包**，桌面端安装包由 GitHub Actions（`.github/workflows/release.yml`）构建并发布到 GitLab Generic Package；工具包由开发者本机 `npm run publish:tools` 发布，不进入 CI。
+> 5.1.0 主线为 **Electron 桌面端 + 网页版（同一套渲染层代码）** 的纯 Node 方案（5.0.0 为上一代技术栈版本）。服务端**不构建 Electron 桌面包**，桌面端安装包由 GitHub Actions（`.github/workflows/release.yml`）构建并发布到 GitLab Generic Package；工具包由开发者本机 `npm run build:tools` 打出 zip 后提交到站点工具商店（`POST /api/tools/submit`），不进入 CI。
 
 ## 文件说明
 
@@ -36,14 +36,14 @@
 git clone https://github.com/for-fo-f-zsq/7fa4-chat.git ~/7fa4-chat
 cd ~/7fa4-chat
 
-# 2. 执行初始化（会保留并迁移旧反馈数据；5.0.0 不再需要反馈后台密码）
+# 2. 执行初始化（会保留并迁移旧反馈数据；5.1.0 不再需要反馈后台密码）
 sudo bash deploy/setup-server.sh
 ```
 
 初始化会写入：
 
 - `/etc/7fa4-chat/site.env`（`root:<部署用户>`，640）：`HOST`、`PORT`、`GITLAB_BASE`、`GITLAB_PROJECT`、`OJ_BASE_URL`、`SITE_DATA_DIR`、`FEEDBACK_DIR`、`ADMIN_DATA_DIR`、`TOOLS_DATA_DIR`。
-  - 5.0.0 已删除反馈后台「口令登录」（`POST /api/feedback/admin/login` → 404），`FEEDBACK_ADMIN_PASSWORD` 废弃；已有 `site.env` 中的该行可手动删除。
+  - 5.1.0 已删除反馈后台「口令登录」（`POST /api/feedback/admin/login` → 404），`FEEDBACK_ADMIN_PASSWORD` 废弃；已有 `site.env` 中的该行可手动删除。
   - 真实数据位于 `site/data/`（不入库）；反馈附件与历史数据默认放在 `/var/lib/7fa4-chat/feedback`。
 - `/etc/7fa4-chat/deploy.env`（644）：`REPO_DIR`、`REMOTE`、`BRANCH`、`SERVICE_NAME`、`PORT`、`HEALTH_URL`、`DEPLOY_PROXY`。
   - 若已有 `site.env` 使用非默认端口（如生产历史值 `5388`），脚本会沿用该 `PORT` 生成 `HEALTH_URL`，避免健康检查端口不一致。
@@ -94,7 +94,7 @@ sudo -u jxoi bash /home/jxoi/7fa4-chat/deploy/auto-deploy.sh --dry-run
 
 | 场景 | 负责方 | 说明 |
 | :--- | :--- | :--- |
-| 桌面端安装包（Windows/macOS/Linux/Android） | GitHub Actions `release.yml` | 打 `v*` tag 或手动触发；构建后发布到 GitLab Generic Package 并生成 `latest.json`（含网页版信息不随桌面包发布） |
+| 桌面端安装包（Windows/macOS/Linux/Android） | GitHub Actions `release.yml` | 打 `v*` tag 或手动触发；构建后发布到 GitLab Generic Package 并生成 `latest.yml`（含网页版信息不随桌面包发布） |
 | 官网 + 网页版部署 | 服务器 `auto-deploy.sh` | 每次 `main` 更新后自动构建与发布，无需 CI 产物 |
-| 工具包（tools/） | 开发者本机 `npm run publish:tools` | 不进入应用 CI |
+| 工具包（tools/） | 开发者本机 `npm run build:tools` + 站点提交 | 打出的 zip 提交到站点工具商店（`POST /api/tools/submit`，审核通过后客户端从 `/api/tools/catalog` 获取），不进入应用 CI |
 | CI 网页构建校验 | `release.yml` 的 `build-web` job | 独立 job 验证同 commit 可构建官网+网页版，不阻塞发布 |

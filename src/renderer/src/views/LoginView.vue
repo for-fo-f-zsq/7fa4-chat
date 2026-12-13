@@ -85,7 +85,8 @@ const loading = ref(false)
 
 const apiUrlOptions = [
   { value: 'https://jx.7fa4.cn', label: 'jx.7fa4.cn' },
-  { value: 'https://in.7fa4.cn', label: 'in.7fa4.cn' }
+  { value: 'https://in.7fa4.cn', label: 'in.7fa4.cn' },
+  { value: 'https://chat.forfof.cloud', label: 'chat.forfof.cloud' }
 ]
 
 function showError(msg) {
@@ -171,11 +172,19 @@ onMounted(async () => {
       setting.loginPassword = ''
       await window.api.saveSetting(setting)
     } else if (setting.keepLogin && setting.loginUsername && setting.loginPassword) {
-      // 已保存账号 + 保持登录：自动填充并直接进入主界面（不再要求手动点登录）
+      // 已保存当前后端的账号 + 保持登录：自动填充
       username.value = setting.loginUsername
       password.value = setting.loginPassword
       remember.value = true
-      // 若本地已有登录标记跳过；否则仍走用户手动确认。此处保持手动登录（避免无会话时误导）
+      // 切换 serverId 后带一次性标记时，自动尝试使用该后端保存的密码登录
+      try {
+        if (localStorage.getItem('7fa4_auto_login') === '1') {
+          localStorage.removeItem('7fa4_auto_login')
+          login()
+        }
+      } catch {}
+    } else {
+      try { localStorage.removeItem('7fa4_auto_login') } catch {}
     }
   } catch {}
 })

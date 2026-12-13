@@ -80,7 +80,7 @@ export function createOnboardingSteps(baseline) {
       type: 'free',
       icon: 'fa-project-diagram',
       title: '玩一下 Graph Editor',
-      text: '工具箱 → Graph Editor：点空白处建点、拖点之间连边，再试试工具栏的力导向布局和算法高亮。这一整片都可以随便点。',
+      text: '工具箱 → Graph Editor：点空白建点、拖点连边，左键平移画布、双指/滚轮缩放，还有力导向布局和算法高亮。',
       resolve: () =>
         document.querySelector('.graph-tool') ||
         byText('.tool-card', 'Graph Editor') ||
@@ -93,7 +93,7 @@ export function createOnboardingSteps(baseline) {
       type: 'free',
       icon: 'fa-palette',
       title: '挑一个喜欢的主题',
-      text: '点头像 → 设置 → 主题：6 套预设配色还能自定义，点开就能实时预览，整个界面马上换新感觉。',
+      text: '点头像 → 设置：单列滚动搭配目录引导，可换主题、开启上课免打扰、查看存储空间分布并自定义清理。',
       resolve: () =>
         document.querySelector('.ui-modal') ||
         document.querySelector('.theme-row') ||

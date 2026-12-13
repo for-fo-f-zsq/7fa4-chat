@@ -21,10 +21,11 @@ let fetchInflight = null
 let testNoticeSeq = 0
 
 export function getNoticeOriginBase() {
-  const raw = String(store.setting?.apiUrl || DEFAULT_API_URL)
-    .replace(/^http:\/\//, 'https://')
-    .replace(/\/+$/, '')
-  return `${raw}:8888`
+  const raw = String(store.setting?.apiUrl || DEFAULT_API_URL).trim().replace(/\/+$/, '')
+  if (/^https?:\/\/(jx|in)\.7fa4\.cn$/i.test(raw)) {
+    return `${raw.replace(/^http:\/\//i, 'https://')}:8888`
+  }
+  return `${DEFAULT_API_URL.replace(/^http:\/\//i, 'https://')}:8888`
 }
 
 export function openNoticeJumpUrl(jumpUrl) {

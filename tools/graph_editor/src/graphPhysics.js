@@ -24,7 +24,7 @@ export const DEFAULT_PHYSICS_PARAMS = Object.freeze({
   dt: 0.04,
   softening: 24,
   repulsionScale: 220000,
-  gravity: 0.08
+  gravity: 0.12
 })
 
 export function nodeMass(node) {
@@ -135,8 +135,8 @@ export function computeConservativeForces(nodes, edges, params = {}) {
   }
 
   // 向心引力：默认指向质心（严格内力，满足牛顿第三定律与动量/能量守恒，防止非连通块无限远离）；
-  // 传入固定 gravityCenter 时指向固定点，让整图收敛到视野中心。
-  if (p.gravity > 0 && nCount > 1) {
+  // 传入固定 gravityCenter（如原点 {x:0,y:0}）时指向固定世界坐标点，避免平衡时整体朝单一方向漂移。
+  if (p.gravity > 0 && (p.gravityCenter ? nCount >= 1 : nCount > 1)) {
     let centerX = 0
     let centerY = 0
     if (p.gravityCenter) {

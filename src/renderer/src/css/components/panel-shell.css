@@ -79,8 +79,25 @@
   overflow: hidden;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 720px) {
   .panel-shell {
-    padding: var(--space-3) var(--space-4);
+    padding: 0;
+  }
+
+  .panel-shell__inner {
+    gap: 0;
+  }
+
+  .panel-shell__header {
+    padding: 10px 12px;
+  }
+
+  .panel-shell__body {
+    gap: 0;
+  }
+
+  .panel-shell:not(.panel-shell--fixed) .panel-shell__body {
+    padding: 12px;
+    gap: var(--space-3);
   }
 }

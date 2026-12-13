@@ -92,7 +92,7 @@
     :rawContent="previewData.rawContent"
     :showActions="previewData.showActions"
     :showEdit="previewData.type === 'image'"
-    :canPrev="previewData.galleryIndex > 0"
+    :canPrev="previewData.galleryIndex >= 0 && (previewData.gallery?.length || 0) > 0"
     :canNext="previewData.galleryIndex >= 0 && previewData.galleryIndex < (previewData.gallery?.length || 0) - 1"
     :galleryCurrent="previewData.galleryIndex >= 0 ? previewData.galleryIndex + 1 : 0"
     :galleryTotal="previewData.gallery?.length || 0"

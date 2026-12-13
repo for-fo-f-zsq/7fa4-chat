@@ -10,6 +10,48 @@ import { DatabaseSync } from 'node:sqlite'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(import.meta.url)
 
+// 最小 store 模式 zip 构造器：工具商店安装链路（下载 zip → 解包校验）测试用
+function buildStoreZip(files) {
+  const { crc32 } = require('node:zlib')
+  const chunks = []
+  const central = []
+  let offset = 0
+  for (const [name, data] of Object.entries(files)) {
+    const nameBuf = Buffer.from(name, 'utf8')
+    const crc = crc32(data) >>> 0
+    const lfh = Buffer.alloc(30)
+    lfh.writeUInt32LE(0x04034b50, 0)
+    lfh.writeUInt16LE(20, 4)
+    lfh.writeUInt16LE(0x0800, 6)
+    lfh.writeUInt16LE(0, 8)
+    lfh.writeUInt32LE(crc, 14)
+    lfh.writeUInt32LE(data.length, 18)
+    lfh.writeUInt32LE(data.length, 22)
+    lfh.writeUInt16LE(nameBuf.length, 26)
+    chunks.push(lfh, nameBuf, data)
+    const cdh = Buffer.alloc(46)
+    cdh.writeUInt32LE(0x02014b50, 0)
+    cdh.writeUInt16LE(20, 4)
+    cdh.writeUInt16LE(20, 6)
+    cdh.writeUInt16LE(0x0800, 8)
+    cdh.writeUInt32LE(crc, 16)
+    cdh.writeUInt32LE(data.length, 20)
+    cdh.writeUInt32LE(data.length, 24)
+    cdh.writeUInt16LE(nameBuf.length, 28)
+    cdh.writeUInt32LE(offset, 42)
+    central.push(Buffer.concat([cdh, nameBuf]))
+    offset += 30 + nameBuf.length + data.length
+  }
+  const centralBuf = Buffer.concat(central)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(central.length, 8)
+  eocd.writeUInt16LE(central.length, 10)
+  eocd.writeUInt32LE(centralBuf.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...chunks, centralBuf, eocd])
+}
+
 const results = []
 async function test(name, fn) {
   try {
@@ -572,6 +614,18 @@ await test('main/index.js: 退出flush、原生通知、自启动、工具锁与
     toolWin.webContents.mainFrame.url = 'file://' + path.join(ROOT, 'out/renderer/tool-window.html').replace(/\\/g, '/')
     const toolEvent = { sender: toolWin.webContents, senderFrame: toolWin.webContents.mainFrame }
 
+    // 工具窗调用 sendImage 需要已安装且授予 chat.share 权限（v2 权限模型）
+    const timerDir = path.join(userDataDir, 'tools', 'timer')
+    fs.mkdirSync(timerDir, { recursive: true })
+    fs.writeFileSync(path.join(timerDir, 'installed.json'), JSON.stringify({
+      version: '1.0.8',
+      installedAt: new Date().toISOString(),
+      size: 0,
+      permissions: ['chat.share', 'users.read'],
+      grantedPermissions: ['chat.share', 'users.read'],
+      files: [{ path: 'index.html', size: 1, sha256: '0'.repeat(64) }],
+    }))
+
     const sendImgRes = await ipcHandlers.get('tool-send-image')(toolEvent, { data: 'abc', mime: 'image/png', name: 'x.png' })
     assert.equal(sendImgRes.success, true)
     assert.deepEqual(mainWin.sentMessages.at(-1), {
@@ -598,28 +652,55 @@ await test('main/index.js: 退出flush、原生通知、自启动、工具锁与
     assert.equal(path.basename(dragCalls[0].file).includes('..'), false)
     assert.equal(fs.readFileSync(dragCalls[0].file, 'utf8'), 'hello-drag')
 
-    // 5) tools-install 并发单飞锁 + 文件落盘 + 关闭已开工具窗
+    // 5) tools-install：下载商店 zip → 校验完整性 → 原子落盘，并关闭已打开的工具窗
+    //    契约见 src/main/tool-platform.js: installFromZipBytes 要求 manifest.files 的 path/size/sha256 全部匹配。
     const helloBuf = Buffer.from('<h1>ok</h1>')
     const { createHash } = await import('node:crypto')
     const helloSha = createHash('sha256').update(helloBuf).digest('hex')
-    fetchStub = async () => {
+    const installedMetaPath = path.join(userDataDir, 'tools', 'timer', 'installed.json')
+    const makeStoreZip = (version, content, declaredSha) =>
+      buildStoreZip({
+        'manifest.json': Buffer.from(JSON.stringify({
+          id: 'timer',
+          name: '计时器',
+          version,
+          entry: 'index.html',
+          permissions: [],
+          files: [{ path: 'index.html', size: helloBuf.length, sha256: declaredSha }],
+        })),
+        'index.html': content,
+      })
+
+    fetchStub = async (url) => {
       await new Promise((r) => setTimeout(r, 15))
-      return new Response(helloBuf, { status: 200 })
+      if (String(url).includes('/api/tools/timer/download')) {
+        return new Response(makeStoreZip('1.0.9', helloBuf, helloSha), { status: 200 })
+      }
+      return new Response('', { status: 404 })
     }
-    const meta = {
-      id: 'timer',
-      name: '计时器',
-      version: '1.0.9',
-      entry: 'index.html',
-      files: [{ path: 'index.html', size: helloBuf.length, sha256: helloSha }],
-    }
-    const [inst1, inst2] = await Promise.all([
-      ipcHandlers.get('tools-install')(mainEvent, meta),
-      ipcHandlers.get('tools-install')(mainEvent, meta),
-    ])
-    assert.equal(inst1.success, true)
-    assert.equal(inst2.success, true)
+    const inst = await ipcHandlers.get('tools-install')(mainEvent, { id: 'timer', name: '计时器', version: '1.0.9' })
+    assert.equal(inst.success, true, `zip 安装应成功：${inst.error || ''}`)
     assert.equal(toolWin.destroyed, true, '更新工具前应关闭对应独立工具窗')
+    const installedAfterUpdate = JSON.parse(fs.readFileSync(installedMetaPath, 'utf8'))
+    assert.equal(installedAfterUpdate.version, '1.0.9', 'installed.json 应记录新版本')
+    assert.deepEqual(installedAfterUpdate.files, [{ path: 'index.html', size: helloBuf.length, sha256: helloSha }])
+    assert.equal(
+      fs.readFileSync(path.join(userDataDir, 'tools', 'timer', '1.0.9', 'index.html'), 'utf8'),
+      '<h1>ok</h1>',
+      'zip 内文件应原子落盘到工具版本目录',
+    )
+
+    // 负例：manifest.files 声明的 sha256 与实际内容不符 → 必须拒绝安装，且不破坏已装版本
+    // （用等长内容，确保先命中 SHA-256 校验而不是文件大小校验）
+    fetchStub = async () => new Response(makeStoreZip('1.0.10', Buffer.from('<h1>ox</h1>'), helloSha), { status: 200 })
+    const badInst = await ipcHandlers.get('tools-install')(mainEvent, { id: 'timer', name: '计时器', version: '1.0.10' })
+    assert.equal(badInst.success, false, 'hash 不符的商店包必须安装失败')
+    assert.match(String(badInst.error || ''), /SHA-256 校验失败/, `应报 SHA-256 校验失败，实际：${badInst.error}`)
+    assert.equal(
+      JSON.parse(fs.readFileSync(installedMetaPath, 'utf8')).version,
+      '1.0.9',
+      '安装失败不得覆盖/破坏已安装版本',
+    )
 
     // 6) save-setting 开机自启动（默认开启，可关闭后再开启）
     if (process.platform === 'win32' || process.platform === 'darwin') {
@@ -702,6 +783,7 @@ await test('main/index.js: EIO 退避重试与 install-update 完整 flush/check
       mainWin = this
     }
     static fromWebContents() { return mainWin }
+    setMenuBarVisibility() {}
     isDestroyed() { return this.destroyed }
     isMinimized() { return false }
     isMaximized() { return false }
@@ -798,7 +880,11 @@ await test('main/index.js: EIO 退避重试与 install-update 完整 flush/check
           autoDownload: false,
           autoInstallOnAppQuit: true,
           setFeedURL: () => {},
-          on: (ev, cb) => updaterListeners.set(ev, cb),
+          // 真实 electron-updater 的事件 API 支持同一事件多个监听器，主进程会注册多个 update-downloaded 处理器
+          on: (ev, cb) => {
+            if (!updaterListeners.has(ev)) updaterListeners.set(ev, [])
+            updaterListeners.get(ev).push(cb)
+          },
           checkForUpdates: async () => ({ updateInfo: { version: '4.0.0' } }),
           downloadUpdate: async () => {},
           quitAndInstall: () => {
@@ -826,23 +912,39 @@ await test('main/index.js: EIO 退避重试与 install-update 完整 flush/check
     assert.ok(mainWin)
     const mainEvent = { sender: mainWin.webContents, senderFrame: mainWin.webContents.mainFrame }
 
-    // 测试 EIO 重试：前 2 次 open 抛 EIO，第 3 次成功落盘
+    // 工具商店 zip 安装：下载 zip → 解包校验文件 hash → 原子落盘（含 EIO 重试链路）
     const buf = Buffer.from('console.log(1)')
     const { createHash } = await import('node:crypto')
     const sha = createHash('sha256').update(buf).digest('hex')
-    fetchStub = async () => new Response(buf, { status: 200 })
+    const zipBuf = buildStoreZip({
+      'manifest.json': Buffer.from(JSON.stringify({
+        id: 'calc',
+        name: '计算器',
+        version: '1.0.0',
+        entry: 'index.js',
+        permissions: [],
+        files: [{ path: 'index.js', size: buf.length, sha256: sha }],
+      })),
+      'index.js': buf,
+    })
+    fetchStub = async (url) => {
+      if (String(url).includes('/download')) return new Response(zipBuf, { status: 200 })
+      return new Response('', { status: 404 })
+    }
     const inst = await ipcHandlers.get('tools-install')(mainEvent, {
       id: 'calc',
       name: '计算器',
       version: '1.0.0',
       entry: 'index.js',
-      files: [{ path: 'index.js', size: buf.length, sha256: sha }],
+      size: zipBuf.length,
     })
     assert.equal(inst.success, true)
     assert.equal(eioInjectLeft, 0, '应经历 2 次 EIO 重试并最终成功')
 
     // 模拟 update-downloaded 后调用 install-update
-    updaterListeners.get('update-downloaded')({ version: '4.0.1' })
+    const downloadedHandlers = updaterListeners.get('update-downloaded') || []
+    assert.equal(downloadedHandlers.length, 1, '主进程应只注册一个 update-downloaded 处理器')
+    downloadedHandlers[0]({ version: '4.0.1' })
     await ipcHandlers.get('install-update')(mainEvent)
     assert.deepEqual(eventsOrder, ['flush-sent', 'flush-done', 'quitAndInstall', 'win-closed'])
   } finally {

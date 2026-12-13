@@ -305,4 +305,52 @@ defineEmits([
 .img-icon-flip-x {
   transform: scaleX(-1);
 }
+
+@media (max-width: 820px) {
+  .img-toolbar {
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 5px 6px;
+    gap: 4px 6px;
+    align-items: center;
+  }
+  .img-toolbar :deep(.p-toolbar__group) {
+    gap: 2px;
+  }
+  .img-toolbar :deep(.ui-icon-btn) {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    font-size: 12px;
+  }
+  .img-tool-sep {
+    display: none;
+  }
+  .img-swatches {
+    gap: 3px;
+  }
+  .img-swatch {
+    width: 16px;
+    height: 16px;
+  }
+  .img-color-picker-label {
+    width: 24px;
+    height: 24px;
+    margin-left: 0;
+  }
+  .img-brush-size {
+    gap: 4px;
+  }
+  .img-size-preview-wrap {
+    width: 18px;
+    height: 18px;
+  }
+  .img-brush-slider {
+    width: 56px;
+  }
+  .img-size-val {
+    font-size: var(--text-2xs);
+    min-width: 16px;
+  }
+}
 </style>

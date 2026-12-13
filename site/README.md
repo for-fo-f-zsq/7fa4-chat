@@ -109,7 +109,7 @@ site/
 ### 作者提交流程
 
 ```bash
-# 1) 本地构建：产出 dist-tools/packages/<id>/<version>.zip 与 dist-tools/tools.json
+# 1) 本地构建：产出 dist-tools/packages/<id>-<version>.zip 与 dist-tools/tools.json
 npm run build:tools
 npm run build:tools -- --only math        # 只构建单个工具
 
@@ -122,7 +122,7 @@ curl -s -X POST https://jx.7fa4.cn:8888/7fa4-chat/api/tools/dev/token \
 curl -X POST https://jx.7fa4.cn:8888/7fa4-chat/api/tools/submit \
   -H "Authorization: Bearer <token>" \
   -H 'Content-Type: application/zip' \
-  --data-binary @dist-tools/packages/<id>/<version>.zip
+  --data-binary @dist-tools/packages/<id>-<version>.zip
 ```
 
 鉴权方式（`resolveDeveloper`）：`Authorization: Bearer <dev token>`、`X-Dev-Token: <token>`、

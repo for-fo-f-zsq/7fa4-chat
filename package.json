@@ -32,7 +32,8 @@
     "test:notify": "node tests/unit/test-notify-policy.mjs && node tests/unit/test-notices.mjs",
     "test:release": "node tests/unit/test-release-scripts.mjs",
     "test:tools": "node tools/graph_editor/src/__tests__/graph-editor.test.mjs && node tools/image/src/__tests__/image-editor.test.mjs && node tools/calculator/src/__tests__/calculator.test.mjs",
-    "test": "npm run check:sfc && npm run check:css && npm run test:md && npm run test:store && npm run test:scroll && npm run test:notify && npm run test:release && npm run test:tools",
+    "test:all": "node tests/run-all.mjs",
+    "test": "node tests/run-all.mjs",
     "sync:luogu": "node scripts/data/sync-luogu.mjs",
     "clean": "node scripts/clean.mjs"
   },

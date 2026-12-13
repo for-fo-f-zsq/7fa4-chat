@@ -133,19 +133,23 @@ const ARCH_LABELS = {
   universal: '通用'
 };
 
-// 面向用户的推荐下载（顺序即展示顺序）
+// 面向用户的推荐下载（顺序即展示顺序）。
+// 每项给出候选文件名（按优先级排列）：同一平台产物可能因 electron-builder 的
+// 平台级/目标级 artifactName 配置不同而出现别名。macOS 即为例：build.mac.artifactName
+// 带 `-mac` 后缀（作用于 zip 等 mac 目标），而 build.dmg.artifactName 单独配置为不带
+// `-mac` 的 dmg 名。这里按候选顺序取第一个在 GitLab 包中实际存在的文件，避免下载区缺平台。
 const RECOMMENDED = [
-  { file: (v) => `7FA4-Chat-${v}-x64.exe`, platform: 'windows', arch: 'x64', kind: 'installer', primary: true },
-  { file: (v) => `7FA4-Chat-${v}-arm64.exe`, platform: 'windows', arch: 'arm64', kind: 'installer' },
-  { file: (v) => `7FA4-Chat-${v}-x64.zip`, platform: 'windows', arch: 'x64', kind: 'archive' },
-  { file: (v) => `7FA4-Chat-${v}-arm64.zip`, platform: 'windows', arch: 'arm64', kind: 'archive' },
-  { file: (v) => `7FA4-Chat-${v}-x64.dmg`, platform: 'macos', arch: 'x64', kind: 'dmg', primary: true },
-  { file: (v) => `7FA4-Chat-${v}-arm64.dmg`, platform: 'macos', arch: 'arm64', kind: 'dmg' },
-  { file: (v) => `7FA4-Chat-${v}-x86_64.AppImage`, platform: 'linux', arch: 'x86_64', kind: 'appimage', primary: true },
-  { file: (v) => `7FA4-Chat-${v}-arm64.AppImage`, platform: 'linux', arch: 'arm64', kind: 'appimage' },
-  { file: (v) => `7FA4-Chat-${v}-amd64.deb`, platform: 'linux', arch: 'amd64', kind: 'deb' },
-  { file: (v) => `7FA4-Chat-${v}-arm64.deb`, platform: 'linux', arch: 'arm64', kind: 'deb' },
-  { file: (v) => `7FA4-Chat-${v}-android.apk`, platform: 'android', arch: 'universal', kind: 'apk', primary: true }
+  { files: (v) => [`7FA4-Chat-${v}-x64.exe`], platform: 'windows', arch: 'x64', kind: 'installer', primary: true },
+  { files: (v) => [`7FA4-Chat-${v}-arm64.exe`], platform: 'windows', arch: 'arm64', kind: 'installer' },
+  { files: (v) => [`7FA4-Chat-${v}-x64.zip`], platform: 'windows', arch: 'x64', kind: 'archive' },
+  { files: (v) => [`7FA4-Chat-${v}-arm64.zip`], platform: 'windows', arch: 'arm64', kind: 'archive' },
+  { files: (v) => [`7FA4-Chat-${v}-x64.dmg`, `7FA4-Chat-${v}-x64-mac.dmg`], platform: 'macos', arch: 'x64', kind: 'dmg', primary: true },
+  { files: (v) => [`7FA4-Chat-${v}-arm64.dmg`, `7FA4-Chat-${v}-arm64-mac.dmg`], platform: 'macos', arch: 'arm64', kind: 'dmg' },
+  { files: (v) => [`7FA4-Chat-${v}-x86_64.AppImage`], platform: 'linux', arch: 'x86_64', kind: 'appimage', primary: true },
+  { files: (v) => [`7FA4-Chat-${v}-arm64.AppImage`], platform: 'linux', arch: 'arm64', kind: 'appimage' },
+  { files: (v) => [`7FA4-Chat-${v}-amd64.deb`], platform: 'linux', arch: 'amd64', kind: 'deb' },
+  { files: (v) => [`7FA4-Chat-${v}-arm64.deb`], platform: 'linux', arch: 'arm64', kind: 'deb' },
+  { files: (v) => [`7FA4-Chat-${v}-android.apk`], platform: 'android', arch: 'universal', kind: 'apk', primary: true }
 ];
 
 const KIND_LABELS = {
@@ -211,9 +215,9 @@ async function buildDownloads() {
 
   const items = [];
   for (const rule of RECOMMENDED) {
-    const name = rule.file(version);
+    const name = rule.files(version).find((candidate) => byName.has(candidate));
+    if (!name) continue;
     const meta = byName.get(name);
-    if (!meta) continue;
     items.push({
       file: name,
       platform: rule.platform,
@@ -263,7 +267,7 @@ function buildLocalFallbackDownloads() {
     apk: 28 * 1024 * 1024
   };
   const items = RECOMMENDED.map((rule) => {
-    const name = rule.file(version);
+    const name = rule.files(version)[0];
     return {
       file: name,
       platform: rule.platform,

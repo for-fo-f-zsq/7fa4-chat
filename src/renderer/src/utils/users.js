@@ -116,7 +116,8 @@ export function colorKeyToGraduateYear(colorKey) {
 export function localGradeColorKey(uid) {
   const info = usersJson?.[uid]
   if (!info) return ''
-  return info.colorKey || graduateYearToColorKey(info.graduateYear) || GRADE_STATUS_MAP[info.status] || ''
+  // 官方镜像的 users.json 用 camelCase（graduateYear），/chat/users 下发的是 snake_case（graduate_year）。
+  return info.colorKey || graduateYearToColorKey(info.graduateYear ?? info.graduate_year) || GRADE_STATUS_MAP[info.status] || ''
 }
 
 export function isLocalCoach(uid) {
@@ -164,11 +165,14 @@ export function getRealname(user) {
 export function getUsername(uid, users) {
   if (!uid) return ''
   const source = users || store.users
-  if (!source) return 'User_' + uid
-  const user = source[uid]
+  const user = source ? source[uid] : null
   if (!user) {
-    const name = usersJson?.[uid]?.name
-    return name || 'User_' + uid
+    const info = usersJson?.[uid]
+    if (info && info.name) return info.name
+    if (store.self && Number(store.self.uid) === Number(uid)) {
+      return store.self.nickname || store.self.username || store.self.realname || 'User_' + uid
+    }
+    return 'User_' + uid
   }
   const nickname = user.note || user.nickname || user.username
   const real = getRealname(user)
@@ -206,6 +210,12 @@ export function setRanklistReady(ready) {
 
 export function startRanklistFetch() {
   if (!_ranklistReady) return
+  // 登出后不复活：停止竞态里迟到的 setRanklistReady(true)（例如登出时仍在 runInitialSync
+  // 等待首爬完成的调用）不能把定时器重新拉起来，否则会拿已清空的会话继续打 OJ。
+  if (!store.logined) {
+    stopRanklistFetch()
+    return
+  }
   if (_ranklistTimer) return
   _doFetchRanklist()
   _ranklistTimer = setInterval(_doFetchRanklist, 10 * 60 * 1000)
@@ -221,6 +231,10 @@ export function stopRanklistFetch() {
 
 async function _doFetchRanklist() {
   if (!_ranklistReady) return
+  if (!store.logined) {
+    stopRanklistFetch()
+    return
+  }
   if (_ranklistFetching) return
   _ranklistFetching = true
   try {
@@ -233,7 +247,10 @@ async function _doFetchRanklist() {
   _ranklistFetching = false
 }
 
-/** 把一行排行数据并进 store.users（保留本地既有字段，内容没变就只刷 _fetchedAt）。 */
+/**
+ * 把一行排行数据并进 store.users（保留本地既有字段；业务字段没变就不改写，
+ * 避免 Vue 响应式与 saveAll 把数千名未变更用户反复重写落盘）。
+ */
 function applyRanklistRow(uid, row) {
   ranklistOrder.push(uid)
   const old = store.users[uid]
@@ -253,17 +270,15 @@ function applyRanklistRow(uid, row) {
     show: old ? old.show : false,
     watchee: old?.watchee === true,
     watcher: old?.watcher === true,
-    _fetchedAt: new Date().toISOString(),
   }
   if (
     old &&
     old.username === newData.username &&
     old.nickname === newData.nickname &&
     old.seat === newData.seat &&
-    old.grade === newData.grade &&
-    old._fetchedAt
+    old.grade === newData.grade
   ) {
-    old._fetchedAt = newData._fetchedAt
+    // 业务字段未变时跳过写入，避免触发 Vue 响应式与 saveAll 把数千名未变更用户反复重写落盘。
     return
   }
   store.users[uid] = newData
@@ -275,7 +290,9 @@ async function fetchRanklistViaEngine() {
   let page = 1
   let lastFirstUid = null
   while (page <= MAX_RANKLIST_PAGES) {
+    if (!_ranklistReady || !store.logined) break
     const r = await engineRanklist(page)
+    if (!_ranklistReady || !store.logined) break
     if (!r || r.success === false) break
     const users = Array.isArray(r.users) ? r.users : []
     if (users.length === 0) break

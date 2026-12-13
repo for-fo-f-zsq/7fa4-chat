@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   getCachedWindowState: () => (cachedWindowState ? { ...cachedWindowState } : null),
   clipboardWriteText: (text) => ipcRenderer.invoke('clipboard-write-text', text),
+  // 剪贴板读取：主进程按 clipboard.read 逐方法校验（工具桥 clipboardReadText 依赖）。
+  clipboardReadText: () => ipcRenderer.invoke('clipboard-read-text'),
   // --- 文件操作 (base64) ---
   selectFile: () => ipcRenderer.invoke('select-file'),
   selectImage: () => ipcRenderer.invoke('select-image'),
@@ -84,6 +86,13 @@ contextBridge.exposeInMainWorld('api', {
   // 作废正在等待的拍照请求（用户在等待期间点「取消」时用）
   cancelCamera: () => ipcRenderer.invoke('cancel-camera'),
   downloadFile: (base64Data, suggestedName, mime) => ipcRenderer.invoke('download-file', base64Data, suggestedName, mime),
+  openDownloadedFile: (base64Data, suggestedName, mime) => ipcRenderer.invoke('open-downloaded-file', base64Data, suggestedName, mime),
+  downloadFileFromUrl: (url, suggestedName, mime) => ipcRenderer.invoke('download-file-from-url', url, suggestedName, mime),
+  openFileFromUrl: (url, suggestedName, mime) => ipcRenderer.invoke('open-file-from-url', url, suggestedName, mime),
+  cacheFileFromUrl: (url, suggestedName, mime) => ipcRenderer.invoke('cache-file-from-url', url, suggestedName, mime),
+  syncServerId: (reportedId) => ipcRenderer.invoke('sync-server-id', reportedId),
+  cacheFetchFile: (payload) => ipcRenderer.invoke('file-cache-fetch', payload),
+  showItemInFolder: (filePath) => ipcRenderer.invoke('show-item-in-folder', filePath),
   // 直接按 URL 下载（主进程抓取，绕过渲染层 CORS —— Electron 渲染进程源与图片站不同源，
   // 且图片由 nginx 静态规则伺服不带 access-control-allow-origin，renderer fetch 必被拦）。
   downloadUrl: (url, suggestedName) => ipcRenderer.invoke('download-url', url, suggestedName),
@@ -126,6 +135,7 @@ contextBridge.exposeInMainWorld('api', {
   importData: () => ipcRenderer.invoke('import-data'),
   getCacheSize: () => ipcRenderer.invoke('get-cache-size'),
   clearCache: (uid) => ipcRenderer.invoke('clear-cache', uid),
+  clearCacheCategories: (payload) => ipcRenderer.invoke('clear-cache-categories', payload),
   // --- 工具 ---
   loadUsersDb: () => ipcRenderer.invoke('load-users-db'),
   clearSessionCookies: () => ipcRenderer.invoke('clear-session-cookies'),
@@ -148,10 +158,10 @@ contextBridge.exposeInMainWorld('api', {
   },
   exportMarkdownPng: (suggestedName, html) => ipcRenderer.invoke('export-markdown-png', suggestedName, html),
   // --- 在线工具（GitLab 886 静态包；下载/校验/安装/卸载/入口 URL 均在主进程执行）---
-  fetchToolsManifest: () => ipcRenderer.invoke('tools-fetch-manifest'),
+  fetchToolsManifest: (opts) => ipcRenderer.invoke('tools-fetch-manifest', opts),
   listInstalledTools: () => ipcRenderer.invoke('tools-list-installed'),
   installTool: (toolMeta) => ipcRenderer.invoke('tools-install', JSON.parse(JSON.stringify(toolMeta))),
-  removeTool: (id) => ipcRenderer.invoke('tools-remove', id),
+  removeTool: (id, deleteData) => ipcRenderer.invoke('tools-remove', id, deleteData),
   getToolEntryUrl: (id, entry) => ipcRenderer.invoke('tools-get-entry-url', id, entry),
   onToolProgress: (callback) => {
     if (typeof callback !== 'function') return () => {};
@@ -175,30 +185,38 @@ contextBridge.exposeInMainWorld('api', {
   onSiteNoticeAction: (callback) => subscribeIpc('site-notice-action', callback),
 
   // ============================================================
-  // 工具平台 v2（5.0.0 前端依赖）：P0 阶段先给安全空实现，防止工具中心/开发者页崩溃；
-  // P3 里程碑接入真正的 Electron 工具平台实现（对应 4.0.3 tool-windows.js 改造）。
+  // 工具平台 v2（工具中心 / 开发者页 / 工具桥依赖）：
+  // 主进程实现在 src/main/tool-platform.js，这里只做通道转发与事件订阅。
   // ============================================================
-  listBackgroundTools: () => Promise.resolve([]),
-  stopBackgroundTool: () => Promise.resolve({}),
-  updateTool: () => Promise.resolve({ updated: false }),
-  updateAllTools: () => Promise.resolve({ updated: [], failed: [] }),
-  importLocalTool: () => Promise.resolve({ imported: false }),
-  submitTool: () => Promise.resolve({ submitted: false }),
-  myToolSubmissions: () => Promise.resolve([]),
-  updateRemoteTool: () => Promise.resolve({ updated: false }),
-  setToolWindowTitle: () => {},
-  setToolWindowDirty: () => {},
-  confirmToolWindowClose: () => Promise.resolve({ allow: true }),
-  toolStorageGet: () => Promise.resolve(null),
-  toolStorageSet: () => Promise.resolve({}),
-  toolStorageRemove: () => Promise.resolve({ deleted: false }),
-  toolStorageClear: () => Promise.resolve({}),
-  toolGetUsersSnapshot: () => Promise.resolve({ revision: 0, list: [], order: [] }),
-  toolGrantPermissions: () => Promise.resolve({}),
-  toolLog: () => {},
-  onToolAction: () => () => {},
-  onToolCloseRequested: () => () => {},
-  onToolsBackgroundChanged: () => () => {},
+  listBackgroundTools: () => ipcRenderer.invoke('tools-list-background'),
+  stopBackgroundTool: (id) => ipcRenderer.invoke('tools-stop-background', id),
+  updateTool: (id, grantedPermissions) => ipcRenderer.invoke('tools-update', id, grantedPermissions),
+  updateAllTools: (opts) => ipcRenderer.invoke('tools-update-all', opts),
+  importLocalTool: (zipPath) => ipcRenderer.invoke('tools-import-local', zipPath),
+  submitTool: (id, isUpdate) => ipcRenderer.invoke('tools-submit', id, isUpdate),
+  myToolSubmissions: () => ipcRenderer.invoke('tools-my-submissions'),
+  updateRemoteTool: (id) => ipcRenderer.invoke('tools-update-remote', id),
+  setToolWindowTitle: (toolId, title) => ipcRenderer.send('tool-window-set-title', toolId, title),
+  setToolWindowDirty: (toolId, dirty) => ipcRenderer.send('tool-window-set-dirty', toolId, dirty),
+  confirmToolWindowClose: (toolId, allow) => ipcRenderer.invoke('tool-window-confirm-close', toolId, allow),
+  setToolWindowOptions: (toolId, opts) => ipcRenderer.invoke('tool-window-set-options', toolId, opts),
+  showToolWindow: (toolId) => ipcRenderer.invoke('tool-window-show', toolId),
+  hideToolWindow: (toolId) => ipcRenderer.invoke('tool-window-hide', toolId),
+  getToolDisplayInfo: () => ipcRenderer.invoke('tool-get-display-info'),
+  getToolAutostart: (toolId) => ipcRenderer.invoke('tool-autostart-get', toolId),
+  setToolAutostart: (toolId, enabled, opts) => ipcRenderer.invoke('tool-autostart-set', toolId, enabled, opts),
+  playToolSound: (opts) => ipcRenderer.invoke('tool-play-sound', opts),
+  toolStorageGet: (toolId, key) => ipcRenderer.invoke('tool-storage-get', toolId, key),
+  toolStorageSet: (toolId, key, value) => ipcRenderer.invoke('tool-storage-set', toolId, key, value),
+  toolStorageRemove: (toolId, key) => ipcRenderer.invoke('tool-storage-remove', toolId, key),
+  toolStorageClear: (toolId) => ipcRenderer.invoke('tool-storage-clear', toolId),
+  toolGetUsersSnapshot: () => ipcRenderer.invoke('tool-get-users-snapshot'),
+  toolGrantPermissions: (toolId, permissions) => ipcRenderer.invoke('tool-grant-permissions', toolId, permissions),
+  toolLog: (toolId, level, message) => ipcRenderer.send('tool-log', toolId, level, message),
+  onToolAction: (callback) => subscribeIpc('tool-action', callback),
+  onToolCloseRequested: (callback) => subscribeIpc('tool-close-requested', callback),
+  onToolsBackgroundChanged: (callback) => subscribeIpc('tools-background-changed', callback),
+  onToolAudioPlay: (callback) => subscribeIpc('tool-audio-play', callback),
 });
 
 // 5.x 基座标记：渲染层用它区分「Electron 桌面壳」（有 window.api 原生能力）与网页版。

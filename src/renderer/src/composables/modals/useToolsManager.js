@@ -15,7 +15,6 @@ const FALLBACK_ICONS = {
   image: 'fas fa-image',
   graph_editor: 'fas fa-diagram-project',
   calculator: 'fas fa-calculator',
-  timer: 'fas fa-stopwatch',
   math: 'fas fa-square-root-variable',
 }
 
@@ -435,10 +434,18 @@ export function useToolsManager(onOpenTool) {
     writeLastCheckAt(iso)
   }
 
+  // 同一工具的下载进度事件可能被宿主重复投递（同一帧多次/重连补发），
+  // 记录上一帧签名做去重，避免无意义的响应式更新与进度抖动。
+  const progressSignatures = new Map()
+
+  function clearProgressSignature(id) {
+    progressSignatures.delete(id)
+  }
+
   function handleProgress(evt) {
     if (!evt || !evt.id) return
     if (evt.phase && evt.phase !== 'download') return
-    progressMap.value[evt.id] = {
+    const next = {
       phase: evt.phase || 'download',
       index: Number(evt.index) || 0,
       count: Number(evt.count) || 0,
@@ -446,6 +453,10 @@ export function useToolsManager(onOpenTool) {
       received: Number(evt.received) || 0,
       total: Number(evt.total) || 0,
     }
+    const signature = `${next.phase}|${next.index}|${next.count}|${next.path}|${next.received}|${next.total}`
+    if (progressSignatures.get(evt.id) === signature) return
+    progressSignatures.set(evt.id, signature)
+    progressMap.value[evt.id] = next
   }
 
   async function refreshBackgroundTools() {
@@ -570,11 +581,44 @@ export function useToolsManager(onOpenTool) {
     }
   }
 
+  /** 权限名归一：去空白并转小写，用于新旧权限集合比较。 */
+  function normalizePermissionKey(permission) {
+    return String(permission || '').trim().toLowerCase()
+  }
+
+  /** 归一权限列表：去空、去重，保留清单里的原始写法。 */
+  function normalizePermissionList(list) {
+    const out = []
+    const seen = new Set()
+    for (const item of Array.isArray(list) ? list : []) {
+      const value = String(item || '').trim()
+      const key = normalizePermissionKey(value)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      out.push(value)
+    }
+    return out
+  }
+
+  /** 本次安装/更新新增的权限（大小写不敏感去重）。 */
+  function addedPermissions(tool, prevPermissions = []) {
+    const prevSet = new Set(normalizePermissionList(prevPermissions).map(normalizePermissionKey))
+    return normalizePermissionList(tool?.permissions).filter((p) => !prevSet.has(normalizePermissionKey(p)))
+  }
+
+  /**
+   * 传给宿主的完整授权集：旧授权 + 新声明权限。
+   * 必须显式传参，否则宿主只保留旧授权里仍被声明的权限，新增权限会静默丢失。
+   */
+  function grantedPermissionList(prevPermissions, declaredPermissions) {
+    return normalizePermissionList([...normalizePermissionList(prevPermissions), ...normalizePermissionList(declaredPermissions)])
+  }
+
   async function confirmToolPermissions(tool, isUpdate = false, prevPermissions = []) {
-    const nextPerms = Array.isArray(tool?.permissions) ? tool.permissions : []
-    const prevSet = new Set(Array.isArray(prevPermissions) ? prevPermissions : [])
-    const added = nextPerms.filter((p) => !prevSet.has(p))
+    const nextPerms = normalizePermissionList(tool?.permissions)
+    const added = addedPermissions(tool, prevPermissions)
     if (isUpdate && added.length === 0) return true
+    if (!isUpdate && nextPerms.length === 0) return true
     const title = isUpdate ? `更新「${tool.name || tool.id}」新增权限确认` : `安装「${tool.name || tool.id}」`
     const summary = formatPermissionSummary(tool)
     const msg = isUpdate
@@ -598,15 +642,19 @@ export function useToolsManager(onOpenTool) {
     const name = meta.name || meta.id
     if (busyMap.value[meta.id]) return
     const isUpdate = card.state === 'outdated' || card.outdated
-    const confirmed = await confirmToolPermissions(meta, isUpdate, card.installedInfo?.permissions)
+    const prevPerms = normalizePermissionList(
+      card.installedInfo?.grantedPermissions || card.installedInfo?.permissions || [],
+    )
+    const confirmed = await confirmToolPermissions(meta, isUpdate, prevPerms)
     if (!confirmed) return
 
     busyMap.value[meta.id] = 'install'
     actionError.value = ''
     try {
+      const granted = grantedPermissionList(prevPerms, meta.permissions)
       const res =
         isUpdate && typeof api.updateTool === 'function'
-          ? await api.updateTool(meta.id)
+          ? await api.updateTool(meta.id, granted)
           : await api.installTool(meta)
       if (!res || !res.success) throw new Error((res && res.error) || '安装失败')
       await refreshInstalled()
@@ -615,6 +663,7 @@ export function useToolsManager(onOpenTool) {
     } finally {
       delete busyMap.value[meta.id]
       delete progressMap.value[meta.id]
+      clearProgressSignature(meta.id)
     }
   }
 
@@ -778,14 +827,21 @@ export function useToolsManager(onOpenTool) {
     return parts.length ? `一次性处理 ${parts.join('、')}` : ''
   })
 
-  async function batchInstall(onlyUpdates = false) {
+  async function batchInstall(modeOrOnlyUpdates = false) {
     const api = window.api || {}
     if (typeof api.installTool !== 'function') {
       actionError.value = '当前客户端不支持安装远端工具，请更新应用'
       return
     }
     if (batchRunning.value) return
-    const targets = (onlyUpdates ? batchUpdateTargets.value : batchTargets.value).slice()
+    let targets
+    if (modeOrOnlyUpdates === true || modeOrOnlyUpdates === 'update') {
+      targets = batchUpdateTargets.value.slice()
+    } else if (modeOrOnlyUpdates === 'download') {
+      targets = batchTargets.value.filter((c) => c.state === 'not-installed').slice()
+    } else {
+      targets = batchTargets.value.slice()
+    }
     if (!targets.length) return
     batchRunning.value = true
     batchDone.value = 0
@@ -795,13 +851,60 @@ export function useToolsManager(onOpenTool) {
       busyMap.value[card.id] = 'install'
     }
     const failed = []
+
+    // 新安装：安装前聚合展示所有目标工具申请的权限（与单装行为一致）；
+    // 更新：循环内逐个复用单更的「新增权限」确认，拒绝时只跳过该工具，不整批失败。
+    const installPlans = targets
+      .filter((card) => !(card.state === 'outdated' || card.outdated))
+      .map((card) => {
+        const meta = JSON.parse(JSON.stringify(card.storeTool || card.raw || card))
+        return { card, meta, added: normalizePermissionList(meta.permissions) }
+      })
+      .filter((plan) => plan.added.length > 0)
+    const skippedInstallIds = new Set()
+    if (installPlans.length === 1) {
+      // 只有一个待装工具时复用单装确认，文案与行为完全一致。
+      const only = installPlans[0]
+      const confirmed = await confirmToolPermissions(only.meta, false, [])
+      if (!confirmed) skippedInstallIds.add(only.card.id)
+    } else if (installPlans.length > 1) {
+      const confirmed = await showConfirm({
+        title: `安装 ${installPlans.length} 个工具前确认权限`,
+        message: `以下工具申请了权限：\n${installPlans
+          .map(
+            (plan) =>
+              `「${plan.card.name || plan.card.id}」：${plan.added.map(formatPermissionLabel).join('、')}`,
+          )
+          .join('\n')}\n\n同意授予并继续安装吗？拒绝则跳过这些工具，其余工具照常处理。`,
+        confirmText: '同意并安装',
+      })
+      if (!confirmed) {
+        for (const plan of installPlans) skippedInstallIds.add(plan.card.id)
+      }
+    }
+
     for (const card of targets) {
       try {
         const meta = JSON.parse(JSON.stringify(card.storeTool || card.raw || card))
         const isUpdate = card.state === 'outdated' || card.outdated
+        const prevPerms = normalizePermissionList(
+          card.installedInfo?.grantedPermissions || card.installedInfo?.permissions || [],
+        )
+        if (!isUpdate && skippedInstallIds.has(card.id)) {
+          failed.push(`${card.name || card.id}：授权未确认，已跳过`)
+          continue
+        }
+        if (isUpdate) {
+          const ok = await confirmToolPermissions(meta, true, prevPerms)
+          if (!ok) {
+            failed.push(`${card.name || card.id}：新增权限未确认，已跳过`)
+            continue
+          }
+        }
+        const granted = grantedPermissionList(prevPerms, meta.permissions)
         const res =
           isUpdate && typeof api.updateTool === 'function'
-            ? await api.updateTool(meta.id)
+            ? await api.updateTool(meta.id, granted)
             : await api.installTool(meta)
         if (!res || !res.success) throw new Error((res && res.error) || '安装失败')
         await refreshInstalled()
@@ -810,11 +913,12 @@ export function useToolsManager(onOpenTool) {
       } finally {
         delete busyMap.value[card.id]
         delete progressMap.value[card.id]
+        clearProgressSignature(card.id)
         batchDone.value += 1
       }
     }
     batchRunning.value = false
-    if (failed.length) actionError.value = `批量处理完成，${failed.length} 个失败 —— ${failed.join('；')}`
+    if (failed.length) actionError.value = `批量处理完成，${failed.length} 个未处理 —— ${failed.join('；')}`
   }
 
   /** 单个工具更新：新增权限必须确认后，把完整授权集显式传给宿主（避免静默扩权）。 */
@@ -826,17 +930,15 @@ export function useToolsManager(onOpenTool) {
     }
     if (!card || busyMap.value[card.id]) return
     const meta = card.storeTool || card.raw || { ...card, id: card.id }
-    const confirmed = await confirmToolPermissions(meta, true, card.installedInfo?.permissions)
+    const prevPerms = normalizePermissionList(
+      card.installedInfo?.grantedPermissions || card.installedInfo?.permissions || [],
+    )
+    const confirmed = await confirmToolPermissions(meta, true, prevPerms)
     if (!confirmed) return
     busyMap.value[card.id] = 'install'
     actionError.value = ''
     try {
-      const granted = Array.from(
-        new Set([
-          ...(card.installedInfo?.grantedPermissions || card.installedInfo?.permissions || []),
-          ...(Array.isArray(meta.permissions) ? meta.permissions : []),
-        ]),
-      )
+      const granted = grantedPermissionList(prevPerms, meta.permissions)
       const res = await api.updateTool(card.id, granted)
       if (!res || !res.success) throw new Error((res && res.error) || '更新失败')
       await refreshInstalled()
@@ -845,6 +947,8 @@ export function useToolsManager(onOpenTool) {
       actionError.value = `更新「${card.name || card.id}」失败：${formatError(err)}`
     } finally {
       delete busyMap.value[card.id]
+      delete progressMap.value[card.id]
+      clearProgressSignature(card.id)
     }
   }
 
@@ -1003,6 +1107,10 @@ export function useToolsManager(onOpenTool) {
     updatedAtText,
     manifestBuiltAtText,
     batchRunning,
+    batchDone,
+    batchTotal,
+    batchDownloadCount,
+    batchUpdateCount,
     batchActionable,
     batchLabel,
     batchTitle,

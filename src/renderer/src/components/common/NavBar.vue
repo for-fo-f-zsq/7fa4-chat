@@ -23,7 +23,7 @@
       </template>
     </UiIconButton>
     <UiIconButton
-      v-if="!isWeb"
+      v-if="!isWeb && !isAndroid"
       class="nav-icon"
       icon="fas fa-toolbox"
       size="lg"
@@ -134,7 +134,7 @@ import { ref, computed } from 'vue'
 import { UiAvatar, UiBadge, UiIconButton } from '@/ui'
 import NavUserMenu from './NavUserMenu.vue'
 import { store } from '../../store.js'
-import { isUserHiddenBySetting, isWebBrowser, officialSiteUrl, officialDownloadUrl, avatarTint } from '../../utils.js'
+import { isUserHiddenBySetting, isWebBrowser, isAndroidShell, officialSiteUrl, officialDownloadUrl, avatarTint } from '../../utils.js'
 
 const props = defineProps({
   pageType: String,
@@ -149,6 +149,7 @@ const emit = defineEmits(['switch', 'user-action'])
 
 const userMenu = ref(false)
 const isWeb = isWebBrowser()
+const isAndroid = isAndroidShell()
 const fxOff = computed(() => (store.setting?.effectLevel || 'efficiency') === 'performance')
 
 const chatUnread = computed(() =>

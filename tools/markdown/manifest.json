@@ -1,9 +1,9 @@
-﻿{
+{
   "id": "markdown",
   "name": "Markdown 编辑",
   "summary": "Markdown 编写预览、公式表情与导出 HTML / PNG",
   "description": "Markdown 编写与实时预览；支持 KaTeX 数学公式、表情、大纲目录、查找替换、打开/保存文件与导出 HTML / PNG 图片。",
-  "version": "1.1.3",
+  "version": "1.2.1",
   "author": 991,
   "authorName": "7FA4 官方",
   "category": "writing",
@@ -13,8 +13,8 @@
   "protocolVersion": 1,
   "singleInstance": true,
   "background": false,
-  "window": { "width": 1040, "height": 720, "minWidth": 520, "minHeight": 420 },
-  "permissions": ["files.read", "files.write", "clipboard.write"],
+  "window": { "width": 1040, "height": 720, "minWidth": 320, "minHeight": 420 },
+  "permissions": ["files", "clipboard"],
   "network": { "enabled": false, "domains": [] },
   "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
   "actions": [

@@ -72,10 +72,11 @@ export function createChatsApplier({ isCurrentConvo, getSetting, notifications, 
       }
       const msgContent = c.content
       const ing = ingestMessage(target, c)
-      if (store.initializing && ing.kind !== 'vote') store.fetchNewCount++
+      // 新消息计数以引擎 payload.totalFetched 为准（usePollingSync 统一写入 store.fetchNewCount），
+      // 这里再自增会与 totalFetched 叠加导致首爬进度显示 2×。
       markMsgDirty(persistKind, targetConvoId)
       inserted = true
-      if (ing.kind === 'vote') continue
+      if (ing.kind === 'vote' || ing.kind === 'react') continue
       if (!store.initializing) {
         await notifications.notifyIncomingMessage({
           chatType: persistKind,
