@@ -12,6 +12,7 @@
 
 import { assetUrl } from './asset-base.js'
 import { gitlabWebBase, officialSiteUrl } from '../utils/env.js'
+import { isOfficialOjUrl } from '../utils/server-profile.js'
 
 // GitLab 项目 886：更新 release、CHANGELOG 都从这里读（与桌面/安卓同一数据源）。
 // 注意基址是 `<主机名>:9080`（不含站点端口），公开站点在 :8888，两者不能混淆。
@@ -116,24 +117,18 @@ function apiFetch(path, init = {}) {
   return fetch(path, { credentials: 'include', ...init })
 }
 
-// 官方 7FA4 OJ 判定：users.7c 是官方后端的 UID→姓名映射表，
-// 只在官方后端可用；自建/第三方后端 UID 会撞号，必须返回空表（与主进程 load-users-db 一致）。
-function isOfficialBackend() {
-  try {
-    let raw = ''
-    if (typeof window !== 'undefined' && window.__7FA4_PLATFORM__ === 'android') {
+// users.7c 是官方后端的 UID→姓名映射表：只在官方后端可用，
+// 自建/第三方后端 UID 会撞号，必须返回空表（判定逻辑与主进程 load-users-db 一致）。
+function currentBackendUrl() {
+  if (typeof window !== 'undefined' && window.__7FA4_PLATFORM__ === 'android') {
+    try {
       const obj = JSON.parse(localStorage.getItem('7fa4_setting') || '{}')
-      raw = String(obj.apiUrl || 'https://jx.7fa4.cn')
-    } else if (typeof location !== 'undefined') {
-      raw = location.origin
+      return String(obj.apiUrl || 'https://jx.7fa4.cn')
+    } catch {
+      return 'https://jx.7fa4.cn'
     }
-    raw = raw.trim().replace(/\/+$/, '')
-    if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`
-    const host = new URL(raw).hostname.toLowerCase()
-    return host === 'jx.7fa4.cn' || host === 'in.7fa4.cn' || host.endsWith('.7fa4.cn')
-  } catch {
-    return false
   }
+  return typeof location !== 'undefined' ? location.origin : ''
 }
 
 async function readJson(res) {
@@ -805,7 +800,7 @@ export function createWebApi() {
     },
     loadUsersDb: async () => {
       // 非官方后端不得使用 users.7c（UID 撞号会把别人真名张冠李戴）
-      if (!isOfficialBackend()) return { success: true, data: {} }
+      if (!isOfficialOjUrl(currentBackendUrl())) return { success: true, data: {} }
       try {
         const payload = await readJson(await apiFetch(assetUrl('users.7c')))
         if (!payload) throw new Error('用户数据库为空')
