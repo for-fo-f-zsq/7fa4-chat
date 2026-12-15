@@ -137,6 +137,19 @@ export function openDatabase(cfg) {
   return db
 }
 
+// 与客户端 utils/users.js 的年级判定保持一致：按学年（8 月起算）把毕业年份换算成当前年级。
+// 接口只下发年级文本（与 OJ 的 `grade` 字段一致），graduate_year 仍只保存在库/管理端。
+const GRADE_LABELS = ['小四', '小五', '小六', '初一', '初二', '初三', '高一', '高二', '高三', '大一', '大二', '大三', '大四', '毕业']
+
+export function graduateYearToGrade(graduateYear, now = new Date()) {
+  const year = Number(graduateYear)
+  if (!Number.isSafeInteger(year) || year < 1900 || year > 2100) return ''
+  const academicYear = Math.max(2025, now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1)
+  const index = academicYear + 9 - year
+  if (index < 0) return ''
+  return GRADE_LABELS[Math.min(index, GRADE_LABELS.length - 1)]
+}
+
 export function formatUser(row) {
   if (!row) return null
   return {
@@ -153,7 +166,7 @@ export function formatUser(row) {
     school: row.school || '',
     school_short: row.school || '',
     school_oifc: '',
-    graduate_year: Number(row.graduate_year) || 0,
+    grade: graduateYearToGrade(row.graduate_year),
     grade_class: row.grade_class || '',
     head_teacher: '',
     teacher: '',

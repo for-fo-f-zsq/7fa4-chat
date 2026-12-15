@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createChatServer } from '../src/server.js'
 import { clientHashPassword, hashForStorage } from '../src/auth.js'
-import { ensureDefaultGroup } from '../src/db.js'
+import { ensureDefaultGroup, graduateYearToGrade } from '../src/db.js'
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), '7fa4-server-test-'))
 // 网页版（/web/）静态托管夹具：index / 哈希资源 / PWA 入口 / 目录外机密文件
@@ -34,6 +34,15 @@ const u2 = Number(db.prepare('INSERT INTO users (username, password_hash, nickna
 const gid = ensureDefaultGroup(db)
 db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, type, mute) VALUES (?, ?, 2, 0)').run(gid, u1)
 db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, type, mute) VALUES (?, ?, 0, 0)').run(gid, u2)
+db.prepare('UPDATE users SET graduate_year = ?, grade_class = ? WHERE id = ?').run(2028, '2班', u1)
+
+// 年级换算：8 月切换学年，0/非法年份返回空串（不能误标成「毕业」）
+assert.equal(graduateYearToGrade(2028, new Date('2026-12-16T12:00:00')), '高二')
+assert.equal(graduateYearToGrade(2028, new Date('2026-08-01T12:00:00')), '高一')
+assert.equal(graduateYearToGrade(2028, new Date('2026-09-01T12:00:00')), '高二')
+assert.equal(graduateYearToGrade(2025, new Date('2026-12-16T12:00:00')), '大二')
+assert.equal(graduateYearToGrade(0, new Date('2026-12-16T12:00:00')), '')
+assert.equal(graduateYearToGrade(1900, new Date('2026-12-16T12:00:00')), '毕业')
 
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const base = `http://127.0.0.1:${server.address().port}`
@@ -66,6 +75,14 @@ try {
   assert.equal(usersResp.success, true)
   assert.equal(usersResp.users.length, 2)
   assert.equal(usersResp.users[0].username, 'alice')
+  // 与 OJ 对齐：接口下发 grade 文本，不再暴露原始 graduate_year
+  assert.equal(usersResp.users[0].grade, graduateYearToGrade(2028))
+  assert.equal('graduate_year' in usersResp.users[0], false)
+  assert.equal(usersResp.users[1].grade, '')
+  assert.equal(info.user.grade, graduateYearToGrade(2028))
+  assert.equal('graduate_year' in info.user, false)
+  assert.equal(info.friends.find((f) => f.username === 'alice').grade, graduateYearToGrade(2028))
+  assert.equal(info.friends.find((f) => f.username === 'alice').grade_class, '2班')
   assert.equal(info.limit.token_count, 100)
   assert.equal(info.limit.file_limit, 10 * 1024 * 1024)
   // 默认包含自己（恒为 true/true）以及其他用户
