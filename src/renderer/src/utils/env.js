@@ -41,6 +41,18 @@ export function isWebBrowser() {
 }
 
 /**
+ * 自建后端网页版：网页版不在官方 OJ 域名（jx/in.7fa4.cn）下。
+ *
+ * 官方 OJ 的网页版没有应用内登录，登录/退出由 OJ 的 /login 页面管理（同域 cookie）；
+ * 自建后端（如 https://chat.forfof.cloud/web/）没有 OJ 的 /login 页面，
+ * 必须在应用内用自建账号走 /api/login，因此登录/退出流程按这个函数分流。
+ */
+export function isSelfHostedWeb() {
+  if (!isWebBrowser() || typeof location === 'undefined') return false
+  return !/^(jx|in)\.7fa4\.cn$/i.test(location.hostname)
+}
+
+/**
  * 安卓壳：WebView 加载本地 HTTP 源，由 Android 壳在页面引导脚本里注入
  * window.__7FA4_RPC__ = { platform: 'android', base, version }。
  * 桌面 Electron 主窗有 window.api 与 __7FA4_ELECTRON__，网页版两者都没有。

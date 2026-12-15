@@ -41,7 +41,7 @@ import {
   applyError as applyEngineError,
 } from '../../engine/apply.js'
 import { recordEvent, recordStage, recordStatus } from '../../engine/diagnostics.js'
-import { isWebBrowser } from '../../utils/env.js'
+import { isWebBrowser, isSelfHostedWeb } from '../../utils/env.js'
 
 let activePollingApi = null
 
@@ -942,7 +942,8 @@ export function usePollingSync({
     store.guestMode = !toLogin
     // 网页版不提供应用内登录：退出即离开本应用，回到 OJ 登录页（由 OJ 管理会话）。
     if (isWebBrowser()) {
-      location.href = '/login'
+      // 自建后端网页版没有 OJ 的 /login 页面，退出/重登回到应用内登录页或游客态。
+      if (!isSelfHostedWeb()) location.href = '/login'
     }
   }
 

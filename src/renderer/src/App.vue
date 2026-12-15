@@ -4,7 +4,7 @@
     <Transition name="page" mode="out-in">
       <div class="app-view" :key="viewKey">
         <LoginView
-          v-if="!isWeb && !store.logined && !store.guestMode"
+          v-if="(!isWeb || selfHostedWeb) && !store.logined && !store.guestMode"
           @login="onLogin"
           @guest="onGuest"
         />
@@ -125,7 +125,7 @@ import { engineWebstoreExport, isEngineMode } from './engine/bridge.js'
 import { diagnostics, diagnosticsText } from './engine/diagnostics.js'
 import { useAppEffects } from './composables/app/useAppEffects.js'
 import { useAppOverlays } from './composables/app/useAppOverlays.js'
-import { isWebBrowser } from './utils/env.js'
+import { isWebBrowser, isSelfHostedWeb } from './utils/env.js'
 import LoginView from './views/LoginView.vue'
 import ChatView from './views/ChatView.vue'
 import AnnouncementModal from './components/modals/AnnouncementModal.vue'
@@ -138,6 +138,8 @@ const canvasEl = ref(null)
 // 网页版没有应用内登录：身份完全由 OJ 域下的 cookie 决定，登录/退出都在 OJ 完成。
 // 所以网页版永远直接进聊天界面（会话失效由引擎状态机提示「去登录」跳 OJ）。
 const isWeb = isWebBrowser()
+// 自建后端网页版没有 OJ 的 /login 页面，改用应用内登录页（LoginView 走同源 /api/login）。
+const selfHostedWeb = isSelfHostedWeb()
 const loginSeq = ref(0)
 const viewKey = computed(() => `${store.logined || store.guestMode ? 'chat' : 'login'}-${loginSeq.value}`)
 
@@ -231,7 +233,12 @@ const {
 } = useAppOverlays(isWebBrowser())
 
 try {
-  if (isWeb || localStorage.getItem('7fa4_logined') === '1') {
+  const rememberedLogin = localStorage.getItem('7fa4_logined') === '1'
+  if (selfHostedWeb) {
+    // 首次访问/未记住登录：先显示应用内登录页；记住过登录的继续进主界面，由引擎校验 cookie。
+    store.guestMode = false
+    store.logined = rememberedLogin
+  } else if (isWeb || rememberedLogin) {
     store.guestMode = false
     store.logined = true
   } else if (localStorage.getItem('7fa4_auto_login') === '1') {
