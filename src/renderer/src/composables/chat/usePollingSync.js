@@ -192,7 +192,8 @@ export function usePollingSync({
           recordEvent('oj-status', st + (payload.lastError ? ` (${payload.lastError})` : ''))
         }
         applyEngineStatus(payload, setConnStatus)
-        if (store.logined && store.serverCaps.includes('users') && payload && payload.state === 'ok') {
+        // 网页版 /chat/users 跟随每 5 轮一次的 oj-info（update 内触发），不在每轮 oj-status ok 时各拉一次。
+        if (!isWebBrowser() && store.logined && store.serverCaps.includes('users') && payload && payload.state === 'ok') {
           void fetchServerUserList()
         }
         break
@@ -339,6 +340,7 @@ export function usePollingSync({
           school: u.school || '',
           school_short: u.school_short || '',
           grade_class: u.grade_class || '',
+          grade: u.grade || '',
           graduate_year: u.graduate_year || 0,
           head_teacher: u.head_teacher || '',
           teacher: u.teacher || '',
@@ -358,6 +360,7 @@ export function usePollingSync({
           prev.school !== nextEntry.school ||
           prev.school_short !== nextEntry.school_short ||
           prev.grade_class !== nextEntry.grade_class ||
+          prev.grade !== nextEntry.grade ||
           prev.graduate_year !== nextEntry.graduate_year ||
           prev.seat !== nextEntry.seat ||
           prev.dorm !== nextEntry.dorm ||

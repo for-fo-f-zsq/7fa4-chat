@@ -17,9 +17,11 @@ const DEFAULT_POLL_MS = 1000
 const HIDDEN_POLL_MS = 10000
 const FAILED_POLL_MS = 10000
 const DEFAULT_TIME_LIMIT = 2400
-const INFO_INTERVAL_MS = 60000
 const TOKEN_INTERVAL_MS = 15000
-const NOTICES_EVERY_ROUNDS = 2
+// 网页版固定轮次节拍（不受 INFO_INTERVAL_MS 的时间漂移影响）：
+// 每轮：target-times + 通知；每 5 轮：info（以及随之触发的 users）；提示词额度续期仍按 15s。
+const INFO_EVERY_ROUNDS = 5
+const NOTICES_EVERY_ROUNDS = 1
 const DEFAULT_TAKE = 10
 const PAGE_TAKE = 100
 const MAX_PAGES = 200
@@ -696,14 +698,19 @@ let fullCrawl = !!fullCrawlOption
       }
     }
 
-    // 2) info 每 60s 或连续失败 3 次后刷新；失败 3 次时跳过 token/notices，避免雪崩。
-    if (state.failCount >= FAIL_COUNT_THRESHOLD || !state.infoRaw || isDue(state.lastInfoAt, INFO_INTERVAL_MS, now())) {
-      await refreshInfoQuiet()
+    // 2) info 每 5 轮刷新一次；没有基线或上次失败则下一轮继续重试；连续失败 3 次时跳过 token/notices，避免雪崩。
+    if (
+      state.failCount >= FAIL_COUNT_THRESHOLD ||
+      !state.infoRaw ||
+      state.infoNeedsRetry ||
+      state.round % INFO_EVERY_ROUNDS === 0
+    ) {
+      state.infoNeedsRetry = (await refreshInfoQuiet()) == null
     }
     if (state.failCount < FAIL_COUNT_THRESHOLD && isDue(state.lastTokenAt, TOKEN_INTERVAL_MS, now())) {
       await refreshTokenQuiet()
     }
-    if (state.failCount < FAIL_COUNT_THRESHOLD && state.round % NOTICES_EVERY_ROUNDS === 1) {
+    if (state.failCount < FAIL_COUNT_THRESHOLD && state.round % NOTICES_EVERY_ROUNDS === 0) {
       await refreshNoticesQuiet()
     }
   }
@@ -720,6 +727,7 @@ let fullCrawl = !!fullCrawlOption
     state.lastSendTimes = { user: {}, group: {} }
     state.sameSecond = { user: {}, group: {} }
     state.lastInfoAt = null
+    state.infoNeedsRetry = false
     state.lastTokenAt = null
     state.lastNoticesAt = null
     state.noticesSig = ''
@@ -1074,6 +1082,71 @@ let fullCrawl = !!fullCrawlOption
     return result.data || { success: true }
   }
 
+  async function fetchUsers() {
+    const result = await requestJson('/chat/users')
+    if (!result.ok) return handleFailure(result)
+    const data = result.data
+    if (!data || data.success === false) {
+      return failResult((data && (data.message || data.error)) || '拉取用户列表失败', 'bad_response')
+    }
+    return { success: true, users: Array.isArray(data.users) ? data.users : [] }
+  }
+
+  // 与主进程 rpcEditProfile / client.editProfile 同语义：表单提交，兼容自建后端 JSON 与官方 OJ 的 user_edit HTML。
+  async function editProfile(args = {}) {
+    const uid = Number(args.uid) || Number(state.self && state.self.id) || 0
+    if (!(uid > 0)) return failResult('oj-edit-profile 缺少 uid', 'invalid_args')
+    const params = new URLSearchParams()
+    if (args.nickname !== undefined) params.set('nickname', String(args.nickname))
+    if (args.information !== undefined) params.set('information', String(args.information))
+    if (args.email !== undefined) params.set('email', String(args.email))
+    if (args.newPasswordHash) {
+      params.set('old_password', String(args.oldPasswordHash || ''))
+      params.set('new_password', String(args.newPasswordHash))
+    }
+    let res
+    try {
+      res = await fetchImpl(apiUrl(`/user/${uid}/edit`), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+      })
+    } catch (e) {
+      return handleFailure({ code: 'network', message: (e && e.message) || '保存失败' })
+    }
+    if (res.status === 401 || res.status === 403) {
+      return handleFailure({ code: 'session_invalid', message: `保存失败（HTTP ${res.status}）` })
+    }
+    const ctype = String((res.headers && res.headers.get('content-type')) || '').toLowerCase()
+    if (ctype.includes('application/json')) {
+      let data = null
+      try {
+        data = await res.json()
+      } catch {
+        return failResult('保存响应解析失败', 'bad_response')
+      }
+      if (!res.ok || !data || data.success === false) {
+        return failResult((data && (data.error || data.message)) || `保存失败（HTTP ${res.status}）`, 'bad_request')
+      }
+      return { success: true, user: data.user || null, passwordChanged: !!data.passwordChanged }
+    }
+    // 官方 OJ 渲染 HTML（user_edit.ejs）：提取 .ui.error.message 文本，为空即成功。
+    let text = ''
+    try {
+      text = await res.text()
+    } catch {
+      return failResult('保存响应读取失败', 'bad_response')
+    }
+    if (!res.ok) return failResult(`保存失败（HTTP ${res.status}）`, 'bad_request')
+    const m = text.match(/class="ui\s+error\s+message"[^>]*>([\s\S]*?)<\/div>/i)
+    if (m) {
+      const cleaned = m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      if (cleaned) return failResult(cleaned, 'bad_request')
+    }
+    return { success: true, user: null, passwordChanged: !!args.newPasswordHash }
+  }
+
   async function imageProxy(args = {}) {
     const url = String(args.url || '')
     if (!url) return { ok: false, error: 'url 为空' }
@@ -1105,6 +1178,8 @@ let fullCrawl = !!fullCrawlOption
     'oj-ranklist': (args) => ranklist(args),
     'oj-group-action': (args) => groupAction(args.body),
     'oj-friends': (args) => addFriend(args),
+    'oj-users': () => fetchUsers(),
+    'oj-edit-profile': (args) => editProfile(args),
     'image-proxy': (args) => imageProxy(args),
     // 网页版没有 webstore 文件，导出返回 null 让调用方跳过即可。
     'webstore-export': async () => null,

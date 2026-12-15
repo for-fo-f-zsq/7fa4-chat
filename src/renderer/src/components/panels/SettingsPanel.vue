@@ -171,7 +171,7 @@
             </SettingRow>
           </section>
 
-          <section v-if="isLoggedIn && !isWeb" class="p-panel-section">
+          <section v-if="isLoggedIn" class="p-panel-section">
             <h3 class="p-panel-section__title">个人资料</h3>
             <p class="settings-section-desc">修改昵称、个性签名、邮箱或登录密码（调用 /user/:id/edit，兼容官方 OJ 与自建后端）。</p>
 
@@ -445,9 +445,9 @@
         </div>
 
         <div id="settings-sec-notifications" class="settings-group" data-cat="notifications" role="tabpanel" aria-labelledby="settings-tab-notifications">
-          <section class="p-panel-section">
+          <section v-if="supportsSystemNotification" class="p-panel-section">
             <h3 class="p-panel-section__title">系统通知</h3>
-            <p class="settings-section-desc">窗口未聚焦或退到后台时，通过操作系统原生通知提醒新消息。</p>
+            <p class="settings-section-desc">{{ isWeb ? '浏览器在页面退到后台时通过网页通知提醒新消息；需先允许浏览器通知权限（iOS 请先「添加到主屏幕」）。' : '窗口未聚焦或退到后台时，通过操作系统原生通知提醒新消息。' }}</p>
 
             <SettingRow
               label="新消息提醒"
@@ -564,6 +564,7 @@
             </SettingRow>
 
             <SettingRow
+              v-if="!isWeb"
               label="未读角标"
               description="任务栏 / 托盘图标上显示未读消息总数"
             >
@@ -765,7 +766,7 @@
           />
         </div>
 
-        <div id="settings-sec-storage" class="settings-group" data-cat="storage" role="tabpanel" aria-labelledby="settings-tab-storage">
+        <div v-if="!isWeb" id="settings-sec-storage" class="settings-group" data-cat="storage" role="tabpanel" aria-labelledby="settings-tab-storage">
           <section class="p-panel-section">
             <h3 class="p-panel-section__title">数据与存储</h3>
             <SettingRow
@@ -965,6 +966,9 @@ const emit = defineEmits(['userAction', 'settingChange', 'openShortcutModal', 'r
 
 // 网页版没有窗口/托盘/自动更新，也没有工具中心，相关分类整体隐藏。
 const isWeb = isWebBrowser()
+// 网页端并非所有浏览器都支持 Web Notification（例如未安装到主屏的 iOS Safari）：
+// 不支持时隐藏「系统通知」整段，但站点通知、声音和免打扰仍可正常使用。
+const supportsSystemNotification = !isWeb || (typeof window !== 'undefined' && 'Notification' in window)
 // 安卓没有托盘/开机启动/桌面自动更新，隐藏「桌面与系统」分类（避免被当成桌面端）。
 const isAndroid = isAndroidShell()
 
@@ -1027,9 +1031,10 @@ const categories = computed(() => {
     { key: 'storage', label: '数据与存储', icon: 'fas fa-database' },
     { key: 'desktop', label: '桌面与系统', icon: 'fas fa-desktop' },
   ]
-  // 网页版 / Android 端：工具中心与桌面窗口/更新能力不存在，隐藏对应分类避免点了没反应。
+  // 网页版：没有本地聊天库（导出/导入/清理缓存/存储分布都依赖桌面主进程；清理工具草稿等也在该分类里）
+  // 连同工具中心、后端切换、桌面窗口/更新一起隐藏；账号里的「个人资料」已在网页端放开并接通 RPC。
   return list.filter((c) => {
-    if (isWeb) return c.key !== 'server' && c.key !== 'tools' && c.key !== 'desktop'
+    if (isWeb) return c.key !== 'server' && c.key !== 'tools' && c.key !== 'storage' && c.key !== 'desktop'
     if (isAndroid) return c.key !== 'tools' && c.key !== 'desktop'
     return true
   })

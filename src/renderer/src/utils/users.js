@@ -116,8 +116,9 @@ export function colorKeyToGraduateYear(colorKey) {
 export function localGradeColorKey(uid) {
   const info = usersJson?.[uid]
   if (!info) return ''
-  // 官方镜像的 users.json 用 camelCase（graduateYear），/chat/users 下发的是 snake_case（graduate_year）。
-  return info.colorKey || graduateYearToColorKey(info.graduateYear ?? info.graduate_year) || GRADE_STATUS_MAP[info.status] || ''
+  // /chat/users 与 OJ 对齐下发中文年级文本 grade；官方镜像 users.json 用 camelCase（graduateYear），
+  // 自建后端旧缓存可能仍是 snake_case（graduate_year），都作为兼容回退。
+  return info.colorKey || gradeToColorKey(info.grade) || graduateYearToColorKey(info.graduateYear ?? info.graduate_year) || GRADE_STATUS_MAP[info.status] || ''
 }
 
 export function isLocalCoach(uid) {

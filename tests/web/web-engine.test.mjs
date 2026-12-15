@@ -57,6 +57,7 @@ function createFetch(routes) {
       query: parsed.searchParams,
       method: (init.method || 'GET').toUpperCase(),
       body: init.body,
+      headers: init.headers || {},
     };
     calls.push(call);
     for (const route of routes) {
@@ -374,5 +375,75 @@ test('token 刷新节奏：约 15s 一次，未到期不重复发 oj-token', asy
   await engine.whenIdle();
   assert.equal(countToken(), baseline + 2, '满 15s 后再续期一次');
 
+  engine.dispose();
+});
+
+test('轮询节拍：每轮 target-times + notices，info 与 users 每 5 轮一次（由渲染层随 oj-info 拉 users）', async () => {
+  const { engine, timers, calls, events } = setup(baseRoutes());
+  await engine.start({ pollInterval: 1000 });
+  // 首轮是初始同步，只建基线
+  await timers.advance(0);
+  await engine.whenIdle();
+  const count = (p) => calls.filter((c) => c.path === p).length;
+  const infoBefore = count('/chat/info');
+  const timesBefore = count('/chat/target-times');
+  const noticesBefore = count('/notices');
+  for (let i = 0; i < 10; i += 1) {
+    await timers.advance(1000);
+    await engine.whenIdle();
+  }
+  assert.equal(count('/chat/target-times') - timesBefore, 10, 'target-times 每轮一次');
+  assert.equal(count('/notices') - noticesBefore, 10, 'notices 每轮一次');
+  assert.equal(count('/chat/info') - infoBefore, 2, 'info 只在第 5、10 轮各刷新一次');
+  assert.equal(events.filter((e) => e.name === 'oj-info').length, infoBefore + 2, 'info 事件与刷新次数一致');
+  engine.dispose();
+});
+
+test('RPC：oj-users 透传 /chat/users；oj-edit-profile 表单提交并兼容 JSON/HTML 返回', async () => {
+  const routes = baseRoutes([
+    (call) => {
+      if (call.path === '/chat/users') return jsonResponse({ success: true, users: [{ id: 1, username: 'me', grade: '高二' }] });
+      if (call.path === '/user/1/edit') return jsonResponse({ success: true, user: { id: 1, nickname: '新昵称' }, passwordChanged: false });
+      if (call.path === '/user/2/edit') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/html; charset=utf-8' },
+          text: async () => '<div class="ui error message">昵称修改过于频繁</div>',
+        };
+      }
+      return undefined;
+    },
+  ]);
+  const { engine, calls } = setup(routes);
+  await engine.start({ pollInterval: 1000 });
+
+  const users = await engine.rpc('oj-users');
+  assert.equal(users.success, true);
+  assert.equal(users.users[0].grade, '高二');
+
+  const edited = await engine.rpc('oj-edit-profile', {
+    uid: 1,
+    nickname: '新昵称',
+    information: '你好',
+    email: 'a@example.com',
+    oldPasswordHash: 'oldhash',
+    newPasswordHash: 'newhash',
+  });
+  assert.equal(edited.success, true);
+  assert.equal(edited.user.nickname, '新昵称');
+  const post = calls.find((c) => c.path === '/user/1/edit');
+  assert.equal(post.method, 'POST');
+  assert.equal(post.headers['Content-Type'], 'application/x-www-form-urlencoded');
+  const body = new URLSearchParams(post.body);
+  assert.equal(body.get('nickname'), '新昵称');
+  assert.equal(body.get('information'), '你好');
+  assert.equal(body.get('email'), 'a@example.com');
+  assert.equal(body.get('old_password'), 'oldhash');
+  assert.equal(body.get('new_password'), 'newhash');
+
+  const htmlFail = await engine.rpc('oj-edit-profile', { uid: 2, nickname: '太频繁' });
+  assert.equal(htmlFail.success, false);
+  assert.match(htmlFail.message, /昵称修改过于频繁/);
   engine.dispose();
 });
