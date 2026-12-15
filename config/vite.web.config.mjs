@@ -25,7 +25,12 @@ export default defineConfig({
   publicDir: resolve(rootDir, 'public'),
   plugins: [vue()],
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version)
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    // 网页版构建标记：main.js 靠它在挂载前安装 window.api（web-bootstrap），
+    // env.js 也用它判定 isWebBrowser。漏定义会让网页版跳过运行时初始化并报
+    // "Cannot read properties of undefined (reading 'loadSetting')"。
+    // 桌面/Android 配置（config/electron.vite.config.js）对应注入 false。
+    __7FA4_WEB_BUILD__: JSON.stringify(true)
   },
   resolve: {
     alias: { '@': resolve(rendererRoot, 'src') }
