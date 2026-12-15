@@ -32,7 +32,9 @@ export function loadConfig() {
     sessionTtlSec: envInt('SESSION_TTL_SEC', 30 * 24 * 3600),
     cookieName: process.env.COOKIE_NAME || 'login',
     secureCookie: process.env.SECURE_COOKIE === '1',
-    rootRedirect: (process.env.ROOT_REDIRECT || 'https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web').trim(),
+    // 注意 /7fa4-chat/ 必须带尾斜杠：官网对 /7fa4-chat（无斜杠）的 308 归一化会丢掉查询串，
+    // 导致 weburl 参数在浏览器里丢失；直接指向带斜杠的 URL 可避免多一跳。
+    rootRedirect: (process.env.ROOT_REDIRECT || 'https://jx.7fa4.cn:8888/7fa4-chat/?weburl=https://chat.forfof.cloud/web').trim(),
     caps: ['files', 'users'],
   }
 }

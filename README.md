@@ -16,7 +16,7 @@ chat.forfof.cloud 的聊天后端（Node 22 + 内置 `node:sqlite`，零外部�
 | `FILE_LIMIT` | `10485760` | 文件上传字节上限（10MB） |
 | `SECURE_COOKIE` | `0` | HTTPS 部署时设为 `1` |
 | `WEB_DIR` | `<仓库>/web` | 网页版（PWA）静态构建产物目录，由本服务在 `/web/` 下托管 |
-| `ROOT_REDIRECT` | `https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web` | `GET /` 的 302 目标；官网 landing 按 `weburl` 把「网页版」入口指向自托管网页版 |
+| `ROOT_REDIRECT` | `https://jx.7fa4.cn:8888/7fa4-chat/?weburl=https://chat.forfof.cloud/web` | `GET /` 的 302 目标；官网 landing 按 `weburl` 把「网页版」入口指向自托管网页版。`/7fa4-chat/` 必须带尾斜杠：官网对无斜杠路径的 308 归一化会丢查询串 |
 
 ## 常用命令
 

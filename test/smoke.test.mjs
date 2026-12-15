@@ -239,7 +239,7 @@ try {
 
   // 12) 网页版静态托管：/web/（同源自建后端的 PWA）
   const lab = cfg.rootRedirect
-  assert.equal(lab, 'https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web')
+    assert.equal(lab, 'https://jx.7fa4.cn:8888/7fa4-chat/?weburl=https://chat.forfof.cloud/web')
   const web = (urlPath, init = {}) => fetch(`${base}${urlPath}`, { redirect: 'manual', ...init })
   const rootRes = await web('/')
   assert.equal(rootRes.status, 302)
