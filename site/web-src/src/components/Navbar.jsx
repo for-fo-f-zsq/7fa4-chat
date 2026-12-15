@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion, useScroll, useSpring, AnimatePresence } from 'motion/react';
 import { Download, Globe, Menu, X } from 'lucide-react';
+import { WEB_APP_HREF } from '../utils/webApp';
 
 const NAV_ITEMS = [
   { href: '#capabilities', label: '核心能力' },
@@ -94,7 +95,7 @@ export default function Navbar({ version, primaryDownload, platformLabel, onAnch
 
           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto lg:ml-0 shrink-0">
             <a
-              href="web/"
+              href={WEB_APP_HREF}
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium border border-[var(--border-hairline)] bg-white/5 text-[var(--ink-primary)] hover:border-[var(--border-strong)] transition-colors whitespace-nowrap"
             >
               <Globe className="w-3.5 h-3.5 text-cyan-400" />
@@ -152,7 +153,7 @@ export default function Navbar({ version, primaryDownload, platformLabel, onAnch
               <a href="feedback/" className="px-3.5 py-2.5 rounded-xl text-[14px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-white/8">
                 意见反馈
               </a>
-              <a href="web/" className="px-3.5 py-2.5 rounded-xl text-[14px] font-medium text-cyan-400 hover:bg-cyan-500/10">
+              <a href={WEB_APP_HREF} className="px-3.5 py-2.5 rounded-xl text-[14px] font-medium text-cyan-400 hover:bg-cyan-500/10">
                 打开网页版 →
               </a>
             </motion.nav>

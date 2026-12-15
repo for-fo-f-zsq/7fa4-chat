@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { GitBranch, Globe, MessageSquarePlus } from 'lucide-react';
 import { formatDate } from '../utils/format';
+import { WEB_APP_HREF } from '../utils/webApp';
 
 function GithubIcon({ className = 'w-4 h-4' }) {
   return (
@@ -95,7 +96,7 @@ export default function HorizonFooter({ downloads, onAnchorClick, reducedMotion 
 
           <div className="flex flex-wrap justify-center gap-3">
             <a
-              href="web/"
+              href={WEB_APP_HREF}
               className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-[#f8fafc] text-[#050811] light:bg-[#0b0f1a] light:text-white font-semibold text-sm hover:brightness-105 transition-all"
             >
               <Globe className="w-4 h-4" />

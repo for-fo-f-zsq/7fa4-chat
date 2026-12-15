@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, Copy } from 'lucide-react';
 import { handlePointerSpotlight } from '../utils/format';
+import { WEB_APP_URL } from '../utils/webApp';
 
 function CopyChip({ value }) {
   const [copied, setCopied] = useState(false);
@@ -67,8 +68,8 @@ export default function ArchitectureStrip({ reducedMotion }) {
               无需单独注册，直接使用 7FA4 账号密码登录。默认连接校外 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-100">jx.7fa4.cn</code>，校内环境可切至 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-100">in.7fa4.cn</code>。
             </p>
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[var(--border-hairline)] bg-black/35 light:bg-slate-100">
-              <code className="font-mono text-xs text-[var(--ink-secondary)] truncate">https://jx.7fa4.cn:8888/7fa4-chat/web/</code>
-              <CopyChip value="https://jx.7fa4.cn:8888/7fa4-chat/web/" />
+              <code className="font-mono text-xs text-[var(--ink-secondary)] truncate">{WEB_APP_URL}</code>
+              <CopyChip value={WEB_APP_URL} />
             </div>
             <div className="flex flex-wrap gap-2 mt-auto pt-1">
               {['Windows x64 / arm64', 'macOS Apple Silicon', 'Linux AppImage / deb', 'Android APK'].map((t) => (

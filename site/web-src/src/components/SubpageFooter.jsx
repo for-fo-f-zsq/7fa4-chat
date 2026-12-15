@@ -1,4 +1,5 @@
 import { sitePath } from '../utils/siteBase';
+import { WEB_APP_HREF } from '../utils/webApp';
 
 export default function SubpageFooter({ label = '官网子系统' }) {
   return (
@@ -14,7 +15,7 @@ export default function SubpageFooter({ label = '官网子系统' }) {
 
         <nav className="flex flex-wrap items-center justify-center gap-5" aria-label="页脚链接">
           <a href={sitePath('')} className="hover:text-[var(--ink-primary)] transition-colors">官网首页</a>
-          <a href={sitePath('web/')} className="hover:text-[var(--ink-primary)] transition-colors">网页版</a>
+          <a href={WEB_APP_HREF} className="hover:text-[var(--ink-primary)] transition-colors">网页版</a>
           <a href={sitePath('feedback/')} className="hover:text-[var(--ink-primary)] transition-colors">意见反馈</a>
           <a href={sitePath('admin')} className="hover:text-[var(--ink-primary)] transition-colors">管理后台</a>
           <a

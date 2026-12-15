@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion, useScroll, useSpring, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Globe, Menu, MessageSquarePlus, ShieldCheck, X } from 'lucide-react';
 import { sitePath } from '../utils/siteBase';
+import { WEB_APP_HREF } from '../utils/webApp';
 
 export default function SubpageHeader({
   badgeText,
@@ -35,7 +36,7 @@ export default function SubpageHeader({
   }, [mobileOpen]);
 
   const homeHref = sitePath('');
-  const webHref = sitePath('web/');
+  const webHref = WEB_APP_HREF;
   const feedbackHref = sitePath('feedback/');
   const adminHref = sitePath('admin');
 

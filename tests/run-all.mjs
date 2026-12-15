@@ -47,6 +47,7 @@ groups.push({
     'tests/unit/test-main-desktop.mjs',
     'tests/unit/test-release-scripts.mjs',
     'tests/unit/test-shell-modals.mjs',
+    'tests/unit/test-site-weburl.mjs',
   ],
 })
 

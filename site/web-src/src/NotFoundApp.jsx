@@ -6,6 +6,7 @@ import SubpageHeader from './components/SubpageHeader';
 import SubpageFooter from './components/SubpageFooter';
 import { handlePointerSpotlight } from './utils/format';
 import { sitePath } from './utils/siteBase';
+import { WEB_APP_HREF } from './utils/webApp';
 
 export default function NotFoundApp() {
   const prefersReduced = useReducedMotion() ?? false;
@@ -57,7 +58,7 @@ export default function NotFoundApp() {
             </a>
 
             <a
-              href={sitePath('web/')}
+              href={WEB_APP_HREF}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-[var(--border-strong)] bg-white/[0.04] text-[13.5px] font-medium text-[var(--ink-primary)] hover:bg-white/10 transition-colors"
             >
               <Globe className="w-4 h-4 text-cyan-400" />

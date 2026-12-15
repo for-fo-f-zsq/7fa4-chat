@@ -9,6 +9,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { formatDate, formatSize } from '../utils/format';
+import { WEB_APP_HREF } from '../utils/webApp';
 
 function GithubIcon({ className = 'w-4 h-4' }) {
   return (
@@ -219,7 +220,7 @@ export default function HeroSection({ downloads, primaryDownload, platformLabel,
           </div>
 
           <a
-            href="web/"
+            href={WEB_APP_HREF}
             className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-[var(--border-strong)] bg-white/[0.045] light:bg-white/85 backdrop-blur-md text-[15px] font-medium text-[var(--ink-primary)] hover:bg-white/10 light:hover:bg-white transition-all"
           >
             <Globe className="w-4 h-4 text-cyan-400 light:text-cyan-600" />
@@ -401,7 +402,7 @@ export default function HeroSection({ downloads, primaryDownload, platformLabel,
               </p>
             </div>
             <a
-              href="web/"
+              href={WEB_APP_HREF}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-400 light:text-cyan-700 hover:underline shrink-0 ml-auto"
             >
               直接打开网页版实操
