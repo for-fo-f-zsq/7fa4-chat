@@ -192,10 +192,7 @@ export function usePollingSync({
           recordEvent('oj-status', st + (payload.lastError ? ` (${payload.lastError})` : ''))
         }
         applyEngineStatus(payload, setConnStatus)
-        // 网页版 /chat/users 跟随每 5 轮一次的 oj-info（update 内触发），不在每轮 oj-status ok 时各拉一次。
-        if (!isWebBrowser() && store.logined && store.serverCaps.includes('users') && payload && payload.state === 'ok') {
-          void fetchServerUserList()
-        }
+        // /chat/users 不随每轮 oj-status ok 拉取；两个引擎都在每 5 轮的 oj-info 里触发 update() → fetchServerUserList()。
         break
       }
       case 'oj-info': onEngineInfo(payload); break

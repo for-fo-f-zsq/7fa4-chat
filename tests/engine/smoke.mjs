@@ -357,6 +357,23 @@ await assert.rejects(
   reloginEngine.dispose();
 }
 
+// 13b) 全局轮询节拍（与网页引擎一致）：每轮 target-times + notices，info 每 5 轮一次
+{
+  const countCalls = (p) => backend.calls.filter((c) => new URL(c.url).pathname === p).length;
+  const infoEventsBefore = eventsOf('oj-info').length;
+  const infoCallsBefore = countCalls('/chat/info');
+  const timesCallsBefore = countCalls('/chat/target-times');
+  const noticeCallsBefore = countCalls('/notices');
+  for (let i = 0; i < 10; i += 1) {
+    clock.now += 1000;
+    await engine._internals.runTick();
+  }
+  assert.equal(countCalls('/chat/target-times') - timesCallsBefore, 10, '每轮都拉 target-times');
+  assert.equal(countCalls('/notices') - noticeCallsBefore, 10, '每轮都拉 notices');
+  assert.equal(countCalls('/chat/info') - infoCallsBefore, 2, 'info 每 5 轮一次');
+  assert.equal(eventsOf('oj-info').length - infoEventsBefore, 2, '每次 info 刷新都推 oj-info，供渲染层拉 users');
+}
+
 // 14) stop / flush：基线 + seq 落 kv，计时器被清空
 const stopResult = await engine.rpc('oj-stop');
 assert.deepEqual(stopResult, { success: true });

@@ -18,7 +18,7 @@ const HIDDEN_POLL_MS = 10000
 const FAILED_POLL_MS = 10000
 const DEFAULT_TIME_LIMIT = 2400
 const TOKEN_INTERVAL_MS = 15000
-// 网页版固定轮次节拍（不受 INFO_INTERVAL_MS 的时间漂移影响）：
+// 固定轮次节拍（与主进程引擎 src/main/engine 一致，网页/桌面共用同一套行为）：
 // 每轮：target-times + 通知；每 5 轮：info（以及随之触发的 users）；提示词额度续期仍按 15s。
 const INFO_EVERY_ROUNDS = 5
 const NOTICES_EVERY_ROUNDS = 1

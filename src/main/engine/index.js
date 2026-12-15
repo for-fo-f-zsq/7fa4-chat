@@ -95,6 +95,7 @@ function createEngine(options = {}) {
     infoRaw: null,
     infoFingerprint: '',
     lastInfoAt: 0,
+    infoNeedsRetry: false,
     lastTokenAt: 0,
     lastNoticesAt: 0,
     lastTimesAt: 0,
@@ -269,7 +270,9 @@ function createEngine(options = {}) {
     applyInfo(result.data);
     status.onSuccess(now() - startedAt);
     state.lastInfoAt = now();
-    emitInfoIfChanged();
+    // 每次 info 周期都推给渲染层：渲染层随 oj-info 拉一次 /chat/users（每 5 轮），
+    // 与网页引擎“oj-info 后 update() → fetchServerUserList()”保持同一节拍。
+    emitInfoIfChanged(true);
     return result;
   }
 
@@ -785,12 +788,19 @@ function createEngine(options = {}) {
     await backfillStep();
     if (state.forceTick) return; // 拉取预算用尽：立刻进入下一轮
 
-    if (isDue(state.lastInfoAt, C.INFO_INTERVAL_MS) || timesFailed) {
-      await refreshInfoQuiet({ countFailure: !timesFailed });
+    if (
+      status.failed
+      || !state.infoRaw
+      || state.infoNeedsRetry
+      || state.round % C.INFO_EVERY_ROUNDS === 0
+      || timesFailed
+    ) {
+      const infoResult = await refreshInfoQuiet({ countFailure: !timesFailed });
+      state.infoNeedsRetry = !(infoResult && infoResult.ok);
     }
     if (!status.failed) {
       if (isDue(state.lastTokenAt, C.TOKEN_INTERVAL_MS)) await refreshTokenQuiet();
-      if (state.round % C.NOTICES_EVERY_ROUNDS === 1) await refreshNoticesQuiet({ silent: true });
+      if (state.round % C.NOTICES_EVERY_ROUNDS === 0) await refreshNoticesQuiet({ silent: true });
     }
     if (state.round % C.BASELINES_SAVE_EVERY_ROUNDS === 0) persistBaselines();
   }
@@ -849,6 +859,7 @@ function createEngine(options = {}) {
     state.infoRaw = null;
     state.infoFingerprint = '';
     state.lastInfoAt = 0;
+    state.infoNeedsRetry = false;
     state.lastTokenAt = 0;
     state.lastNoticesAt = 0;
     state.lastTimesAt = 0;

@@ -9,7 +9,7 @@
 
 const BASE_URL = 'https://jx.7fa4.cn:8888';
 
-// ---- 轮询 / 退避（与 web-engine.js:16-36 一致） ----
+// ---- 轮询 / 退避（与 web-engine.js 一致） ----
 const DEFAULT_POLL_MS = 1000;
 const POLL_MIN_MS = 200;
 const POLL_MAX_MS = 60000;
@@ -17,10 +17,10 @@ const HIDDEN_POLL_MS = 10000; // 窗口隐藏时降频下限
 const FAILED_POLL_MS = 10000; // 连续失败 >= FAIL_COUNT_THRESHOLD 后的退避间隔
 const FAIL_COUNT_THRESHOLD = 3; // 连续失败 3 次视为离线
 
-// ---- 周期刷新间隔 ----
-const INFO_INTERVAL_MS = 60000;
+// ---- 周期刷新：每轮 target-times + notices，info / 用户列表每 5 轮，token 每 15s ----
+const INFO_EVERY_ROUNDS = 5;
 const TOKEN_INTERVAL_MS = 15000;
-const NOTICES_EVERY_ROUNDS = 2;
+const NOTICES_EVERY_ROUNDS = 1;
 const DEFAULT_TIME_LIMIT = 2400;
 
 // ---- 拉取预算（增量/首爬策略） ----
@@ -127,7 +127,7 @@ module.exports = {
   HIDDEN_POLL_MS,
   FAILED_POLL_MS,
   FAIL_COUNT_THRESHOLD,
-  INFO_INTERVAL_MS,
+  INFO_EVERY_ROUNDS,
   TOKEN_INTERVAL_MS,
   NOTICES_EVERY_ROUNDS,
   DEFAULT_TIME_LIMIT,
