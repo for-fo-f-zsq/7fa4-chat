@@ -22,6 +22,8 @@ export function loadConfig() {
     dbPath: process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(dataDir, 'chat.db'),
     uploadsDir: process.env.UPLOADS_DIR ? path.resolve(process.env.UPLOADS_DIR) : path.join(dataDir, 'uploads'),
     packagesDir: process.env.PACKAGES_DIR ? path.resolve(process.env.PACKAGES_DIR) : path.join(dataDir, 'packages'),
+    // 网页版（PWA）构建产物目录：由本服务在 /web/ 下静态托管
+    webDir: process.env.WEB_DIR ? path.resolve(process.env.WEB_DIR) : path.join(ROOT, 'web'),
     // 对齐 oj_web 滑动窗口口径：60s 内最多 100 token
     tokenCount: envInt('TOKEN_COUNT', 100),
     timeLimit: envInt('TIME_LIMIT', 60),
@@ -30,7 +32,7 @@ export function loadConfig() {
     sessionTtlSec: envInt('SESSION_TTL_SEC', 30 * 24 * 3600),
     cookieName: process.env.COOKIE_NAME || 'login',
     secureCookie: process.env.SECURE_COOKIE === '1',
-    rootRedirect: (process.env.ROOT_REDIRECT || 'https://jx.7fa4.cn:8888/7fa4-chat').trim(),
+    rootRedirect: (process.env.ROOT_REDIRECT || 'https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web').trim(),
     caps: ['files', 'users'],
   }
 }

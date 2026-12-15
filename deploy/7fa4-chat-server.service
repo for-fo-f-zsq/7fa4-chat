@@ -11,6 +11,8 @@ Environment=PORT=8090
 Environment=SERVER_ID=forfof-chat
 Environment=SERVER_NAME=Forfof Chat
 Environment=SECURE_COOKIE=1
+Environment=ROOT_REDIRECT=https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web
+Environment=WEB_DIR=/opt/7fa4-chat-server/web
 ExecStart=/usr/bin/node /opt/7fa4-chat-server/src/server.js
 Restart=always
 RestartSec=3

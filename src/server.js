@@ -658,6 +658,113 @@ export function createChatServer(customConfig = {}) {
     fs.createReadStream(pkgPath).pipe(res)
   }
 
+  // ---------- 网页版（PWA）静态托管：/web/ ----------
+  // 网页版与后端同源，前端接口全部走相对路径，因此生产环境构建时须 WEB_BASE=/web/。
+  const WEB_MIME = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.webmanifest': 'application/manifest+json; charset=utf-8',
+    '.txt': 'text/plain; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.ico': 'image/x-icon',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+    '.otf': 'font/otf',
+    '.map': 'application/json; charset=utf-8',
+    '.wasm': 'application/wasm',
+    '.7c': 'application/octet-stream',
+  }
+
+  function webCacheControl(rel) {
+    const base = path.posix.basename(rel)
+    // 入口与 PWA 更新入口必须每次回源校验；Vite 产物 assets/ 带内容哈希可长缓存
+    if (rel === 'index.html' || base === 'sw.js' || base.endsWith('.webmanifest')) return 'no-cache'
+    if (rel.startsWith('assets/')) return 'public, max-age=31536000, immutable'
+    return 'public, max-age=86400'
+  }
+
+  function sendWebFile(req, res, webRoot, absPath, rel) {
+    fs.stat(absPath, (err, st) => {
+      if (err || !st.isFile()) {
+        if (!res.headersSent) sendText(res, 404, 'Not Found')
+        return
+      }
+      const ext = path.extname(absPath).toLowerCase()
+      const headers = {
+        'Content-Type': WEB_MIME[ext] || 'application/octet-stream',
+        'Content-Length': st.size,
+        'Cache-Control': webCacheControl(rel),
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+      }
+      if (req.method === 'HEAD') {
+        res.writeHead(200, headers)
+        return res.end()
+      }
+      const stream = fs.createReadStream(absPath)
+      stream.once('open', () => {
+        if (res.destroyed) {
+          stream.destroy()
+          return
+        }
+        res.writeHead(200, headers)
+        stream.pipe(res)
+      })
+      stream.once('error', () => {
+        if (!res.headersSent) sendText(res, 500, 'Internal Server Error')
+        else res.destroy()
+      })
+    })
+  }
+
+  function serveWeb(req, res, p, search) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD')
+      return sendText(res, 405, 'Method Not Allowed')
+    }
+    if (p === '/web') {
+      res.writeHead(308, { Location: `/web/${search}`, 'Cache-Control': 'no-store' })
+      return res.end()
+    }
+    const webRoot = path.resolve(cfg.webDir || path.join(cfg.root, 'web'))
+    const rest = p.slice('/web'.length)
+    if (rest === '/' || rest === '') {
+      return sendWebFile(req, res, webRoot, path.join(webRoot, 'index.html'), 'index.html')
+    }
+    let decoded
+    try {
+      decoded = decodeURIComponent(rest)
+    } catch {
+      return sendText(res, 400, 'Bad Request')
+    }
+    if (decoded.includes('\0') || decoded.includes('\\')) return sendText(res, 404, 'Not Found')
+    const abs = path.resolve(webRoot, '.' + decoded)
+    if (abs === webRoot || !abs.startsWith(webRoot + path.sep)) return sendText(res, 404, 'Not Found')
+    const rel = path.relative(webRoot, abs).split(path.sep).join('/')
+    fs.stat(abs, (err, st) => {
+      if (!err && st.isDirectory()) {
+        if (!decoded.endsWith('/')) {
+          res.writeHead(308, { Location: `${p}/${search}`, 'Cache-Control': 'no-store' })
+          return res.end()
+        }
+        return sendWebFile(req, res, webRoot, path.join(abs, 'index.html'), `${rel}/index.html`)
+      }
+      if (!err && st.isFile()) return sendWebFile(req, res, webRoot, abs, rel)
+      // 带扩展名的资源缺失必须 404（不能回落 HTML）；无扩展名视为前端路由，回落 SPA 入口
+      if (path.posix.extname(rel)) return sendText(res, 404, 'Not Found')
+      return sendWebFile(req, res, webRoot, path.join(webRoot, 'index.html'), 'index.html')
+    })
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
@@ -667,6 +774,9 @@ export function createChatServer(customConfig = {}) {
         const target = cfg.rootRedirect || 'https://jx.7fa4.cn:8888/7fa4-chat'
         res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' })
         return res.end()
+      }
+      if (p === '/web' || p.startsWith('/web/')) {
+        return serveWeb(req, res, p, url.search)
       }
       if (p === '/healthz' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, serverId: cfg.serverId })

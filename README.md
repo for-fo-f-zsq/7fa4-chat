@@ -1,6 +1,6 @@
 # 7fa4-chat-server
 
-轻量自建聊天后端（Node 22 + 内置 `node:sqlite`，零外部依赖），对齐 `oj_web/modules/chat.js` 协议子集并扩展能力协商（`caps`）、10MB 文件上传下载与全量用户目录。
+chat.forfof.cloud 的聊天后端（Node 22 + 内置 `node:sqlite`，零外部依赖），对齐 `oj_web/modules/chat.js` 协议子集并扩展能力协商（`caps`）、10MB 文件上传下载与全量用户目录。
 
 ## 能力与环境变量
 
@@ -15,6 +15,8 @@
 | `LENGTH_LIMIT` | `102400` | 单条文本/base64 消息字节上限 |
 | `FILE_LIMIT` | `10485760` | 文件上传字节上限（10MB） |
 | `SECURE_COOKIE` | `0` | HTTPS 部署时设为 `1` |
+| `WEB_DIR` | `<仓库>/web` | 网页版（PWA）静态构建产物目录，由本服务在 `/web/` 下托管 |
+| `ROOT_REDIRECT` | `https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web` | `GET /` 的 302 目标；官网 landing 按 `weburl` 把「网页版」入口指向自托管网页版 |
 
 ## 常用命令
 
@@ -29,6 +31,14 @@ npm start
 node scripts/manage-users.mjs add <username> <password> [nickname] [isAdmin:0|1]
 node scripts/manage-users.mjs list
 ```
+
+## 网页版（`/web/`）
+
+- 本服务在 `/web/` 下静态托管网页版（PWA）构建产物，与后端同源：网页版里的 `/api/*`、`/chat/*` 等相对请求直接打到本服务，不需要 nginx 额外配置。
+- 构建：在 `7fa4-chat` 仓库用 `WEB_BASE=/web/ node scripts/web/build-web-app.mjs` 生成 `out/web/`，把该目录整体上传为 `WEB_DIR`（线上 `/opt/7fa4-chat-server/web/`）。
+- 路由：`/web` 308 到 `/web/`；`/web/` 返回 `index.html`（`Cache-Control: no-cache`）；`assets/` 带内容哈希长缓存 `immutable`；`sw.js`、`*.webmanifest` 为 `no-cache`；带扩展名但不存在的资源一律 404，无扩展名的前端路径回落 `index.html`。
+- 安装：手机/桌面浏览器打开 `https://chat.forfof.cloud/web/` 即可使用；支持「添加到主屏幕」以独立窗口运行，Service Worker 只缓存应用外壳与静态资源，不拦截接口请求。
+- 入口：访问 `https://chat.forfof.cloud/` 会 302 到 `ROOT_REDIRECT`（官网 landing），官网上的所有「网页版」链接/展示地址会随 `?weburl=` 指向 `https://chat.forfof.cloud/web/`。
 
 ## 管理后台
 

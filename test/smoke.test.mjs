@@ -7,6 +7,14 @@ import { clientHashPassword, hashForStorage } from '../src/auth.js'
 import { ensureDefaultGroup } from '../src/db.js'
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), '7fa4-server-test-'))
+// 网页版（/web/）静态托管夹具：index / 哈希资源 / PWA 入口 / 目录外机密文件
+const webDir = path.join(tmpDir, 'web')
+fs.mkdirSync(path.join(webDir, 'assets'), { recursive: true })
+fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>web</title>')
+fs.writeFileSync(path.join(webDir, 'assets', 'app-abc123.js'), 'console.log(1)')
+fs.writeFileSync(path.join(webDir, 'manifest.webmanifest'), '{}')
+fs.writeFileSync(path.join(webDir, 'sw.js'), '// sw')
+fs.writeFileSync(path.join(tmpDir, 'secret.txt'), 'top-secret')
 const { server, db, cfg } = createChatServer({
   port: 0,
   host: '127.0.0.1',
@@ -14,6 +22,7 @@ const { server, db, cfg } = createChatServer({
   dbPath: path.join(tmpDir, 'chat.db'),
   uploadsDir: path.join(tmpDir, 'uploads'),
   packagesDir: path.join(tmpDir, 'packages'),
+  webDir,
   secureCookie: false,
 })
 
@@ -228,7 +237,48 @@ try {
     assert.ok(actions.includes(a), `审计缺少 ${a}`)
   }
 
-  // 12) 畸形请求体不应打挂服务
+  // 12) 网页版静态托管：/web/（同源自建后端的 PWA）
+  const lab = cfg.rootRedirect
+  assert.equal(lab, 'https://jx.7fa4.cn:8888/7fa4-chat?weburl=https://chat.forfof.cloud/web')
+  const web = (urlPath, init = {}) => fetch(`${base}${urlPath}`, { redirect: 'manual', ...init })
+  const rootRes = await web('/')
+  assert.equal(rootRes.status, 302)
+  assert.equal(rootRes.headers.get('location'), lab)
+  const noSlash = await web('/web?from=check')
+  assert.equal(noSlash.status, 308)
+  assert.equal(noSlash.headers.get('location'), '/web/?from=check')
+  const idx = await web('/web/')
+  assert.equal(idx.status, 200)
+  assert.match(idx.headers.get('content-type'), /^text\/html/)
+  assert.equal(idx.headers.get('cache-control'), 'no-cache')
+  assert.match(await idx.text(), /<title>web<\/title>/)
+  const hIdx = await web('/web/', { method: 'HEAD' })
+  assert.equal(hIdx.status, 200)
+  assert.equal(await hIdx.text(), '')
+  const man = await web('/web/manifest.webmanifest')
+  assert.equal(man.status, 200)
+  assert.match(man.headers.get('content-type'), /^application\/manifest\+json/)
+  assert.equal(man.headers.get('cache-control'), 'no-cache')
+  const sw = await web('/web/sw.js')
+  assert.equal(sw.status, 200)
+  assert.match(sw.headers.get('content-type'), /^text\/javascript/)
+  assert.equal(sw.headers.get('cache-control'), 'no-cache')
+  const asset = await web('/web/assets/app-abc123.js')
+  assert.equal(asset.status, 200)
+  assert.match(asset.headers.get('cache-control'), /immutable/)
+  assert.equal(asset.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal((await web('/web/assets/missing.js')).status, 404)
+  assert.equal((await web('/web/nested/route')).status, 200)
+  assert.match(await (await web('/web/nested/route')).text(), /<title>web<\/title>/)
+  assert.equal((await web('/web/assets')).status, 308)
+  assert.equal((await web('/web/assets/')).status, 404)
+  assert.equal((await web('/web/%2e%2e%2fsecret.txt')).status, 404)
+  assert.equal((await web('/web/..%5csecret.txt')).status, 404)
+  assert.equal((await web('/web/', { method: 'POST' })).status, 405)
+  const noWeb = await (await fetch(`${base}/chat/info`)).status
+  assert.equal(noWeb, 401)
+
+  // 13) 畸形请求体不应打挂服务
   const broken = await fetch(`${base}/api/admin/users`, { method: 'POST', headers: ah, body: '{"username":' })
   assert.equal(broken.status, 400)
   assert.equal((await fetch(`${base}/healthz`)).status, 200)
