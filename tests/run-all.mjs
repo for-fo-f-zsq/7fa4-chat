@@ -48,6 +48,7 @@ groups.push({
     'tests/unit/test-release-scripts.mjs',
     'tests/unit/test-shell-modals.mjs',
     'tests/unit/test-site-weburl.mjs',
+    'tests/unit/test-conversation-sort.mjs',
   ],
 })
 

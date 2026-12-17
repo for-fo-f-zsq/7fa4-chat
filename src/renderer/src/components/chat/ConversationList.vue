@@ -279,7 +279,10 @@ const sortedConversations = computed(() => {
       lastText: summary.text,
       lastSenderText: '',
       lastTime: summary.time,
-      _sortTime: summary.time,
+      // 网页轻客户端首屏不加载历史消息，此时 summary.time 全为 0；必须回退到
+      // target-times 回填的 lastSendTime，否则所有会话等值、稳定排序只能保持 uid 顺序。
+      // 有已加载的最新消息时取两者较大值，本地刚发/刚收的消息仍能立即浮到顶部。
+      _sortTime: Math.max(summary.time, u.lastSendTime || 0),
       _hasWatcher: u.watcher === true ? 1 : 0,
       _exited: 0,
     }))
@@ -307,7 +310,7 @@ const sortedConversations = computed(() => {
       lastText: summary.text,
       lastSenderText: summary.senderText,
       lastTime: summary.time,
-      _sortTime: summary.time,
+      _sortTime: Math.max(summary.time, g.lastSendTime || 0),
       _hasWatcher: g.exited ? 0 : 1,
       _exited: g.exited ? 1 : 0,
     }))
