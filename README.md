@@ -1,27 +1,29 @@
 # 7fa4-chat-server
 
-A self-hosted, **zero-dependency** Node.js (`>=22.5.0`) + built-in `node:sqlite` backend for **7FA4 Chat**.
+[English](./README.en.md)
 
-## Highlights
+面向 **7FA4 Chat** 的自托管、**零外部运行时依赖**的 Node.js（`>=22.5.0`）+ 内置 `node:sqlite` 后端服务。
 
-- **Zero external runtime dependencies**: pure Node.js standard library (`node:http`, `node:sqlite`, `node:crypto`, `node:zlib`, etc.).
-- **Built-in Web Client Hosting (`/web/`)**: serves static PWA builds from `WEB_DIR` with SPA fallback and immutable asset caching.
-- **Built-in Admin Console (`/admin`)**: manage users, invites, groups, watches, messages, files, notices, tool packages, and audit logs. Server branding loads dynamically from `GET /api/public/info`.
-- **Rich Media & Range Streaming**: streaming uploads with MIME allowlisting and full HTTP `Range` / `206 Partial Content` / `416` downloads for audio/video seeking.
-- **Tool Protocol v2 Store**: pure-Node ZIP validation (CRC32, ZIP-slip, symlink & zip-bomb protection), SemVer checks, optional SHA-256 verification, and atomic catalog updates.
-- **Hardened Defaults**: non-blocking `scrypt` password hashing, bounded login rate limiting, CSRF Origin/Referer checks, strict CORS allowlisting, security headers, WAL-mode SQLite migrations, and graceful shutdown.
+## 核心特性
+
+- **零外部运行时依赖**：完全基于 Node.js 标准库（`node:http`、`node:sqlite`、`node:crypto`、`node:zlib` 等）实现。
+- **内置 Web 客户端托管（`/web/`）**：从 `WEB_DIR` 托管静态 PWA 构建产物，支持 SPA 回退路由与静态资源长期缓存。
+- **内置管理后台（`/admin`）**：支持用户、邀请码、群组、关注关系（Watch）、消息、文件、公告、工具包与审计日志管理；服务端品牌信息通过 `GET /api/public/info` 动态加载。
+- **富媒体与 Range 分段传输**：流式上传配合 MIME 白名单校验，下载支持完整的 HTTP `Range` / `206 Partial Content` / `416`，满足音视频拖动播放需求。
+- **Tool Protocol v2 工具商店**：纯 Node ZIP 校验（CRC32、ZIP-slip 路径穿越、符号链接及 zip-bomb 防护）、SemVer 2.0.0 校验、可选 SHA-256 逐文件校验与原子化目录更新。
+- **默认安全加固**：异步非阻塞 `scrypt` 密码哈希、有界登录限流、CSRF `Origin`/`Referer` 校验、严格 CORS 白名单、安全响应头、WAL 模式 SQLite 迁移与优雅停机。
 
 ---
 
-## Quickstart
+## 快速开始
 
-### Option 1: Docker Compose (recommended)
+### 方式一：Docker Compose（推荐）
 
 ```bash
 cp .env.example .env
-# Optional: edit .env (e.g. SERVER_NAME, REGISTRATION_MODE, ADMIN_BOOTSTRAP_USER/PASS)
+# 可选：编辑 .env（例如 SERVER_NAME、REGISTRATION_MODE、ADMIN_BOOTSTRAP_USER/PASS）
 
-# Prepare host data directory matching container's non-root node user (UID/GID 1000)
+# 提前创建宿主机数据目录，并匹配容器内非 root node 用户（UID/GID 1000）
 mkdir -p data/uploads data/packages
 chown -R 1000:1000 data
 
@@ -29,26 +31,26 @@ docker compose up -d
 curl -fsS http://127.0.0.1:8090/healthz
 ```
 
-To also serve the web client (PWA), place its built files in `./web/` and uncomment the `./web:/app/web:ro` volume in [docker-compose.yml](docker-compose.yml).
+如需同时托管 Web 客户端（PWA），请将构建产物放入 `./web/`，并在 [docker-compose.yml](docker-compose.yml) 中取消 `./web:/app/web:ro` 挂载注释。
 
-### Option 2: Direct Node.js (`>=22.5.0`)
+### 方式二：直接运行 Node.js（`>=22.5.0`）
 
 ```bash
 cp .env.example .env
-# Export env vars or use config.json:
+# 导出环境变量，或使用 config.json：
 cp config.example.json config.json
 
 npm start
 ```
 
-Verify the server is healthy:
+验证服务健康状态：
 
 ```bash
 curl -fsS http://127.0.0.1:8090/healthz
 curl -fsS http://127.0.0.1:8090/readyz
 ```
 
-### Option 3: systemd (Linux)
+### 方式三：systemd（Linux）
 
 ```bash
 sudo useradd --system --home /opt/7fa4-chat-server --shell /usr/sbin/nologin chatuser
@@ -66,18 +68,18 @@ sudo systemctl status 7fa4-chat-server
 
 ---
 
-## Reverse Proxy Setup
+## 反向代理配置
 
-Always terminate TLS at a reverse proxy and keep `HOST=127.0.0.1` on the Node server. Set:
+生产环境请始终在反向代理层终结 TLS，并保持 Node 服务监听 `HOST=127.0.0.1`。同时设置：
 
 ```env
 TRUST_PROXY=true
 COOKIE_SECURE=auto
 ```
 
-### Caddy (automatic HTTPS)
+### Caddy（自动 HTTPS）
 
-Copy [deploy/Caddyfile.example](deploy/Caddyfile.example) to `/etc/caddy/Caddyfile`, replace `chat.example.com` with your domain, and reload Caddy:
+将 [deploy/Caddyfile.example](deploy/Caddyfile.example) 复制为 `/etc/caddy/Caddyfile`，将 `chat.example.com` 替换为你的域名后重载 Caddy：
 
 ```bash
 sudo systemctl reload caddy
@@ -85,76 +87,76 @@ sudo systemctl reload caddy
 
 ### Nginx
 
-Copy [deploy/nginx.conf.example](deploy/nginx.conf.example) to `/etc/nginx/sites-available/7fa4-chat-server`, replace `chat.example.com` and TLS certificate paths, enable the site, and reload Nginx:
+将 [deploy/nginx.conf.example](deploy/nginx.conf.example) 复制为 `/etc/nginx/sites-available/7fa4-chat-server`，替换 `chat.example.com` 与 TLS 证书路径，启用站点并重载 Nginx：
 
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Both templates configure:
-- `64MB` request body limit (to match default `TOOL_MAX_ZIP_BYTES`).
-- Unbuffered streaming & `Range` / `206 Partial Content` passthrough for mobile/Safari voice and video playback.
-- `X-Forwarded-For` and `X-Forwarded-Proto` forwarding.
+两份模板均已配置：
+- `64MB` 请求体上限（匹配默认的 `TOOL_MAX_ZIP_BYTES`）。
+- 无缓冲流式转发与 `Range` / `206 Partial Content` 透传，保障移动端与 Safari 音视频拖动播放。
+- 正确转发 `X-Forwarded-For` 与 `X-Forwarded-Proto`。
 
 ---
 
-## Configuration
+## 配置项
 
-Configuration is resolved with precedence:
+配置按以下优先级覆盖：
 
-`built-in defaults` < `config.json` (or `CONFIG_PATH`) < `environment variables`
+`内置默认值` < `config.json`（或 `CONFIG_PATH`） < `环境变量`
 
-Templates are provided in [.env.example](.env.example) and [config.example.json](config.example.json).
+配置模板见 [.env.example](.env.example) 与 [config.example.json](config.example.json)。
 
-| Env Variable | Default | Description |
+| 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker). |
-| `PORT` | `8090` | Listen port. |
-| `SERVER_ID` | `self-hosted` | Server identifier exposed by `/api/public/info` & `/chat/info`. |
-| `SERVER_NAME` | `7FA4 Chat Server` | Display name shown in clients & admin console. |
-| `SERVER_DESCRIPTION` | `""` | Optional server description. |
-| `DATA_DIR` | `./data` | Root directory for SQLite DB, uploads, and tool packages. |
-| `WEB_DIR` | `./web` | Directory holding static web client (PWA) build files. |
-| `ROOT_REDIRECT` | `/web/` | Redirect target for `GET /` (empty string disables redirect). |
-| `REGISTRATION_MODE` | `closed` | User signup policy: `closed`, `invite`, or `open`. |
-| `DEFAULT_GROUP_TITLE` | `General` | Title of the auto-created default group. |
-| `ADMIN_BOOTSTRAP_USER` | `""` | Optional bootstrap admin username created idempotently on startup. |
-| `ADMIN_BOOTSTRAP_PASS` | `""` | Password for bootstrap admin (never logged). |
-| `SESSION_TTL_DAYS` | `30` | Session lifetime in days. |
-| `COOKIE_SECURE` | `auto` | `auto` (HTTPS-aware), `true`, or `false`. |
-| `LENGTH_LIMIT` | `102400` | Max message body size in bytes. |
-| `FILE_LIMIT` | `10485760` | Max file upload size in bytes (10 MiB). |
-| `TOOL_MAX_ZIP_BYTES` | `67108864` | Max tool package ZIP size in bytes (64 MiB). |
-| `TOKEN_MAX` | `100` | Max chat tokens allowed per sliding window. |
-| `TOKEN_WINDOW_SEC` | `60` | Sliding window duration in seconds for chat rate limiting. |
-| `TIME_LIMIT` | `2400` | Message edit/recall time window in seconds. |
-| `ENFORCE_DM_WATCHES` | `false` | Require recipient to watch sender before permitting DMs. |
-| `ANON_TOOL_CATALOG` | `true` | Allow anonymous reads of `GET /api/tools/catalog`. |
-| `LEGACY_MD5_COMPAT` | `true` | Accept legacy clients submitting `md5(password + 'syzoj2_xxx')`. |
-| `CORS_ALLOWED_ORIGINS` | `""` | Comma-separated cross-origin allowlist (empty = same-origin only). |
-| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto` headers from proxy. |
-| `ENABLE_TOOLS` | `true` | Enable Tool Protocol v2 catalog and downloads. |
-| `ENABLE_ADMIN` | `true` | Enable `/admin` console and `/api/admin/*` routes. |
-| `ENABLE_WEB` | `true` | Enable static hosting of `WEB_DIR` at `/web/`. |
-| `LOGIN_RATE_MAX` | `10` | Max login attempts per window per IP/username. |
-| `LOGIN_RATE_WINDOW_SEC` | `600` | Login rate-limit window in seconds. |
+| `HOST` | `127.0.0.1` | 监听地址（Docker 中为 `0.0.0.0`）。 |
+| `PORT` | `8090` | 监听端口。 |
+| `SERVER_ID` | `self-hosted` | 通过 `/api/public/info` 与 `/chat/info` 暴露的服务端标识。 |
+| `SERVER_NAME` | `7FA4 Chat Server` | 客户端与管理后台显示的服务器名称。 |
+| `SERVER_DESCRIPTION` | `""` | 可选的服务器简介。 |
+| `DATA_DIR` | `./data` | SQLite 数据库、上传文件与工具包根目录。 |
+| `WEB_DIR` | `./web` | 静态 Web 客户端（PWA）构建产物目录。 |
+| `ROOT_REDIRECT` | `/web/` | `GET /` 的跳转目标（设为空字符串可禁用跳转）。 |
+| `REGISTRATION_MODE` | `closed` | 注册策略：`closed`（关闭）、`invite`（邀请码）或 `open`（开放）。 |
+| `DEFAULT_GROUP_TITLE` | `General` | 自动创建的默认群组名称。 |
+| `ADMIN_BOOTSTRAP_USER` | `""` | 可选的启动引导管理员用户名（幂等创建）。 |
+| `ADMIN_BOOTSTRAP_PASS` | `""` | 引导管理员密码（绝不写入日志）。 |
+| `SESSION_TTL_DAYS` | `30` | 会话有效期（天）。 |
+| `COOKIE_SECURE` | `auto` | `auto`（根据 HTTPS 自动判断）、`true` 或 `false`。 |
+| `LENGTH_LIMIT` | `102400` | 单条消息最大字节数。 |
+| `FILE_LIMIT` | `10485760` | 单个文件上传大小上限（字节，默认 10 MiB）。 |
+| `TOOL_MAX_ZIP_BYTES` | `67108864` | 工具包 ZIP 上传大小上限（字节，默认 64 MiB）。 |
+| `TOKEN_MAX` | `100` | 滑动窗口内允许的最大聊天令牌数。 |
+| `TOKEN_WINDOW_SEC` | `60` | 聊天限流滑动窗口时长（秒）。 |
+| `TIME_LIMIT` | `2400` | 消息编辑/撤回时间窗口（秒）。 |
+| `ENFORCE_DM_WATCHES` | `false` | 是否要求接收方先关注发送方才能发起私聊。 |
+| `ANON_TOOL_CATALOG` | `true` | 是否允许匿名访问 `GET /api/tools/catalog`。 |
+| `LEGACY_MD5_COMPAT` | `true` | 是否兼容提交 `md5(password + 'syzoj2_xxx')` 的旧版客户端。 |
+| `CORS_ALLOWED_ORIGINS` | `""` | 逗号分隔的跨域白名单（留空表示仅同源）。 |
+| `TRUST_PROXY` | `false` | 是否信任代理转发的 `X-Forwarded-For` / `X-Forwarded-Proto`。 |
+| `ENABLE_TOOLS` | `true` | 是否启用 Tool Protocol v2 工具目录与下载。 |
+| `ENABLE_ADMIN` | `true` | 是否启用 `/admin` 管理后台及 `/api/admin/*` 接口。 |
+| `ENABLE_WEB` | `true` | 是否启用 `WEB_DIR` 在 `/web/` 下的静态托管。 |
+| `LOGIN_RATE_MAX` | `10` | 窗口期内单个 IP/用户名的最大登录尝试次数。 |
+| `LOGIN_RATE_WINDOW_SEC` | `600` | 登录限流窗口时长（秒）。 |
 
 ---
 
-## User & Invite Management CLI
+## 用户与邀请码管理 CLI
 
-Manage users and invite codes directly against the SQLite database:
+可直接通过命令行工具操作 SQLite 数据库中的用户与邀请码：
 
 ```bash
-# Create user (prompts for password without echo)
+# 创建用户（无回显交互式输入密码）
 npm run users -- create alice --nickname "Alice"
 npm run users -- create admin --admin --nickname "Admin"
 
-# Pass password non-interactively via stdin or env var
+# 通过标准输入或环境变量非交互式传入密码
 printf '%s\n' "$SECRET" | node scripts/manage-users.mjs create bob --password-stdin
 USER_PASS="$SECRET" node scripts/manage-users.mjs passwd bob
 
-# Role & moderation commands
+# 权限与封禁管理
 node scripts/manage-users.mjs promote alice
 node scripts/manage-users.mjs demote alice
 node scripts/manage-users.mjs ban bob --days 7
@@ -162,7 +164,7 @@ node scripts/manage-users.mjs unban bob
 node scripts/manage-users.mjs delete bob
 node scripts/manage-users.mjs list
 
-# Invite codes (for REGISTRATION_MODE=invite)
+# 邀请码管理（用于 REGISTRATION_MODE=invite）
 node scripts/manage-users.mjs invite-create --max-uses 5 --days 30 --note "Batch A"
 node scripts/manage-users.mjs invite-list
 node scripts/manage-users.mjs invite-delete <CODE>
@@ -170,51 +172,51 @@ node scripts/manage-users.mjs invite-delete <CODE>
 
 ---
 
-## Connecting Clients
+## 连接客户端
 
-- **Web client (PWA)**: open `https://<your-domain>/web/` (same-origin requests to `/api/*` and `/chat/*`).
-- **Desktop / Mobile clients**: add server URL `https://<your-domain>` in server settings. Clients discover capabilities and limits via `GET /api/public/info` and `GET /chat/info`.
-- **Admin console**: open `https://<your-domain>/admin` and sign in with an admin account (`is_admin=1`).
+- **Web 客户端（PWA）**：访问 `https://<your-domain>/web/`（同源请求 `/api/*` 与 `/chat/*`）。
+- **桌面端 / 移动端客户端**：在服务器设置中添加 `https://<your-domain>`，客户端通过 `GET /api/public/info` 与 `GET /chat/info` 自动获取能力与限制。
+- **管理后台**：访问 `https://<your-domain>/admin`，使用管理员账号（`is_admin=1`）登录。
 
 ---
 
-## API & Tool Protocol v2 Overview
+## API 与 Tool Protocol v2 概览
 
-| Area | Endpoints |
+| 模块 | 接口 |
 | --- | --- |
-| Health | `GET /healthz` (DB liveness), `GET /readyz` (DB + writable data dirs) |
-| Discovery | `GET /api/public/info`, `GET /chat/info` |
-| Auth | `POST /api/login`, `POST /api/register`, `POST /api/logout` |
-| Messaging | `GET /chat/users`, `GET /chat/groups`, `POST /chat/group`, `POST /chat/chat`, `GET /notices`, `POST /notice/:id/:field/:val` |
-| Files | `POST /api/files` (multipart/streaming), `GET/HEAD /api/files/:id` (Range / `206` support) |
-| Tool Store v2 | `GET /api/tools/catalog`, `GET /api/tools/:id/download` (or versioned package download) |
-| Admin | `/admin`, `/api/admin/*` (users, invites, watches, groups, messages, files, notices, tools, audit logs) |
+| 健康检查 | `GET /healthz`（数据库存活）、`GET /readyz`（数据库与可写数据目录） |
+| 服务发现 | `GET /api/public/info`、`GET /chat/info` |
+| 认证 | `POST /api/login`、`POST /api/register`、`POST /logout`（兼容 `GET /logout`） |
+| 消息与关系 | `GET /chat/users`、`GET /chat/chat`、`POST /chat/chat`、`GET /chat/target-times`、`POST /chat/group`、`POST /user/:id/friend/json`、`POST /user/:id/edit`、`GET /notices`、`POST /notice/:id/:field/:val`（`checked\|noticed\|confirm\|read`，`1\|0`；兼容旧版 `GET`） |
+| 文件 | `POST /api/files`（流式上传）、`GET/HEAD /api/files/:id`（32 位小写十六进制 ID，支持 `Range` / `206` / `416`） |
+| 工具商店 v2 | `GET /api/tools/catalog`、`GET /api/tools/:id`、`GET/HEAD /api/tools/:id/download` |
+| 管理后台 | `/admin`、`/api/admin/*`（含 `POST /api/admin/logout`、用户、邀请码、关注关系、群组、消息、文件、公告、工具包、审计日志与配置摘要） |
 
-### Tool Protocol v2 Packages
+### Tool Protocol v2 工具包
 
-Admin users upload `.zip` packages containing a `manifest.json` (`manifestVersion: 2`, with v1 compatibility). On upload, the server validates:
-- ZIP central-directory integrity & CRC32 checksums
-- Protection against ZIP-slip path traversal, symlinks, and zip bombs
-- SemVer versioning and canonical granular permissions
-- Optional per-file SHA-256 checksums when declared in `manifest.files`
+管理员可上传包含 `manifest.json`（`manifestVersion: 2`，兼容 v1）的 `.zip` 工具包。上传时服务端会执行以下校验：
+- ZIP 中央目录完整性与 CRC32 校验
+- ZIP-slip 路径穿越、符号链接及 zip-bomb（单文件、总大小与压缩比）防护
+- SemVer 2.0.0 版本号校验与规范粒度权限校验（支持单调递增版本校验，管理员可通过 `force` 覆盖）
+- 当 `manifest.files` 声明了文件清单时，执行逐文件 SHA-256 校验（及可选字节大小校验）
 
 ---
 
-## Backup & Restore
+## 备份与恢复
 
-### Online Backup (safe while running)
+### 在线备份（服务运行期间可安全执行）
 
-Uses SQLite `VACUUM INTO` and copies `uploads/` and `packages/` into a timestamped folder (or custom `destDir`):
+通过 SQLite `VACUUM INTO` 创建一致性快照，并将 `uploads/` 与 `packages/` 复制到带时间戳的目录（或自定义 `destDir`）：
 
 ```bash
 npm run backup -- backup
-# or specify a target directory:
+# 或指定目标目录：
 node scripts/backup.mjs backup ./backups/2026-12-25
 ```
 
-### Restore
+### 恢复
 
-Stop the server first, verify and restore from a backup directory with `--force`, then restart:
+请先停止服务，使用 `--force` 校验并恢复备份目录，然后再重启服务：
 
 ```bash
 # systemd
@@ -225,14 +227,14 @@ sudo systemctl start 7fa4-chat-server
 
 ---
 
-## Security Notes
+## 安全说明
 
-- Always run behind HTTPS in production with `TRUST_PROXY=true` and `COOKIE_SECURE=auto`.
-- Keep `HOST=127.0.0.1` when behind a local reverse proxy.
-- Do not commit `.env`, `config.json`, `data/`, `backups/`, or TLS keys.
-- Use `REGISTRATION_MODE=closed` or `invite` for private deployments.
-- See [SECURITY.md](SECURITY.md) for vulnerability reporting and operator hardening guidance.
+- 生产环境请务必部署在 HTTPS 反向代理后，并配置 `TRUST_PROXY=true` 与 `COOKIE_SECURE=auto`。
+- 位于本地反向代理后方时，保持 `HOST=127.0.0.1`。
+- 切勿提交 `.env`、`config.json`、`data/`、`backups/` 或任何 TLS 私钥。
+- 私有部署建议将 `REGISTRATION_MODE` 设为 `closed` 或 `invite`。
+- 漏洞上报与运维加固指南见 [SECURITY.md](SECURITY.md)。
 
-## License
+## 开源许可
 
 [MIT](LICENSE)
