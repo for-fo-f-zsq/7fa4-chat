@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createChatServer } from '../src/server.js'
+import { createApp } from '../src/server.js'
 import { clientHashPassword, hashForStorage } from '../src/auth.js'
 import { ensureDefaultGroup, graduateYearToGrade } from '../src/db.js'
 
@@ -15,7 +15,7 @@ fs.writeFileSync(path.join(webDir, 'assets', 'app-abc123.js'), 'console.log(1)')
 fs.writeFileSync(path.join(webDir, 'manifest.webmanifest'), '{}')
 fs.writeFileSync(path.join(webDir, 'sw.js'), '// sw')
 fs.writeFileSync(path.join(tmpDir, 'secret.txt'), 'top-secret')
-const { server, db, cfg } = createChatServer({
+const app = createApp({
   port: 0,
   host: '127.0.0.1',
   dataDir: tmpDir,
@@ -25,6 +25,7 @@ const { server, db, cfg } = createChatServer({
   webDir,
   secureCookie: false,
 })
+const { server, db, cfg } = app
 
 const now = Math.floor(Date.now() / 1000)
 const u1 = Number(db.prepare('INSERT INTO users (username, password_hash, nickname, real_name, is_admin, created_at) VALUES (?, ?, ?, ?, 1, ?)')
@@ -51,7 +52,7 @@ try {
   // 1) healthz
   const h = await (await fetch(`${base}/healthz`)).json()
   assert.equal(h.ok, true)
-  assert.equal(h.serverId, 'forfof-chat')
+  assert.equal(h.serverId, 'self-hosted')
 
   // 2) 未登录访问 /chat/info → 401
   assert.equal((await fetch(`${base}/chat/info`)).status, 401)
@@ -69,8 +70,8 @@ try {
   // 4) /chat/info 返回 server / caps / limit / friends / groups
   const info = await (await fetch(`${base}/chat/info`, { headers: { Cookie: cookie } })).json()
   assert.equal(info.success, true)
-  assert.equal(info.server.id, 'forfof-chat')
-  assert.deepEqual(info.caps, ['files', 'users'])
+  assert.equal(info.server.id, 'self-hosted')
+  assert.deepEqual(info.caps, ['files', 'users', 'tools'])
   const usersResp = await (await fetch(`${base}/chat/users`, { headers: { Cookie: cookie } })).json()
   assert.equal(usersResp.success, true)
   assert.equal(usersResp.users.length, 2)
@@ -255,12 +256,11 @@ try {
   }
 
   // 12) 网页版静态托管：/web/（同源自建后端的 PWA）
-  const lab = cfg.rootRedirect
-    assert.equal(lab, 'https://jx.7fa4.cn:8888/7fa4-chat/?weburl=https://chat.forfof.cloud/web')
+  assert.equal(cfg.rootRedirect, '/web/')
   const web = (urlPath, init = {}) => fetch(`${base}${urlPath}`, { redirect: 'manual', ...init })
   const rootRes = await web('/')
   assert.equal(rootRes.status, 302)
-  assert.equal(rootRes.headers.get('location'), lab)
+  assert.equal(rootRes.headers.get('location'), '/web/')
   const noSlash = await web('/web?from=check')
   assert.equal(noSlash.status, 308)
   assert.equal(noSlash.headers.get('location'), '/web/?from=check')
@@ -302,7 +302,6 @@ try {
 
   console.log('ALL 7fa4-chat-server smoke tests PASSED')
 } finally {
-  server.close()
-  db.close()
+  await app.shutdown()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 }

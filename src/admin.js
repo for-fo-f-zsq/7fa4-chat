@@ -3,37 +3,70 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { hashForStorage, clientHashPassword, verifyPassword, generateSessionToken, sha256Hex } from './auth.js'
-import { readBodyBuffer, readJsonBody, sendJson, sendText, sanitizeFilename, listToolPackages, safeJoin } from './http-utils.js'
+import {
+  clientHashPassword,
+  generateSessionToken,
+  hashPasswordAsync,
+  sha256Hex,
+  validateNewPassword,
+  verifyPasswordAsync,
+} from './auth.js'
+import {
+  createInviteCode as dbCreateInviteCode,
+  deleteInviteCode as dbDeleteInviteCode,
+  deleteSession as dbDeleteSession,
+  listInviteCodes as dbListInviteCodes,
+} from './db.js'
+import {
+  parseCookies,
+  readBodyBuffer,
+  readJsonBody,
+  safeJoin,
+  sanitizeFilename,
+  sendJson,
+  sendText,
+} from './http-utils.js'
+import { createRateLimiter, getClientIp } from './middleware/rate-limit.js'
+import { createToolStore } from './tools.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PAGE_PATH = path.join(HERE, 'admin.html')
+const INVITE_CODE_RE = /^[A-Za-z0-9_-]{4,64}$/
+const VALID_PURGE_TYPES = new Set(['All', 'Group', 'User'])
 
-// 登录失败限速：每个用户名 5 次/10 分钟
-const loginFails = new Map()
+export function createAdmin({
+  db,
+  cfg,
+  config,
+  nowSec: customNowSec,
+  getSessionUser,
+  makeCookie,
+  clearCookie: customClearCookie,
+  ensureWatchForUser = () => {},
+  toolStore: providedToolStore,
+} = {}) {
+  const conf = cfg || config || {}
+  const nowSec = typeof customNowSec === 'function' ? customNowSec : () => Math.floor(Date.now() / 1000)
+  const uploadDir = conf.uploadDir || conf.uploadsDir
+  const cookieName = conf.cookieName || 'login'
+  const sessionTtlSec = Number.isFinite(conf.sessionTtlSec)
+    ? conf.sessionTtlSec
+    : (Number.isFinite(conf.sessionTtlMs) ? Math.floor(conf.sessionTtlMs / 1000) : 30 * 24 * 3600)
+  const maxToolZipBytes = Number(conf.toolMaxZipBytes) > 0 ? Number(conf.toolMaxZipBytes) : 64 * 1024 * 1024
+  const tools = providedToolStore || createToolStore({ config: conf, db })
 
-function failKey(username) {
-  return String(username || '').toLowerCase()
-}
+  // 登录限速：同时按 (IP + username) 和 IP 维度限流（有界内存，带自动过期清理）
+  const baseMax = Number.isFinite(conf.loginRateLimit) ? conf.loginRateLimit : 10
+  const baseWindowMs = Number.isFinite(conf.loginRateWindowMs) ? conf.loginRateWindowMs : 10 * 60 * 1000
+  const userIpMax = baseMax > 0 ? Math.min(5, baseMax) : 0
+  const userIpLimiter = createRateLimiter({ max: userIpMax, windowMs: baseWindowMs, maxKeys: 10000 })
+  const ipLimiter = createRateLimiter({ max: baseMax, windowMs: baseWindowMs, maxKeys: 10000 })
 
-function isRateLimited(key) {
-  const rec = loginFails.get(key)
-  if (!rec) return false
-  if (Date.now() > rec.resetAt) {
-    loginFails.delete(key)
-    return false
+  function dispose() {
+    userIpLimiter.dispose()
+    ipLimiter.dispose()
   }
-  return rec.count >= 5
-}
 
-function noteLoginFail(key) {
-  const now = Date.now()
-  const rec = loginFails.get(key)
-  if (!rec || now > rec.resetAt) loginFails.set(key, { count: 1, resetAt: now + 10 * 60 * 1000 })
-  else rec.count += 1
-}
-
-export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensureWatchForUser }) {
   function log(actor, action, target, detail) {
     db.prepare(`
       INSERT INTO admin_logs (actor_id, actor_name, action, target, detail, created_at)
@@ -55,11 +88,43 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
   }
 
   function parseId(raw) {
+    if (raw === undefined || raw === null || raw === '') return null
     const n = Number(raw)
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : null
+    return Number.isSafeInteger(n) && n > 0 ? n : null
+  }
+
+  function revokeCookieHeader(res) {
+    if (typeof customClearCookie === 'function') {
+      const val = customClearCookie(res)
+      if (typeof val === 'string') return { 'Set-Cookie': val }
+      return {}
+    }
+    if (typeof makeCookie === 'function') {
+      return { 'Set-Cookie': makeCookie('', 0) }
+    }
+    return {}
+  }
+
+  function setSessionCookieHeader(token) {
+    if (typeof makeCookie === 'function') {
+      return { 'Set-Cookie': makeCookie(token, sessionTtlSec) }
+    }
+    return {}
+  }
+
+  function safeUnlinkUpload(storageName) {
+    if (!uploadDir || !storageName) return
+    const filePath = safeJoin(uploadDir, sanitizeFilename(storageName))
+    if (!filePath) return
+    try {
+      fs.unlinkSync(filePath)
+    } catch {
+      // 文件已不存在时忽略
+    }
   }
 
   function userSummaryRow(u) {
+    const now = nowSec()
     const stats = db.prepare(`
       SELECT
         (SELECT COUNT(*) FROM chats WHERE sender_id = ?) AS sent,
@@ -69,7 +134,7 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
         (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?) AS sessions,
         (SELECT COUNT(*) FROM watches WHERE watcher_id = ?) AS watching,
         (SELECT COUNT(*) FROM watches WHERE watchee_id = ?) AS watched_by
-    `).get(u.id, u.id, u.id, u.id, u.id, nowSec(), u.id, u.id)
+    `).get(u.id, u.id, u.id, u.id, u.id, now, u.id, u.id)
     return {
       id: u.id,
       username: u.username,
@@ -82,7 +147,7 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       seat: u.seat || '',
       is_admin: !!u.is_admin,
       ban_chat_time: Number(u.ban_chat_time) || 0,
-      banned: Number(u.ban_chat_time) > nowSec(),
+      banned: Number(u.ban_chat_time) > now,
       created_at: Number(u.created_at) || 0,
       sent: Number(stats?.sent || 0),
       files: Number(stats?.files || 0),
@@ -91,6 +156,27 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       sessions: Number(stats?.sessions || 0),
       watching: Number(stats?.watching || 0),
       watched_by: Number(stats?.watched_by || 0),
+    }
+  }
+
+  function formatInviteRow(row) {
+    const now = nowSec()
+    const maxUses = Number(row.max_uses) || 0
+    const uses = Number(row.uses) || 0
+    const expiresAt = row.expires_at ? Number(row.expires_at) : null
+    const expired = expiresAt !== null && expiresAt > 0 && expiresAt <= now
+    const exhausted = maxUses > 0 && uses >= maxUses
+    return {
+      code: row.code,
+      max_uses: maxUses,
+      uses,
+      created_by: row.created_by ?? null,
+      expires_at: expiresAt,
+      created_at: Number(row.created_at) || 0,
+      note: row.note || '',
+      expired,
+      exhausted,
+      active: !expired && !exhausted,
     }
   }
 
@@ -115,6 +201,11 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       await handleApiInner(req, res, url)
     } catch (err) {
       if (res.headersSent || res.writableEnded) return
+      if (err && Number.isInteger(err.status)) {
+        const payload = { success: false, error: err.expose === false ? '请求处理失败' : err.message }
+        if (err.code && err.expose !== false) payload.code = err.code
+        return sendJson(res, err.status, payload)
+      }
       if (err && err.code === 'PAYLOAD_TOO_LARGE') return sendJson(res, 413, { success: false, error: '请求体过大' })
       if (err instanceof SyntaxError) return sendJson(res, 400, { success: false, error: '请求体不是合法 JSON' })
       console.error('[admin] 未处理异常:', err)
@@ -126,28 +217,56 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     const p = url.pathname.replace(/^\/api\/admin/, '') || '/'
     const method = req.method || 'GET'
 
-    // 登录 / 登出 / 当前身份不需要管理员
+    // 登录 / 登出不需要管理员身份
     if (p === '/login' && method === 'POST') {
       const body = await readJsonBody(req)
       const username = String(body.username || '').trim()
       const password = String(body.password || '')
-      const key = failKey(username)
-      if (isRateLimited(key)) return sendJson(res, 429, { success: false, error: '尝试次数过多，请 10 分钟后再试' })
+      const ip = getClientIp(req, !!conf.trustProxy)
+      const userIpKey = `${ip}|${username.toLowerCase()}`
+
+      const ipCheck = ipLimiter.check(ip)
+      const userIpCheck = userIpLimiter.check(userIpKey)
+      if (!ipCheck.allowed || !userIpCheck.allowed) {
+        const retryAfter = Math.max(ipCheck.retryAfterSec || 0, userIpCheck.retryAfterSec || 0, 1)
+        return sendJson(
+          res,
+          429,
+          { success: false, error: '尝试次数过多，请稍后再试' },
+          { 'Retry-After': String(retryAfter) },
+        )
+      }
+
       const row = username ? db.prepare('SELECT * FROM users WHERE username = ?').get(username) : null
-      if (!row || !row.is_admin || !verifyPassword(clientHashPassword(password), row.password_hash)) {
-        noteLoginFail(key)
+      const ok = row && row.is_admin && await verifyPasswordAsync(clientHashPassword(password), row.password_hash)
+      if (!ok) {
+        ipLimiter.consume(ip)
+        userIpLimiter.consume(userIpKey)
         return sendJson(res, 401, { success: false, error: '账号或密码错误（或该账号不是管理员）' })
       }
-      loginFails.delete(key)
+      userIpLimiter.reset(userIpKey)
       const token = generateSessionToken()
+      const now = nowSec()
       db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-        .run(sha256Hex(token), row.id, nowSec() + cfg.sessionTtlSec, nowSec())
+        .run(sha256Hex(token), row.id, now + sessionTtlSec, now)
       log(row, 'login', `user:${row.id}`, '管理后台登录')
-      return sendJson(res, 200, { success: true, user: { id: row.id, username: row.username, nickname: row.nickname } }, { 'Set-Cookie': makeCookie(token, cfg.sessionTtlSec) })
+      return sendJson(
+        res,
+        200,
+        { success: true, user: { id: row.id, username: row.username, nickname: row.nickname } },
+        setSessionCookieHeader(token),
+      )
     }
 
     if (p === '/logout' && method === 'POST') {
-      return sendJson(res, 200, { success: true }, { 'Set-Cookie': makeCookie('', 0) })
+      const cookies = parseCookies(req.headers.cookie)
+      const token = cookies[cookieName]
+      if (token) {
+        if (typeof db.deleteSession === 'function') db.deleteSession(token)
+        else dbDeleteSession(db, token)
+      }
+      const headers = revokeCookieHeader(res)
+      return sendJson(res, 200, { success: true }, headers)
     }
 
     const actor = requireAdmin(req, res)
@@ -157,20 +276,22 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       return sendJson(res, 200, {
         success: true,
         user: { id: actor.id, username: actor.username, nickname: actor.nickname },
-        serverId: cfg.serverId,
-        serverName: cfg.serverName,
+        serverId: conf.serverId,
+        serverName: conf.serverName,
+        serverDescription: conf.serverDescription || '',
       })
     }
 
     if (p === '/stats' && method === 'GET') {
       const one = (sql, ...args) => Number(db.prepare(sql).get(...args)?.n || 0)
-      const dayAgo = nowSec() - 86400
+      const now = nowSec()
+      const dayAgo = now - 86400
       return sendJson(res, 200, {
         success: true,
         stats: {
           users: one('SELECT COUNT(*) AS n FROM users'),
           admins: one('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1'),
-          banned: one('SELECT COUNT(*) AS n FROM users WHERE ban_chat_time > ?', nowSec()),
+          banned: one('SELECT COUNT(*) AS n FROM users WHERE ban_chat_time > ?', now),
           groups: one('SELECT COUNT(*) AS n FROM groups'),
           messages: one('SELECT COUNT(*) AS n FROM chats'),
           messages24h: one('SELECT COUNT(*) AS n FROM chats WHERE send_time >= ?', dayAgo),
@@ -178,7 +299,8 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
           filesSize: one('SELECT COALESCE(SUM(size),0) AS n FROM files'),
           watches: one('SELECT COUNT(*) AS n FROM watches'),
           notices: one('SELECT COUNT(*) AS n FROM notices'),
-          sessions: one('SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?', nowSec()),
+          sessions: one('SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?', now),
+          tools: tools.getStats(),
         },
       })
     }
@@ -207,16 +329,18 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       if (!/^[A-Za-z0-9_.@-]{2,32}$/.test(username)) {
         return sendJson(res, 400, { success: false, error: '用户名需为 2-32 位字母/数字/_.@-' })
       }
-      if (password.length < 6) return sendJson(res, 400, { success: false, error: '密码至少 6 位' })
+      const pwCheck = validateNewPassword(password)
+      if (!pwCheck.ok) return sendJson(res, 400, { success: false, error: pwCheck.error })
       if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) {
         return sendJson(res, 409, { success: false, error: '用户名已存在' })
       }
+      const pwHash = await hashPasswordAsync(clientHashPassword(password))
       const info = db.prepare(`
         INSERT INTO users (username, password_hash, nickname, real_name, email, school, grade_class, graduate_year, seat, is_admin, ban_chat_time, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       `).run(
         username,
-        hashForStorage(clientHashPassword(password)),
+        pwHash,
         String(body.nickname || username),
         String(body.real_name || ''),
         String(body.email || ''),
@@ -238,7 +362,7 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     const userDetail = p.match(/^\/users\/(\d+)$/)
     if (userDetail) {
       const id = parseId(userDetail[1])
-      const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
+      const row = id ? db.prepare('SELECT * FROM users WHERE id = ?').get(id) : null
       if (!row) return sendJson(res, 200, { success: false, error: '用户不存在' })
       if (method === 'GET') {
         const peers = db.prepare(`
@@ -303,10 +427,12 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       const id = parseId(userPassword[1])
       const body = await readJsonBody(req)
       const password = String(body.password || '')
-      if (password.length < 6) return sendJson(res, 400, { success: false, error: '密码至少 6 位' })
-      const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
+      const pwCheck = validateNewPassword(password)
+      if (!pwCheck.ok) return sendJson(res, 400, { success: false, error: pwCheck.error })
+      const row = id ? db.prepare('SELECT * FROM users WHERE id = ?').get(id) : null
       if (!row) return sendJson(res, 200, { success: false, error: '用户不存在' })
-      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashForStorage(clientHashPassword(password)), id)
+      const pwHash = await hashPasswordAsync(clientHashPassword(password))
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(pwHash, id)
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id)
       log(actor, 'user.password', `user:${id}`, `重置 ${row.username} 的密码并踢下线`)
       return sendJson(res, 200, { success: true })
@@ -317,7 +443,7 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       const id = parseId(userBan[1])
       const body = await readJsonBody(req)
       const until = Number(body.until) || 0
-      const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
+      const row = id ? db.prepare('SELECT * FROM users WHERE id = ?').get(id) : null
       if (!row) return sendJson(res, 200, { success: false, error: '用户不存在' })
       db.prepare('UPDATE users SET ban_chat_time = ? WHERE id = ?').run(until, id)
       log(actor, until ? 'user.ban' : 'user.unban', `user:${id}`, until ? `禁言至 ${new Date(until * 1000).toISOString()}` : '解除禁言')
@@ -328,26 +454,24 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     if (userDelete && method === 'POST') {
       const id = parseId(userDelete[1])
       const body = await readJsonBody(req)
-      const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
+      const row = id ? db.prepare('SELECT * FROM users WHERE id = ?').get(id) : null
       if (!row) return sendJson(res, 200, { success: false, error: '用户不存在' })
       if (row.id === actor.id) return sendJson(res, 400, { success: false, error: '不能删除自己' })
       if (row.is_admin && Number(db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1').get()?.n || 0) <= 1) {
         return sendJson(res, 400, { success: false, error: '至少保留一名管理员' })
       }
+
+      // 仅在数据库事务提交成功后再删除物理文件，避免回滚导致数据不一致
+      let filesToUnlink = []
       db.exec('SAVEPOINT admin_delete_user')
       try {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id)
         db.prepare('DELETE FROM group_members WHERE user_id = ?').run(id)
         db.prepare('DELETE FROM watches WHERE watcher_id = ? OR watchee_id = ?').run(id, id)
         if (body.purge) {
-          const files = db.prepare('SELECT storage_name FROM files WHERE uploader_id = ?').all(id)
+          filesToUnlink = db.prepare('SELECT storage_name FROM files WHERE uploader_id = ?').all(id)
           db.prepare('DELETE FROM files WHERE uploader_id = ?').run(id)
-          db.prepare("DELETE FROM chats WHERE sender_id = ?").run(id)
-          for (const f of files) {
-            try {
-              fs.unlinkSync(path.join(cfg.uploadsDir, sanitizeFilename(f.storage_name)))
-            } catch {}
-          }
+          db.prepare('DELETE FROM chats WHERE sender_id = ?').run(id)
         }
         db.prepare('DELETE FROM users WHERE id = ?').run(id)
         db.exec('RELEASE admin_delete_user')
@@ -355,7 +479,79 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
         db.exec('ROLLBACK TO admin_delete_user; RELEASE admin_delete_user')
         throw err
       }
+
+      for (const f of filesToUnlink) {
+        safeUnlinkUpload(f.storage_name)
+      }
+
       log(actor, 'user.delete', `user:${id}`, `删除用户 ${row.username}${body.purge ? '（连带清空消息与文件）' : ''}`)
+      return sendJson(res, 200, { success: true })
+    }
+
+    // ===== 邀请码 CRUD =====
+    if (p === '/invites' && method === 'GET') {
+      const rows = typeof db.listInviteCodes === 'function' ? db.listInviteCodes() : dbListInviteCodes(db)
+      return sendJson(res, 200, { success: true, invites: rows.map(formatInviteRow) })
+    }
+
+    if (p === '/invites' && method === 'POST') {
+      const body = await readJsonBody(req)
+      const customCode = body.code !== undefined && body.code !== null ? String(body.code).trim() : ''
+      if (customCode && !INVITE_CODE_RE.test(customCode)) {
+        return sendJson(res, 400, { success: false, error: '邀请码需为 4-64 位字母、数字、_ 或 -' })
+      }
+      if (customCode && db.prepare('SELECT 1 FROM invite_codes WHERE code = ?').get(customCode)) {
+        return sendJson(res, 409, { success: false, error: '邀请码已存在' })
+      }
+
+      const rawMaxUses = body.max_uses ?? body.maxUses
+      let maxUses = 1
+      if (rawMaxUses !== undefined && rawMaxUses !== null && rawMaxUses !== '') {
+        maxUses = Number(rawMaxUses)
+        if (!Number.isSafeInteger(maxUses) || maxUses < 0) {
+          return sendJson(res, 400, { success: false, error: 'max_uses 必须为非负整数（0 表示不限次）' })
+        }
+      }
+
+      const rawExpires = body.expires_at ?? body.expiresAt
+      let expiresAt = null
+      if (rawExpires !== undefined && rawExpires !== null && rawExpires !== '') {
+        const n = Number(rawExpires)
+        if (!Number.isSafeInteger(n) || n < 0) {
+          return sendJson(res, 400, { success: false, error: 'expires_at 必须为 Unix 秒级时间戳' })
+        }
+        expiresAt = n > 0 ? n : null
+      }
+
+      const note = String(body.note || '').trim().slice(0, 200)
+      const opts = {
+        code: customCode || undefined,
+        maxUses,
+        createdBy: actor.id,
+        expiresAt,
+        createdAt: nowSec(),
+        note,
+      }
+      const created = typeof db.createInviteCode === 'function'
+        ? db.createInviteCode(opts)
+        : dbCreateInviteCode(db, opts)
+      log(actor, 'invite.create', `invite:${created.code}`, `max_uses=${maxUses}${expiresAt ? ` expires=${expiresAt}` : ''}${note ? ` note=${note}` : ''}`)
+      return sendJson(res, 200, { success: true, invite: formatInviteRow(created) })
+    }
+
+    const inviteDelete = p.match(/^\/invites\/([^/]+)\/delete$/)
+    if (inviteDelete && method === 'POST') {
+      let code = inviteDelete[1]
+      try {
+        code = decodeURIComponent(code)
+      } catch {
+        return sendJson(res, 400, { success: false, error: '邀请码格式非法' })
+      }
+      const deleted = typeof db.deleteInviteCode === 'function'
+        ? db.deleteInviteCode(code)
+        : dbDeleteInviteCode(db, code)
+      if (!deleted) return sendJson(res, 404, { success: false, error: '邀请码不存在' })
+      log(actor, 'invite.delete', `invite:${code}`, '删除邀请码')
       return sendJson(res, 200, { success: true })
     }
 
@@ -414,9 +610,14 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     if (p === '/groups' && method === 'POST') {
       const body = await readJsonBody(req)
       const title = String(body.title || '').trim() || '新群'
+      const members = Array.isArray(body.members) ? [...new Set(body.members.map(parseId).filter(Boolean))] : []
+      for (const uid of members) {
+        if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid)) {
+          return sendJson(res, 400, { success: false, error: `成员用户不存在: ${uid}` })
+        }
+      }
       const info = db.prepare('INSERT INTO groups (title, mute, created_at) VALUES (?, 0, ?)').run(title, nowSec())
       const gid = Number(info.lastInsertRowid)
-      const members = Array.isArray(body.members) ? body.members.map(parseId).filter(Boolean) : []
       const add = db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, type, mute) VALUES (?, ?, ?, 0)')
       for (const uid of members) add.run(gid, uid, 0)
       log(actor, 'group.create', `group:${gid}`, `创建群 ${title}，成员 ${members.length}`)
@@ -426,7 +627,7 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     const groupDetail = p.match(/^\/groups\/(\d+)$/)
     if (groupDetail) {
       const gid = parseId(groupDetail[1])
-      const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(gid)
+      const group = gid ? db.prepare('SELECT * FROM groups WHERE id = ?').get(gid) : null
       if (!group) return sendJson(res, 200, { success: false, error: '群不存在' })
       if (method === 'GET') {
         const members = db.prepare(`
@@ -457,6 +658,9 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
         db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(gid, userId)
         log(actor, 'group.member.remove', `group:${gid}`, `移除成员 ${userId}`)
       } else {
+        if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId)) {
+          return sendJson(res, 404, { success: false, error: '用户不存在' })
+        }
         const role = Number(body.role) === 2 ? 2 : Number(body.role) === 1 ? 1 : 0
         db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, type, mute) VALUES (?, ?, ?, 0)').run(gid, userId, role)
         db.prepare('UPDATE group_members SET type = ? WHERE group_id = ? AND user_id = ?').run(role, gid, userId)
@@ -502,25 +706,33 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     }
 
     if (p === '/messages/purge' && method === 'POST') {
-      const body = await readJsonBody(req).catch(() => ({}))
-      const rawType = String(body.type || 'All')
-      const target = parseId(body.target)
+      const body = await readJsonBody(req)
+      const rawType = typeof body.type === 'string' ? body.type.trim() : ''
+      if (!VALID_PURGE_TYPES.has(rawType)) {
+        return sendJson(res, 400, { success: false, error: '必须明确指定有效的 type（All / Group / User）' })
+      }
+      const hasTarget = body.target !== undefined && body.target !== null && String(body.target).trim() !== ''
+      if (rawType === 'All' && hasTarget) {
+        return sendJson(res, 400, { success: false, error: 'type 为 All 时不允许指定 target（群 ID 与用户 ID 命名空间不同）' })
+      }
+      let target = null
+      if (hasTarget) {
+        target = parseId(body.target)
+        if (!target) {
+          return sendJson(res, 400, { success: false, error: 'target 必须为正整数 ID' })
+        }
+      }
+
       let info
-      if (rawType === 'All' && !target) {
+      if (rawType === 'All') {
         info = db.prepare('DELETE FROM chats').run()
         log(actor, 'message.purge', 'all', `清空全站消息 ${info.changes} 条`)
-      } else if (rawType === 'All' && target) {
-        info = db.prepare('DELETE FROM chats WHERE receiver_id = ?').run(target)
-        log(actor, 'message.purge', `all:${target}`, `清空目标 ${target} 消息 ${info.changes} 条`)
+      } else if (target) {
+        info = db.prepare('DELETE FROM chats WHERE receiver_type = ? AND receiver_id = ?').run(rawType, target)
+        log(actor, 'message.purge', `${rawType.toLowerCase()}:${target}`, `清空会话消息 ${info.changes} 条`)
       } else {
-        const type = rawType === 'User' ? 'User' : 'Group'
-        if (target) {
-          info = db.prepare('DELETE FROM chats WHERE receiver_type = ? AND receiver_id = ?').run(type, target)
-          log(actor, 'message.purge', `${type.toLowerCase()}:${target}`, `清空会话消息 ${info.changes} 条`)
-        } else {
-          info = db.prepare('DELETE FROM chats WHERE receiver_type = ?').run(type)
-          log(actor, 'message.purge', `${type.toLowerCase()}:all`, `清空全部${type === 'User' ? '私聊' : '群'}消息 ${info.changes} 条`)
-        }
+        info = db.prepare('DELETE FROM chats WHERE receiver_type = ?').run(rawType)
+        log(actor, 'message.purge', `${rawType.toLowerCase()}:all`, `清空全部${rawType === 'User' ? '私聊' : '群'}消息 ${info.changes} 条`)
       }
       return sendJson(res, 200, { success: true, deleted: Number(info.changes || 0) })
     }
@@ -541,9 +753,7 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       const row = db.prepare('SELECT * FROM files WHERE id = ?').get(id)
       if (!row) return sendJson(res, 200, { success: false, error: '文件不存在' })
       db.prepare('DELETE FROM files WHERE id = ?').run(id)
-      try {
-        fs.unlinkSync(path.join(cfg.uploadsDir, sanitizeFilename(row.storage_name)))
-      } catch {}
+      safeUnlinkUpload(row.storage_name)
       log(actor, 'file.delete', `file:${id}`, `删除文件 ${row.name}`)
       return sendJson(res, 200, { success: true })
     }
@@ -572,174 +782,85 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
       return sendJson(res, 200, { success: true })
     }
 
-    // ===== 工具商店管理 =====
-    const TOOL_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
-    const MAX_TOOL_ZIP_BYTES = 64 * 1024 * 1024
-    const catalogPath = path.join(cfg.packagesDir, 'catalog.json')
-
-    function writeCatalog(items) {
-      fs.mkdirSync(cfg.packagesDir, { recursive: true })
-      const tmp = catalogPath + '.tmp-' + Date.now()
-      fs.writeFileSync(tmp, JSON.stringify({ items, updatedAt: nowSec() }, null, 2), 'utf8')
-      fs.renameSync(tmp, catalogPath)
-    }
-
-    function enrichTool(t) {
-      const fileName = sanitizeFilename(t.packageFile || `${t.id}.zip`)
-      const pkgPath = safeJoin(cfg.packagesDir, fileName)
-      let fileExists = false
-      let diskSize = 0
-      if (pkgPath && fs.existsSync(pkgPath)) {
-        try {
-          const st = fs.statSync(pkgPath)
-          if (st.isFile()) { fileExists = true; diskSize = st.size }
-        } catch {}
-      }
-      return {
-        ...t,
-        enabled: t.enabled !== false,
-        packageFile: fileName,
-        fileExists,
-        diskSize,
-      }
-    }
-
+    // ===== 工具商店管理（Tool Protocol v2 via toolStore） =====
     if (p === '/tools' && method === 'GET') {
-      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true }).map(enrichTool)
-      return sendJson(res, 200, { success: true, tools: items })
+      return sendJson(res, 200, { success: true, tools: tools.readCatalog() })
     }
 
     if (p === '/tools' && method === 'POST') {
       const body = await readJsonBody(req)
-      const id = String(body.id || '').trim()
-      if (!TOOL_ID_RE.test(id)) {
-        return sendJson(res, 400, { success: false, error: '工具 ID 仅允许字母、数字、下划线和连字符（1~64 位）' })
-      }
-      const name = String(body.name || id).trim()
-      const version = String(body.version || '1.0.0').trim()
-      const description = String(body.description || '').trim()
-      const category = String(body.category || '通用').trim()
-      const rawPkg = String(body.packageFile || `${id}-${version}.zip`).trim()
-      const packageFile = sanitizeFilename(rawPkg)
-      const enabled = body.enabled !== false
-      const permissions = Array.isArray(body.permissions)
-        ? body.permissions.map((x) => String(x || '').trim()).filter(Boolean)
-        : String(body.permissions || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean)
-
-      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
-      const idx = items.findIndex((t) => t && t.id === id)
-      const prev = idx >= 0 ? items[idx] : {}
-      const entry = {
-        ...prev,
-        id,
-        name,
-        version,
-        description,
-        category,
-        packageFile,
-        enabled,
-        permissions,
-        updatedAt: nowSec(),
-      }
-      if (idx >= 0) items[idx] = entry
-      else items.push(entry)
-      writeCatalog(items)
-      log(actor, 'tool.save', `tool:${id}`, `${name} v${version} (${enabled ? '启用' : '停用'})`)
-      return sendJson(res, 200, { success: true, tool: enrichTool(entry) })
+      const tool = await tools.saveMetadata(body)
+      log(actor, 'tool.save', `tool:${tool.id}`, `${tool.name} v${tool.version} (${tool.enabled ? '启用' : '停用'})`)
+      return sendJson(res, 200, { success: true, tool })
     }
 
     if (p === '/tools/upload' && method === 'POST') {
-      const id = String(url.searchParams.get('id') || '').trim()
-      if (!TOOL_ID_RE.test(id)) {
-        return sendJson(res, 400, { success: false, error: '工具 ID 不合法（仅允许字母、数字、_、-）' })
-      }
-      const version = String(url.searchParams.get('version') || '1.0.0').trim().replace(/[^a-zA-Z0-9._-]/g, '') || '1.0.0'
-      const name = String(url.searchParams.get('name') || id).trim()
-      const description = String(url.searchParams.get('description') || '').trim()
-      const category = String(url.searchParams.get('category') || '通用').trim()
-      const buf = await readBodyBuffer(req, MAX_TOOL_ZIP_BYTES)
-      if (!buf.length) return sendJson(res, 400, { success: false, error: '上传文件为空' })
-      if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
-        return sendJson(res, 400, { success: false, error: '仅支持上传 .zip 工具包' })
-      }
-      const fileName = sanitizeFilename(`${id}-${version}.zip`)
-      const targetPath = safeJoin(cfg.packagesDir, fileName)
-      if (!targetPath) return sendJson(res, 400, { success: false, error: '文件名非法' })
-      fs.mkdirSync(cfg.packagesDir, { recursive: true })
-      fs.writeFileSync(targetPath, buf)
-      const sha256 = sha256Hex(buf)
-
-      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
-      const idx = items.findIndex((t) => t && t.id === id)
-      const prev = idx >= 0 ? items[idx] : {}
-      const entry = {
-        ...prev,
-        id,
-        name: name || prev.name || id,
-        version,
-        description: description || prev.description || '',
-        category: category || prev.category || '通用',
-        packageFile: fileName,
-        size: buf.length,
-        sha256,
-        enabled: prev.enabled !== false,
-        permissions: Array.isArray(prev.permissions) ? prev.permissions : [],
-        updatedAt: nowSec(),
-      }
-      if (idx >= 0) items[idx] = entry
-      else items.push(entry)
-      writeCatalog(items)
-      log(actor, 'tool.upload', `tool:${id}`, `上传 ${fileName} (${buf.length} bytes)`)
-      return sendJson(res, 200, { success: true, tool: enrichTool(entry) })
+      const buf = await readBodyBuffer(req, maxToolZipBytes)
+      const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true'
+      const requireManifest = url.searchParams.get('requireManifest') !== '0'
+      const strictPermissions = url.searchParams.get('strictPermissions') === '1'
+      const tool = await tools.uploadPackage(buf, {
+        id: String(url.searchParams.get('id') || '').trim() || undefined,
+        version: String(url.searchParams.get('version') || '').trim() || undefined,
+        name: String(url.searchParams.get('name') || '').trim() || undefined,
+        description: String(url.searchParams.get('description') || '').trim() || undefined,
+        category: String(url.searchParams.get('category') || '').trim() || undefined,
+        force,
+        requireManifest,
+        strictPermissions,
+      })
+      log(actor, 'tool.upload', `tool:${tool.id}`, `上传 ${tool.packageFile} (${tool.size} bytes, v${tool.manifestVersion})`)
+      return sendJson(res, 200, { success: true, tool })
     }
 
     const toolToggle = p.match(/^\/tools\/([a-zA-Z0-9_-]+)\/toggle$/)
     if (toolToggle && method === 'POST') {
       const id = toolToggle[1]
-      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
-      const idx = items.findIndex((t) => t && t.id === id)
-      if (idx < 0) return sendJson(res, 404, { success: false, error: '工具不存在' })
-      items[idx].enabled = items[idx].enabled === false
-      items[idx].updatedAt = nowSec()
-      writeCatalog(items)
-      log(actor, 'tool.toggle', `tool:${id}`, items[idx].enabled ? '启用工具' : '停用工具')
-      return sendJson(res, 200, { success: true, tool: enrichTool(items[idx]) })
+      const body = await readJsonBody(req).catch(() => ({}))
+      const explicitEnabled = typeof body?.enabled === 'boolean' ? body.enabled : undefined
+      const tool = await tools.toggleTool(id, explicitEnabled)
+      log(actor, 'tool.toggle', `tool:${id}`, tool.enabled ? '启用工具' : '停用工具')
+      return sendJson(res, 200, { success: true, tool })
     }
 
     const toolDelete = p.match(/^\/tools\/([a-zA-Z0-9_-]+)\/delete$/)
     if (toolDelete && method === 'POST') {
       const id = toolDelete[1]
       const body = await readJsonBody(req).catch(() => ({}))
-      const items = listToolPackages(cfg.packagesDir, { includeDisabled: true })
-      const idx = items.findIndex((t) => t && t.id === id)
-      if (idx < 0) return sendJson(res, 404, { success: false, error: '工具不存在' })
-      const removed = items.splice(idx, 1)[0]
-      writeCatalog(items)
-      if (body && body.removeFile && removed.packageFile) {
-        const pkgPath = safeJoin(cfg.packagesDir, sanitizeFilename(removed.packageFile))
-        try { if (pkgPath) fs.unlinkSync(pkgPath) } catch {}
-      }
+      const removed = await tools.deleteTool(id, { removeFile: !!(body && body.removeFile) })
       log(actor, 'tool.delete', `tool:${id}`, `删除工具 ${removed.name || id}${body && body.removeFile ? '（含包文件）' : ''}`)
       return sendJson(res, 200, { success: true })
     }
 
-    // ===== 系统配置（只读） =====
+    // ===== 系统配置（只读，绝不暴露密钥/引导密码） =====
     if (p === '/config' && method === 'GET') {
       return sendJson(res, 200, {
         success: true,
         config: {
-          serverId: cfg.serverId,
-          serverName: cfg.serverName,
-          host: cfg.host,
-          port: cfg.port,
-          tokenCount: cfg.tokenCount,
-          timeLimit: cfg.timeLimit,
-          lengthLimit: cfg.lengthLimit,
-          fileLimit: cfg.fileLimit,
-          sessionTtlSec: cfg.sessionTtlSec,
-          secureCookie: !!cfg.secureCookie,
-          rootRedirect: cfg.rootRedirect || '',
-          caps: cfg.caps || [],
+          serverId: conf.serverId,
+          serverName: conf.serverName,
+          serverDescription: conf.serverDescription || '',
+          host: conf.host,
+          port: conf.port,
+          registrationMode: conf.registrationMode || 'closed',
+          tokenCount: conf.tokenCount ?? conf.tokenMax ?? 100,
+          tokenMax: conf.tokenMax ?? conf.tokenCount ?? 100,
+          tokenWindowMs: conf.tokenWindowMs ?? 60000,
+          timeLimit: conf.timeLimit,
+          lengthLimit: conf.lengthLimit,
+          fileLimit: conf.fileLimit,
+          toolMaxZipBytes: maxToolZipBytes,
+          sessionTtlSec,
+          secureCookie: conf.cookieSecure !== undefined ? conf.cookieSecure : !!conf.secureCookie,
+          rootRedirect: conf.rootRedirect || '',
+          enforceDmWatches: !!conf.enforceDmWatches,
+          anonToolCatalog: conf.anonToolCatalog !== false,
+          enableTools: conf.enableTools !== false,
+          enableAdmin: conf.enableAdmin !== false,
+          enableWeb: conf.enableWeb !== false,
+          loginRateLimit: baseMax,
+          loginRateWindowMs: baseWindowMs,
+          caps: conf.caps || [],
         },
       })
     }
@@ -754,5 +875,5 @@ export function createAdmin({ db, cfg, nowSec, getSessionUser, makeCookie, ensur
     return sendJson(res, 404, { success: false, error: 'Not Found' })
   }
 
-  return { handlePage, handleApi }
+  return { handlePage, handleApi, dispose }
 }

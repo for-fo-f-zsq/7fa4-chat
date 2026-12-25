@@ -1,0 +1,48 @@
+services:
+  chat-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: 7fa4-chat-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "8090"
+      DATA_DIR: /app/data
+      WEB_DIR: /app/web
+      # TRUST_PROXY: "true"
+      # COOKIE_SECURE: "auto"
+      # REGISTRATION_MODE: "closed"
+      # ADMIN_BOOTSTRAP_USER: ""
+      # ADMIN_BOOTSTRAP_PASS: ""
+    volumes:
+      - ./data:/app/data
+      # Optional: mount a prebuilt web client (PWA) bundle
+      # - ./web:/app/web:ro
+      # Optional: mount a JSON config file
+      # - ./config.json:/app/config.json:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 8090) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3

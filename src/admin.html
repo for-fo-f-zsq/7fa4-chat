@@ -13,7 +13,7 @@ try {
   }
 } catch (_) {}
 </script>
-<title>7FA4 Chat · 管理后台</title>
+<title>Chat Server · 管理后台</title>
 <style>
   :root {
     --bg-l: #f3f5f9;
@@ -1043,7 +1043,7 @@ try {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
       </span>
       <div>
-        <h1 id="loginTitle">7FA4 Chat 管理后台</h1>
+        <h1 id="loginTitle">Chat Server 管理后台</h1>
         <p class="subtitle">仅管理员可访问 · 与客户端共用会话</p>
       </div>
     </div>
@@ -1072,7 +1072,7 @@ try {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
       </span>
       <div style="min-width:0">
-        <div class="sidebar-title">7FA4 Chat</div>
+        <div class="sidebar-title" data-brand>Chat Server</div>
         <div class="sidebar-sub">管理控制台</div>
       </div>
     </div>
@@ -1152,7 +1152,7 @@ try {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
     </span>
     <div style="min-width:0;flex:1">
-      <div class="sidebar-title">7FA4 Chat</div>
+      <div class="sidebar-title" data-brand>Chat Server</div>
       <div class="sidebar-sub">管理控制台</div>
     </div>
     <button type="button" class="ghost icon-btn sm" id="navCloseBtn" aria-label="关闭菜单">
@@ -1232,7 +1232,6 @@ try {
     if (attrs) {
       for (var k in attrs) {
         if (k === 'text') node.textContent = attrs[k];
-        else if (k === 'html') node.innerHTML = attrs[k];
         else if (k.slice(0, 2) === 'on' && typeof attrs[k] === 'function') node.addEventListener(k.slice(2), attrs[k]);
         else if (attrs[k] !== null && attrs[k] !== undefined && attrs[k] !== false) node.setAttribute(k, attrs[k] === true ? '' : String(attrs[k]));
       }
@@ -2086,7 +2085,11 @@ try {
       el('button', { type: 'button', text: '查询', onclick: run }),
       el('span', { class: 'spacer' }),
       el('button', { type: 'button', class: 'danger', onclick: function () {
-        var t = Number(targetInput.value) || undefined;
+        var rawTarget = targetInput.value.trim();
+        var t = rawTarget ? Number(rawTarget) : undefined;
+        if (typeSel.value === 'All' && rawTarget) {
+          return toast('清空全部类型时不能指定会话 ID，请选择群消息或私聊消息', true);
+        }
         api('/messages/purge', { method: 'POST', body: { type: typeSel.value, target: t } })
           .then(function (d) { toast('已清空 ' + d.deleted + ' 条消息'); run(); })
           .catch(function (err) { toast(err.message, true); });
@@ -2376,6 +2379,7 @@ try {
       var catInp = el('input', { value: '通用', placeholder: '分类' });
       var descInp = el('textarea', { rows: '3', placeholder: '可选：工具说明' });
       var fileInp = el('input', { type: 'file', accept: '.zip,application/zip', required: true });
+      var forceBox = el('input', { type: 'checkbox' });
 
       form.appendChild(el('div', { class: 'form-field' }, [el('label', { text: '工具 ID *' }), idInp]));
       form.appendChild(el('div', { class: 'form-field' }, [el('label', { text: '版本号 *' }), verInp]));
@@ -2383,6 +2387,9 @@ try {
       form.appendChild(el('div', { class: 'form-field' }, [el('label', { text: '分类' }), catInp]));
       form.appendChild(el('div', { class: 'form-field wide' }, [el('label', { text: '选择 .zip 工具包 *' }), fileInp]));
       form.appendChild(el('div', { class: 'form-field wide' }, [el('label', { text: '简介' }), descInp]));
+      form.appendChild(el('label', { class: 'wide row', style: 'padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);cursor:pointer;font-size:13px' }, [
+        forceBox, document.createTextNode('强制覆盖（允许同版本或降级替换）')
+      ]));
       var submitBtn = el('button', { class: 'primary', type: 'submit', text: '上传并发布' });
       form.appendChild(el('div', { class: 'wide row', style: 'justify-content:flex-end;margin-top:6px' }, [
         el('button', { class: 'ghost', type: 'button', text: '取消', onclick: function () { detailDlg.close(); } }),
@@ -2399,7 +2406,8 @@ try {
           + '&version=' + encodeURIComponent(verInp.value.trim())
           + '&name=' + encodeURIComponent(nameInp.value.trim())
           + '&category=' + encodeURIComponent(catInp.value.trim())
-          + '&description=' + encodeURIComponent(descInp.value.trim());
+          + '&description=' + encodeURIComponent(descInp.value.trim())
+          + (forceBox.checked ? '&force=1' : '');
         fetch(qs, {
           method: 'POST',
           credentials: 'same-origin',
@@ -2487,14 +2495,37 @@ try {
     });
   }
 
+  function applyBranding(name) {
+    var brand = String(name || '').trim() || 'Chat Server';
+    state.serverName = brand;
+    document.title = brand + ' · 管理后台';
+    var loginTitle = $('#loginTitle');
+    if (loginTitle) loginTitle.textContent = brand + ' 管理后台';
+    document.querySelectorAll('[data-brand]').forEach(function (node) {
+      node.textContent = brand;
+    });
+  }
+
+  function loadPublicInfo() {
+    fetch('/api/public/info', { credentials: 'same-origin' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        var name = data && data.server && data.server.name ? data.server.name : '';
+        applyBranding(name || 'Chat Server');
+      })
+      .catch(function () {
+        applyBranding('Chat Server');
+      });
+  }
+
   function boot() {
     api('/me').then(function (d) {
       state.me = d.user;
-      state.serverName = d.serverName || '';
+      applyBranding(d.serverName || state.serverName || 'Chat Server');
       $('#whoAvatar').textContent = (d.user.username || 'A').slice(0, 1);
       $('#whoAvatar').style.setProperty('--h', avatarHue(d.user.username));
       $('#whoName').textContent = d.user.username;
-      $('#whoSrv').textContent = d.serverName || '';
+      $('#whoSrv').textContent = state.serverName;
       syncNav();
       showApp();
       render();
@@ -2503,6 +2534,7 @@ try {
     });
   }
 
+  loadPublicInfo();
   boot();
 })();
 </script>

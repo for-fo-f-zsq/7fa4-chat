@@ -1,15 +1,24 @@
 {
   "name": "7fa4-chat-server",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.0.0",
+  "description": "Self-hosted, zero-dependency Node.js + SQLite backend for 7FA4 Chat",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.5.0"
   },
   "scripts": {
     "start": "node src/server.js",
-    "test": "node test/smoke.test.mjs",
-    "user:add": "node scripts/manage-users.mjs add",
-    "user:list": "node scripts/manage-users.mjs list"
-  }
+    "test": "node test/smoke.test.mjs && node test/security-and-features.test.mjs",
+    "users": "node scripts/manage-users.mjs",
+    "backup": "node scripts/backup.mjs"
+  },
+  "keywords": [
+    "chat",
+    "self-hosted",
+    "sqlite",
+    "nodejs",
+    "zero-dependency",
+    "tool-store"
+  ]
 }

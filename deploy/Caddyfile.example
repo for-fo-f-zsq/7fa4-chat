@@ -1,0 +1,24 @@
+# Generic Caddy reverse proxy template for 7fa4-chat-server
+# Replace chat.example.com with your domain; Caddy provisions HTTPS automatically.
+#
+# When running behind Caddy, set in your server .env:
+#   TRUST_PROXY=true
+#   COOKIE_SECURE=auto
+
+chat.example.com {
+    # Match or exceed TOOL_MAX_ZIP_BYTES / FILE_LIMIT (default tool package cap: 64MB)
+    request_body {
+        max_size 64MB
+    }
+
+    reverse_proxy 127.0.0.1:8090 {
+        # Flush immediately for streaming responses and Range/206 media playback
+        flush_interval -1
+
+        # Caddy sets X-Forwarded-For and X-Forwarded-Proto automatically.
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+    }
+
+    encode gzip zstd
+}

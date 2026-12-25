@@ -1,3 +1,29 @@
-﻿data/
+﻿# Runtime data & databases
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Environment & local configuration
+.env
+.env.*
+!.env.example
+config.json
+
+# Bundled web client build output
+web/
+
+# Backups
+backups/
+
+# Dependencies & logs
+node_modules/
 *.log
 
+# TLS certificates & private keys
+*.pem
+*.key
+
+# OS metadata
+.DS_Store
