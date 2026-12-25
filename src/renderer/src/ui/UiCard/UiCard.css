@@ -36,7 +36,7 @@
 }
 
 .ui-card.is-clickable {
-  cursor: pointer;
+  cursor: default;
 }
 
 .ui-card.is-clickable:focus-visible {

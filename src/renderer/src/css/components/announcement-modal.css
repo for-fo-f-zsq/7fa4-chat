@@ -18,6 +18,7 @@
 /* ---------- 0. 封面页（全新起点） ---------- */
 .announcement-welcome {
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .announcement-welcome-inner {
@@ -97,6 +98,8 @@
   color: var(--fg-muted);
   font-size: var(--text-md);
   line-height: var(--leading-normal);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .announcement-pillars {
@@ -185,7 +188,10 @@
   min-height: 0;
   width: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-1);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .announcement-grid {
@@ -277,6 +283,7 @@
   min-height: 0;
   width: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-4);
   text-align: left;
   background: var(--surface-1);
@@ -351,6 +358,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-2) var(--space-3);
 }
 
@@ -373,6 +381,7 @@
     height: auto;
     max-height: calc(86vh - 128px);
     overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .announcement-pillars,
@@ -465,6 +474,8 @@
   color: var(--fg-muted);
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .announcement-metrics {
@@ -587,6 +598,8 @@
   color: var(--fg-muted);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ---------- 7. 贡献页：维护状态条 + 渠道列表 ---------- */
@@ -699,7 +712,7 @@
   background: transparent;
   border: none;
   border-top: var(--border-width) solid var(--line-subtle);
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard);
 }
 

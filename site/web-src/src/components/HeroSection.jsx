@@ -25,8 +25,8 @@ const HOTSPOTS = [
     x: '2.5%',
     y: '18%',
     alignLeft: true,
-    label: '工具舱与多端入口',
-    detail: '左侧导轨一键切出 6 款离线演算工具，支持桌面独立窗复用。'
+    label: 'Tool Protocol v2 工具舱',
+    detail: '左侧导轨一键切出 5 款离线演算工具，独立隔离源与桌面独立窗复用。'
   },
   {
     id: 'katex',
@@ -46,8 +46,8 @@ const HOTSPOTS = [
     id: 'composer',
     x: '31%',
     y: '92%',
-    label: 'MD / 纯文本即时切换',
-    detail: '内置 312 款 APNG 表情、Ctrl+V 贴图与自定义快捷键。'
+    label: '语音 / 纯文本 / MD 三态输入',
+    detail: '实时波形录音与上滑取消、可拖拽进度播放器、312 款 APNG 表情与 Ctrl+V 贴图。'
   }
 ];
 
@@ -144,8 +144,9 @@ export default function HeroSection({ downloads, primaryDownload, platformLabel,
           transition={{ duration: 0.52, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
           className="max-w-[660px] text-[clamp(15.5px,1.5vw,18px)] leading-[1.7] text-[var(--ink-muted)] mb-8"
         >
-          不是又一个网页套壳聊天窗。原生 KaTeX 排版、六合一离线演算工具、
-          本地 SQLite 持久存储与毫秒级增量同步，为高密度技术交流而重构。
+          不是又一个网页套壳聊天窗。原生 KaTeX 排版、实时波形语音消息、
+          Tool Protocol v2 离线工具与按后端隔离的 SQLite 持久存储，
+          覆盖桌面端、Web PWA、Android 与可自建开源后端。
         </motion.p>
 
         <motion.div
@@ -247,8 +248,8 @@ export default function HeroSection({ downloads, primaryDownload, platformLabel,
           <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">{versionText}</strong><span className="text-xs text-[var(--ink-muted)]">最新版本</span></li>
           <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">{dateText}</strong><span className="text-xs text-[var(--ink-muted)]">发布日期</span></li>
           <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">22</strong><span className="text-xs text-[var(--ink-muted)]">内置主题</span></li>
-          <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">6</strong><span className="text-xs text-[var(--ink-muted)]">离线工具包</span></li>
-          <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">4 + Web</strong><span className="text-xs text-[var(--ink-muted)]">全端覆盖</span></li>
+          <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">5</strong><span className="text-xs text-[var(--ink-muted)]">v2 离线工具</span></li>
+          <li className="flex items-baseline gap-2"><strong className="font-mono text-sm text-[var(--ink-primary)]">4 端 + PWA</strong><span className="text-xs text-[var(--ink-muted)]">含自建后端</span></li>
         </motion.ul>
       </div>
 

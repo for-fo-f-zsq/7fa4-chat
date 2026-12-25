@@ -6,7 +6,8 @@ import { makeVoteContent } from '../../utils/poll.js'
 import { hasUserReacted, makeReactionContent, resolveQqface } from '../../utils/reaction.js'
 import { copyMsgContent, downloadMsgContent } from '../../utils/message.js'
 import { showToast } from '../useToast.js'
-import { engineImageProxy, isEngineMode } from '../../engine/bridge.js'
+import { engineImageProxy } from '../../engine/bridge.js'
+import { hasCap } from '../../platform/capabilities.js'
 import { recordOwnVote, schedulePersistSave } from './useChatPersistence.js'
 
 let activeToolImageHandler = null
@@ -440,7 +441,7 @@ export function useChatActions({
       if (m) { mime = m[1]; data = m[2] }
     }
     if (!data && src) {
-      if (isEngineMode() && /^https?:\/\//i.test(src)) {
+      if (hasCap('canProxyCrossOriginImage') && /^https?:\/\//i.test(src)) {
         try {
           const proxied = await engineImageProxy(src)
           if (proxied && proxied.ok && typeof proxied.dataUrl === 'string') {

@@ -84,7 +84,7 @@ html.has-titlebar .ui-modal-overlay {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-muted);
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
     color var(--motion-dur-fast) var(--motion-ease-standard),
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);
@@ -117,6 +117,8 @@ html.has-titlebar .ui-modal-overlay {
   min-height: 0;
   padding: var(--space-5);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   color: var(--fg);
   font-size: var(--text-base);
   line-height: var(--leading-normal);

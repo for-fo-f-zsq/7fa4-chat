@@ -50,7 +50,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { UiButton, UiCard, UiIconButton, UiProgress } from '@/ui'
 import { compareVersion } from '@/utils.js'
-import { isWebBrowser } from '@/utils/env.js'
+import { hasCap } from '@/platform/capabilities.js'
 import ChangelogViewer from '@/components/common/ChangelogViewer.vue'
 import PanelShell from '@/components/common/PanelShell.vue'
 
@@ -126,9 +126,9 @@ async function checkForUpdate() {
   updateStatus.value = 'checking'
   updateError.value = ''
   try {
-    // 网页版没有自更新壳：按旧网页版做法读 GitLab 最新 release 做版本比对
+    // 没有原生自动更新的壳（网页版与 Android）：读 GitLab 最新 release 做版本比对
     //（基址是 <主机名>:9080，与公开站点 :8888 区分开；不要再拼成 :8888:9080）。
-    if (isWebBrowser() && typeof window.api?.fetchVersionInfo === 'function') {
+    if (!hasCap('hasAutoUpdate') && typeof window.api?.fetchVersionInfo === 'function') {
       const r = await window.api.fetchVersionInfo()
       if (!r || !r.success) {
         updateStatus.value = 'error'

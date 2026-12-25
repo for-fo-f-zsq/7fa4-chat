@@ -35,6 +35,8 @@ const {
   endTimeSeconds,
 } = require('./constants');
 
+const { isPrivateHost } = require('../lib/net-guard');
+
 // OJ 的 XHR 接口依赖这两个头（4.0.3 代理不改头直接透传浏览器请求，这里补齐等价语义）
 const JSON_HEADERS = {
   Accept: 'application/json, text/plain, */*',
@@ -52,22 +54,6 @@ const IMAGE_EXT_MIME = {
   ico: 'image/x-icon',
   avif: 'image/avif',
 };
-
-/** 内网/回环地址判定：image-proxy 不允许成为 SSRF 探针 */
-const PRIVATE_HOST_RE = /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|::1|\[::1\])/i;
-
-function isPrivateHost(hostname) {
-  if (!hostname) return true;
-  const h = String(hostname).toLowerCase();
-  if (PRIVATE_HOST_RE.test(h)) return true;
-  // 172.16.0.0/12
-  const m = h.match(/^172\.(\d{1,3})\./);
-  if (m) {
-    const second = Number(m[1]);
-    if (second >= 16 && second <= 31) return true;
-  }
-  return false;
-}
 
 /** 兜底 fetch：优先 session.defaultSession.fetch，其次全局 fetch（纯 Node 单测） */
 function makeDefaultFetch(session) {

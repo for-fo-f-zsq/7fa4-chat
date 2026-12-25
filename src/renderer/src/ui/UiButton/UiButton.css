@@ -28,7 +28,7 @@
   line-height: var(--leading-tight);
   white-space: nowrap;
   text-decoration: none;
-  cursor: pointer;
+  cursor: default;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -168,6 +168,10 @@ html:not(.theme-midnight):not(.theme-graphite):not(.theme-contrast) .ui-btn--pri
   opacity: var(--opacity-disabled);
   box-shadow: none;
   cursor: not-allowed;
+}
+
+a.ui-btn[href]:not(.is-disabled):not(.is-loading) {
+  cursor: pointer;
 }
 
 .ui-btn-icon,

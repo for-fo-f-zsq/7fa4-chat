@@ -68,12 +68,12 @@
 | 窗口 | 入口 | webPreferences |
 | --- | --- | --- |
 | 主窗口 | `http://127.0.0.1:<port>/`（开发态为 Vite `127.0.0.1:5173`） | `preload`、`contextIsolation:true`、`nodeIntegration:false`、`webSecurity:true`；保留 `backgroundThrottling` 默认值，让页面可见性驱动轮询降频 |
-| 独立工具窗 | `tool://<id>/<entry>`（生产）或 `tool-window.html`（开发） | 同 preload，额外 `sandbox:true` |
+| 独立工具窗 | `tool://<id>/<entry>`（生产）或 `tool-window.html`（开发） | 专用最小化 preload（`src/preload/tool-host.js`，剥离主窗口 IPC），额外 `sandbox:true` |
 | 站点强制通知窗 | `site-notice.html`（`file://` 本机页面） | 独立 preload（`site-notice.js`）、`sandbox:true` |
 
 ## 3. 主进程
 
-入口 `src/main/index.js`（单文件，按区块注释组织）。打包后的入口是 `src/main/loader.js` → `require('bytenode')` → `require('./index.jsc')`（`npm run build` 中的 `scripts/desktop/build-jsc.mjs` 生成，安装包内不含主进程源码明文）。
+入口 `src/main/index.js`，已按职责拆分为 `src/main/app/`（代理服务、安全、设置、更新、文件拖拽、引擎桥、通知窗）、`src/main/lib/`（原子写盘、MIME、网络防护、ZIP）、`src/main/tools/`（CSP、KV 存储、商店、投稿、系统能力）与 `src/main/engine/`（14 个 CommonJS 消息引擎模块），并辅以 `storage.js`、`tool-platform.js`、`tool-windows.js` 与 `server-profile.js`。打包后的入口是 `src/main/loader.js` → `require('bytenode')` → `require('./index.jsc')`（`npm run build` 中的 `scripts/desktop/build-jsc.mjs` 生成，安装包内不含主进程源码明文）。
 
 ### 3.1 启动时序
 
@@ -138,7 +138,7 @@ app.whenReady()
 
 ## 4. 主进程 JS 消息引擎
 
-位置：`src/main/engine/`（CommonJS，11 个模块；构建时由 electron-vite 插件原样拷贝到 `out/main/engine/`，运行时通过 `require` 加载）。提供方：
+位置：`src/main/engine/`（CommonJS，14 个模块；构建时由 `config/electron.vite.config.js` 的 `MAIN_CJS_DIRS` 原样拷贝到 `out/main/engine/`，运行时通过 `require` 加载）。提供方：
 
 ```js
 createEngine({ app, session, userDataDir, logger, store, getSettings, fetchImpl, timers, now })
@@ -248,8 +248,8 @@ const off = window.api.engine.listen('oj-chats', cb)     // 返回退订函数
 | `components/` | 通用组件与页面区块（消息、输入、侧栏、弹窗、工具宿主等） |
 | `views/` | 页面级视图 |
 | `composables/` | 组合式逻辑；`chat/usePollingSync.js` 是同步装配与生命周期入口 |
-| `engine/` | 引擎桥（`bridge.js`）、数据应用层（`apply.js`）、浏览器内引擎（`web-engine.js`）、诊断（`diagnostics.js`） |
-| `platform/` | 运行环境适配：Electron / Capacitor / Web 的 `window.api` 实现与引导（`web-api.js`、`web-bootstrap.js`、`electron-bootstrap.js`、`asset-base.js`） |
+| `engine/` | 引擎桥（`bridge.js`）、数据应用层（`apply.js`）、浏览器/移动端引擎（`web-engine.js`，装配 `core/` 与 `web/` 模块，支持 `web-lite` / `android-full` 双策略）、诊断（`diagnostics.js`） |
+| `platform/` | 运行环境适配与统一能力注册表（`capabilities.js`）：Electron / Capacitor / Web 的 `window.api` 实现与引导（`android-api.js`、`android-bootstrap.js`、`android-media.js`、`android-notify.js`、`chat-store-idb.js`、`web-api.js`、`web-bootstrap.js`、`electron-bootstrap.js`、`shared-api-helpers.js`、`asset-base.js`） |
 | `store.js` | 前端全局状态（会话、消息、设置、UI 状态） |
 | `utils/` / `markdown/` / `ui/` / `css/` / `assets/` | 工具函数、Markdown 渲染、UI 基础组件、样式、静态资源 |
 
@@ -297,7 +297,7 @@ handleMainIpc(channel, handler)              // 等价于 targets: 'main'
 
 ### 8.1 包格式与清单
 
-- 工具源码位于 `tools/<id>/`，`tool.json` 描述 `id / name / desc / version / minAppVersion / entry / icon`；
+- 工具源码位于 `tools/<id>/`，统一使用单一 `manifest.json` v2 描述 `id / name / summary / version / minAppVersion / entry / icon / permissions / window / network / csp`；
 - 构建产物 `dist-tools/<id>/<version>/`（`config/tools.vite.config.mjs`，`base:'./'`、`assetsInlineLimit:0`、单入口），供本地安装与联调；
 - 商店提交包 `dist-tools/packages/<id>-<version>.zip`（包内带 `manifest.json`，`files` 含相对路径、`size`、`sha256`），由 `scripts/tools/build-tools.mjs` 生成；
 - 清单 `dist-tools/tools.json` 由 `scripts/tools/build-tools.mjs` 生成，包含每个工具每个文件的 `size` 与 `sha256`；
@@ -342,8 +342,8 @@ userData/tools/<id>/
 ### 8.5 独立工具窗与桥接
 
 - `src/main/tool-windows.js` 的 `ToolWindowManager` 管理独立工具窗口：校验 id 与 `tool:` URL、同 id 复用并转发待处理事件、`Ctrl/Cmd + = / - / 0` 缩放、关闭时询问未保存改动；
-- 工具页内的组件级通信走 `tools/shared/bridge-client.js`（桥接协议 v1）：宿主向页面注入 `MessageChannel` 端口（`tool:init`），工具侧把 `window.api` 代理成 RPC 调用（`{t:'req',id,method,params}` / `{t:'res',…}` / `{t:'evt',…}`），支持主题事件、用户快照、日志与关闭请求；工具组件必须在模块顶层**最先** `import` 该桥接库；
-- 独立工具窗这一层由主进程在 `did-finish-load` 后下发 `tool-window-init`（工具元数据、待处理事件、主题设置），主题变化由 `tool-theme-changed` 广播。两层通道互补：前者面向工具页内的组件，后者面向工具窗进程的窗口生命周期。
+- 工具页内的组件级通信走 `tools/shared/bridge/` 与 `tools/shared/sdk.js`（Tool Protocol v2）：宿主向页面注入 `MessageChannel` 端口（`tool:init`），支持 `{ v: 2, t: 'req'|'res'|'cancel'|'evt' }` RPC v2 信封、结构化 `ToolError`、`AbortSignal` 取消、`Transferable` 零拷贝传输，以及统一全局 `window.tool7fa4` SDK（同时向后兼容 v1 帧与旧 `window.__toolBridge`）；
+- 独立工具窗这一层使用最小化隔离预加载脚本 `src/preload/tool-host.js`，主进程在 `did-finish-load` 后下发 `tool-window-init`（工具元数据、待处理事件、主题设置），主题变化由 `tool-theme-changed` 广播。两层通道互补：前者面向工具页内的组件，后者面向工具窗进程的窗口生命周期。
 
 ## 9. 本地存储
 
@@ -384,10 +384,10 @@ kv(key, value)                             -- 全局键值（引擎基线、seq�
 
 ## 12. Android
 
-- Capacitor 7（`capacitor.config.json`：`appId: cn.forfof.chat`、`webDir: out/renderer`、`androidScheme: https`、启用 `CapacitorCookies`）；
-- 渲染层复用 Electron 的构建产物：`npm run build:android:assets` 执行 electron-vite 构建并裁剪非 woff2 字体，`npm run sync:android` 再 `npx cap sync android`，`npm run build:android` 走 `scripts/android/build-android.mjs` 出 APK；
-- 原生工程在 `android/`（Gradle），窄屏返回、触摸操作、工具拖动等移动端行为由前端适配层处理；
-- Android 上的引擎走浏览器内实现（`web-engine.js` + Capacitor HTTP），不依赖主进程。
+- Capacitor 7（`capacitor.config.json`：`appId: cn.forfof.chat`、`webDir: out/android`、`androidScheme: https`、启用 `CapacitorCookies` 与 `CapacitorHttp`）；
+- 独立单入口构建：`npm run build:android:assets` 使用 `config/vite.android.config.mjs` 输出到 `out/android/` 并裁剪非 woff2 字体，`npm run sync:android` 再 `npx cap sync android`，`npm run build:android` 走 `scripts/android/build-android.mjs` 出 APK；
+- 原生工程在 `android/`（Gradle），适配器 `platform/android-api.js` 接入 Capacitor 原生插件（App / Browser / Filesystem / LocalNotifications / Share）与 IndexedDB 本地消息库（`platform/chat-store-idb.js`）；
+- Android 上的引擎走 `web-engine.js` 的 `android-full` 策略（支持全量首爬与持久化基线），不依赖主进程。
 
 ## 13. 测试与 CI
 
@@ -425,7 +425,7 @@ kv(key, value)                             -- 全局键值（引擎基线、seq�
 - 工具平台 v2 已接线（`src/main/tool-platform.js`）：工具存储（单键 256KiB、500 键、总量 1MiB）、单工具/批量更新、本地 zip 导入、提交审核与投稿列表、权限授予、窗口标题/未保存状态与关闭确认、工具日志（环形缓冲 + 限速）；后台工具（keepAlive）在 Electron 端暂为空实现；
 - 网页版为轻客户端：不持久化聊天记录、不保存密码、不支持工具商店与自动更新；
 - 本地数据加密密钥随客户端分发，属混淆级防护，不能替代系统级磁盘加密；
-- 主进程入口为单文件 `index.js`（按区块组织），后续重构为多模块时需同步更新本文与 `docs/PROJECT-GUIDE.md`；
+- 主进程入口已按职责拆分为 `src/main/{app,lib,tools,engine}` 模块目录，新增 CJS 模块时需确认已被 `config/electron.vite.config.js` 的 `MAIN_CJS_MODULES` / `MAIN_CJS_DIRS` 覆盖；
 - 自动更新只支持打包态（`app.isPackaged`），开发态手动检查无效。
 
 ## 16. 关键文件索引
@@ -433,7 +433,10 @@ kv(key, value)                             -- 全局键值（引擎基线、seq�
 | 路径 | 说明 |
 | --- | --- |
 | `src/main/index.js` | 主进程入口：窗口/托盘/本地服务/代理/IPC/工具/更新 |
-| `src/main/engine/` | 主进程 JS 消息引擎（11 模块） |
+| `src/main/engine/` | 主进程 JS 消息引擎（14 模块） |
+| `src/main/{app,lib,tools}/` | 主进程应用模块、基础库与工具平台服务 |
+| `src/preload/tool-host.js` | 独立工具窗专用最小化隔离 preload |
+| `src/renderer/src/platform/capabilities.js` | 统一平台能力与运行时画像注册表 |
 | `src/main/storage.js` | SQLite + AES-256-GCM 存储 |
 | `src/main/tool-windows.js` | 独立工具窗宿主 |
 | `src/preload/index.js` | `window.api` / `window.api.engine` 暴露面 |

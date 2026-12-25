@@ -64,6 +64,7 @@
 import { computed, ref, watch } from 'vue'
 import { UiAvatar, UiButton, UiDropdown, UiEmptyState, UiIconButton, UiInput, UiModal } from '@/ui'
 import { store } from '@/store.js'
+import { hasCap } from '@/platform/capabilities.js'
 import {
   GRADE_LABELS,
   avatarTint,
@@ -153,7 +154,7 @@ const users = computed(() => {
 
   // 支持 users 能力的自建后端：store.users 仅含已建立关注的好友，
   // 还需合并 usersJson 中的全部已注册账号，避免「添加好友」显示暂无其他用户。
-  if (store.serverCaps.includes('users')) {
+  if (hasCap('canFetchUsers')) {
     const selfId = Number(store.self?.id || 0)
     const seen = new Set(results.map((r) => r.uid))
     for (const [uidStr, info] of Object.entries(usersJson || {})) {

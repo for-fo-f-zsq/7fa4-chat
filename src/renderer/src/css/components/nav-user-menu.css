@@ -115,7 +115,7 @@
   font-size: var(--text-md);
   color: var(--fg);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color var(--motion-dur-fast) var(--motion-ease-standard),
     color var(--motion-dur-fast) var(--motion-ease-standard),

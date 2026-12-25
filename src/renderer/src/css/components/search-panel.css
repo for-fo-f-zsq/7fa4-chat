@@ -50,6 +50,7 @@
 .search-results {
   max-height: 220px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-1) var(--space-2) var(--space-2);
   border-top: var(--border-width) solid var(--line-hairline);
   scrollbar-width: thin;
@@ -68,7 +69,7 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color var(--motion-dur-fast) var(--motion-ease-standard),
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);
@@ -103,6 +104,8 @@
   font-size: var(--text-sm);
   white-space: nowrap;
   text-overflow: ellipsis;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .search-result-time {

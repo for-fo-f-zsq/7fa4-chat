@@ -79,6 +79,7 @@
 .table-wrapper {
   max-height: 220px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface-0);
   border: var(--border-width) solid var(--line-hairline);
   border-radius: var(--radius-xl);
@@ -129,7 +130,7 @@
 
 .member-avatar-cell {
   padding: var(--space-1) var(--space-2);
-  cursor: pointer;
+  cursor: default;
 }
 
 .member-table th:first-child,
@@ -149,12 +150,12 @@
 
 .user-id-cell {
   color: var(--fg-muted);
-  cursor: pointer;
+  cursor: default;
 }
 
 .user-name-cell {
   font-weight: var(--weight-medium);
-  cursor: pointer;
+  cursor: default;
 }
 
 .member-table th:last-child,

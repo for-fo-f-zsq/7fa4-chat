@@ -157,6 +157,7 @@
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .preview-html {
@@ -165,6 +166,7 @@
   line-height: var(--leading-relaxed);
   word-break: break-word;
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .preview-html pre {
@@ -175,6 +177,7 @@
   border: var(--border-width) solid var(--line-hairline);
   border-radius: var(--radius-md);
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .preview-html code {
@@ -184,6 +187,7 @@
   background: var(--surface-code-inline);
   border-radius: var(--radius-xs);
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .preview-html pre code {
@@ -196,8 +200,10 @@
   text-decoration: none;
 }
 
-.preview-html a:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .preview-html a:hover {
+    text-decoration: underline;
+  }
 }
 
 .preview-html img {

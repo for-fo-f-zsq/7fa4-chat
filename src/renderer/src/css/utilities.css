@@ -118,6 +118,10 @@
 }
 
 /* 状态/交互 */
+.u-selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
 .u-locked {
   pointer-events: none;
   opacity: var(--opacity-disabled);

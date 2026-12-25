@@ -1,4 +1,7 @@
 {
+  "manifestVersion": 2,
+  "protocol": "^2.0",
+  "protocolVersion": 2,
   "id": "math",
   "name": "GeoGebra",
   "summary": "GeoGebra 图形计算器（离线内置版）",
@@ -10,7 +13,6 @@
   "entry": "index.html",
   "icon": "fas fa-square-root-variable",
   "minAppVersion": "4.0.0",
-  "protocolVersion": 1,
   "singleInstance": true,
   "background": false,
   "window": { "width": 1040, "height": 740, "minWidth": 320, "minHeight": 440 },

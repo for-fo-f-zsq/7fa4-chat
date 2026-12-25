@@ -1,6 +1,6 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { store } from '../../store.js'
-import { isWebBrowser, isSelfHostedWeb } from '../../utils/env.js'
+import { getRuntimeProfile } from '../../platform/capabilities.js'
 
 /**
  * 顶部状态横幅（服务端拒绝 / 断线计时 / 游客登录引导）及登录跳转。
@@ -65,19 +65,14 @@ export function useNetworkBanners() {
   }
 
   function gotoLogin() {
-    // 网页版不弹应用内登录：会话失效直接跳 OJ 登录页，登录成功后由 OJ cookie 恢复身份。
-    if (isWebBrowser()) {
-      if (isSelfHostedWeb()) {
-        // 自建后端网页版：没有 OJ /login 页面，回到应用内登录页（自建账号 /api/login）。
-        store.guestMode = false
-        store.logined = false
-        return
-      }
+    const profile = getRuntimeProfile()
+    // 网页版不弹应用内登录：官方 OJ 会话失效直接跳 OJ 登录页；自建后端回到应用内登录页。
+    if (profile.authMode === 'oj-cookie') {
       const here = location.pathname + location.search + location.hash
       location.href = '/login?url=' + encodeURIComponent(here)
       return
     }
-    if (store.logined) return
+    if (profile.isNative && store.logined) return
     store.guestMode = false
     store.logined = false
   }

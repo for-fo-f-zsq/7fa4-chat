@@ -91,7 +91,7 @@ export default function HorizonFooter({ downloads, onAnchorClick, reducedMotion 
             让讨论发生，其余交给 7FA4 Chat。
           </h2>
           <p className="text-[15.5px] text-[var(--ink-muted)] leading-relaxed mb-8">
-            MIT 开源许可、零商业广告、全端同步进化。现在打开网页版即刻体验，或下载桌面端解锁完整本地存储与离线工具箱。
+            MIT 开源许可、零商业广告，覆盖桌面端、Web PWA、Android 与自建开源后端（server 分支）。现在打开网页版即刻体验，或下载客户端解锁波形语音、本地 SQLite 存储与 Tool Protocol v2 离线工具舱。
           </p>
 
           <div className="flex flex-wrap justify-center gap-3">

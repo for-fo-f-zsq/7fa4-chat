@@ -35,6 +35,55 @@ if (!existsSync(index)) {
   console.error('[build-web] 产物缺失：' + index)
   process.exit(1)
 }
+
+// 裁剪非 woff2 字体（与 scripts/desktop/prune-renderer-assets.mjs / scripts/android/build-android-assets.mjs 一致）
+// 规则：同 base 字体若同时存在 .woff2，则删除 .woff / .ttf / .eot / .svg；
+//       无 .woff2 同名的字体（如 KaTeX_Size3-Regular）予以保留。
+function pruneNonWoff2Fonts(assetsDir) {
+  if (!existsSync(assetsDir)) return
+  const files = readdirSync(assetsDir)
+  const HASHED = /^(?<base>.+)-[A-Za-z0-9_-]{8}\.(?<ext>[a-z0-9]+)$/
+  const byBase = new Map()
+  for (const f of files) {
+    const m = HASHED.exec(f)
+    if (!m) continue
+    const { base, ext } = m.groups
+    if (!/^(KaTeX_|fa-)/.test(base)) continue
+    if (!byBase.has(base)) byBase.set(base, new Map())
+    byBase.get(base).set(ext, f)
+  }
+  const DROP_EXTS = ['woff', 'ttf', 'eot', 'svg']
+  let removed = 0
+  let bytes = 0
+  for (const [, exts] of byBase) {
+    if (!exts.has('woff2')) continue
+    for (const ext of DROP_EXTS) {
+      const name = exts.get(ext)
+      if (!name) continue
+      const p = join(assetsDir, name)
+      bytes += statSync(p).size
+      rmSync(p, { force: true })
+      removed++
+    }
+  }
+  const basesWithWoff2 = [...byBase.keys()].filter((b) => byBase.get(b).has('woff2'))
+  const suspected = files.filter((f) => {
+    if (!/^(KaTeX_|fa-)/.test(f) || !/\.(woff|ttf|eot|svg)$/.test(f)) return false
+    if (!existsSync(join(assetsDir, f))) return false
+    const stem = f.replace(/\.[a-z0-9]+$/, '')
+    return basesWithWoff2.some((b) => stem.startsWith(`${b}-`))
+  })
+  if (suspected.length) {
+    console.warn(
+      `[build-web] 漏删 ${suspected.length} 个本可删除的非 woff2 字体：${suspected.slice(0, 4).join(', ')}`
+    )
+  }
+  console.log(
+    `[build-web] 删除 ${removed} 个非 woff2 字体文件，释放 ${(bytes / 1048576).toFixed(2)}MB`
+  )
+}
+pruneNonWoff2Fonts(join(outDir, 'assets'))
+
 console.log('[build-web] 完成：' + outDir)
 console.log('[build-web] index.html ' + statSync(index).size + ' B')
 

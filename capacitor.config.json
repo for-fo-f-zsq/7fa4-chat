@@ -1,7 +1,7 @@
 {
   "appId": "cn.forfof.chat",
   "appName": "7FA4 Chat",
-  "webDir": "out/renderer",
+  "webDir": "out/android",
   "android": {
     "allowMixedContent": false
   },

@@ -1,6 +1,6 @@
 import { defineConfig } from 'electron-vite';
 import { resolve, join } from 'path';
-import { readFileSync, readdirSync, statSync } from 'fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import vue from '@vitejs/plugin-vue';
@@ -46,22 +46,27 @@ const devApiProxyPlugin = () => ({
 // 主进程使用 CJS require('./storage') / require('./tool-windows')，vite 不会打包相对 CJS 依赖，
 // 该插件在构建产物中原样输出这些文件，保证运行时 require 可解析（新增主进程 CJS 模块要加到这里）。
 const MAIN_CJS_MODULES = ['storage.js', 'tool-windows.js', 'tool-platform.js', 'server-profile.js'];
+const MAIN_CJS_DIRS = ['engine', 'lib', 'app', 'tools'];
 const copyStoragePlugin = () => ({
   name: 'copy-storage-file',
   generateBundle() {
     for (const file of MAIN_CJS_MODULES) {
       this.emitFile({ type: 'asset', fileName: file, source: readFileSync(resolve('src/main', file), 'utf8') });
     }
-    // 主进程 JS 引擎：多文件 CommonJS 目录，原样拷到 out/main/engine（运行时 require('./engine')）。
-    const walk = (dir, base) => {
+    this.emitFile({ type: 'asset', fileName: 'shared/tool-protocol.js', source: readFileSync(resolve('src/shared/tool-protocol.js'), 'utf8') });
+    // 主进程多文件 CommonJS 目录：按存在性递归原样拷到 out/main/<dir>（运行时 require 可解析）。
+    const walk = (dir, base, targetPrefix) => {
       for (const name of readdirSync(dir)) {
         const abs = join(dir, name);
         const rel = base ? `${base}/${name}` : name;
-        if (statSync(abs).isDirectory()) walk(abs, rel);
-        else if (name.endsWith('.js')) this.emitFile({ type: 'asset', fileName: `engine/${rel}`, source: readFileSync(abs, 'utf8') });
+        if (statSync(abs).isDirectory()) walk(abs, rel, targetPrefix);
+        else if (name.endsWith('.js')) this.emitFile({ type: 'asset', fileName: `${targetPrefix}/${rel}`, source: readFileSync(abs, 'utf8') });
       }
     };
-    walk(resolve('src/main/engine'), '');
+    for (const sub of MAIN_CJS_DIRS) {
+      const absDir = resolve('src/main', sub);
+      if (existsSync(absDir)) walk(absDir, '', sub);
+    }
   }
 });
 
@@ -86,7 +91,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/preload/index.js'),
-          'site-notice': resolve('src/preload/site-notice.js')
+          'site-notice': resolve('src/preload/site-notice.js'),
+          'tool-host': resolve('src/preload/tool-host.js')
         }
       }
     }
@@ -111,6 +117,20 @@ export default defineConfig({
           index: resolve('src/renderer/index.html'),
           'site-notice': resolve('src/renderer/site-notice.html'),
           'tool-window': resolve('src/renderer/tool-window.html')
+        },
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/');
+            if (!normalized.includes('/node_modules/')) return;
+            if (normalized.includes('/node_modules/katex/')) return 'vendor-katex';
+            if (normalized.includes('/node_modules/prismjs/')) return 'vendor-prism';
+            if (
+              normalized.includes('/node_modules/vue/') ||
+              normalized.includes('/node_modules/@vue/')
+            ) {
+              return 'vendor-vue';
+            }
+          }
         }
       }
     },

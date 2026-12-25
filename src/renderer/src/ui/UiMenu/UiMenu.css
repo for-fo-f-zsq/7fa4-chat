@@ -5,6 +5,7 @@
   min-width: var(--menu-w-min);
   max-height: var(--menu-w-max);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-1);
   background: var(--surface-raised);
   border: var(--border-width) solid var(--line-hairline);
@@ -34,7 +35,7 @@
   color: var(--fg);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
     color var(--motion-dur-fast) var(--motion-ease-standard),
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);

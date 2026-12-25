@@ -3,19 +3,28 @@
  * 7FA4 Chat（Electron 5.0.0 mainline）统一测试入口
  *
  * 用法：
- *   node tests/run-all.mjs        # 引擎冒烟 → 纯函数/组件单测 → 工具测试 → 网页引擎测试
- *   node tests/run-all.mjs --list # 仅列出将执行的测试
+ *   node tests/run-all.mjs                  # 引擎冒烟 → 并行纯函数/组件单测 → 工具测试 → 网页引擎测试
+ *   node tests/run-all.mjs --list           # 仅列出将执行的测试
+ *   node tests/run-all.mjs --concurrency 4  # 指定 unit 组并发数（也可用 TEST_CONCURRENCY，默认 4）
  *
- * 行为：顺序执行，任一文件非 0 退出即整体失败；末尾输出 通过/失败/耗时 汇总。
+ * 行为：组间顺序执行，unit 组内有界并发；任一文件非 0 退出即整体失败；末尾按清单顺序输出确定性汇总。
  */
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const args = new Set(process.argv.slice(2))
-const listOnly = args.has('--list')
+const argv = process.argv.slice(2)
+const listOnly = argv.includes('--list')
+const parseConcurrency = () => {
+  const idx = argv.indexOf('--concurrency')
+  const raw = idx >= 0 && argv[idx + 1] ? argv[idx + 1] : process.env.TEST_CONCURRENCY
+  if (raw === undefined || raw === '') return 4
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 1 ? n : 4
+}
+const concurrency = parseConcurrency()
 
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/')
 
@@ -30,6 +39,7 @@ groups.push({
 // 纯函数 / 组件单测：全部为当前 Electron 实现下已适配为绿的测试
 groups.push({
   name: 'unit（纯函数与组件单测）',
+  parallel: true,
   files: [
     'tests/unit/check-css-selectors.mjs',
     'tests/unit/check-sfc-bindings.mjs',
@@ -49,6 +59,7 @@ groups.push({
     'tests/unit/test-shell-modals.mjs',
     'tests/unit/test-site-weburl.mjs',
     'tests/unit/test-conversation-sort.mjs',
+    'tests/unit/test-media-voice.mjs',
   ],
 })
 
@@ -88,26 +99,77 @@ const results = []
 let failed = 0
 const startedAt = Date.now()
 
+function runTestFile(file) {
+  return new Promise((resolve) => {
+    const t0 = Date.now()
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const child = spawn(process.execPath, [path.join(ROOT, file)], {
+      cwd: ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      try { child.kill('SIGKILL') } catch {}
+      resolve({ ok: false, status: 'TIMEOUT', ms: Date.now() - t0, stdout, stderr: `${stderr}\nTimed out after 15m` })
+    }, 15 * 60 * 1000)
+    timer.unref?.()
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ ok: false, status: 'ERROR', ms: Date.now() - t0, stdout, stderr: `${stderr}\n${err.message}` })
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ ok: code === 0, status: code, ms: Date.now() - t0, stdout, stderr })
+    })
+  })
+}
+
+async function runGroup(g) {
+  const workerCount = g.parallel ? Math.min(concurrency, g.files.length) : 1
+  const label = workerCount > 1 ? `${g.name} [concurrency=${workerCount}]` : g.name
+  console.log(`\n▶ ${label}`)
+
+  const groupResults = new Array(g.files.length)
+  let cursor = 0
+
+  const worker = async () => {
+    while (cursor < g.files.length) {
+      const idx = cursor++
+      const f = g.files[idx]
+      const r = await runTestFile(f)
+      groupResults[idx] = { group: g.name, file: f, ok: r.ok, ms: r.ms, status: r.status, stdout: r.stdout, stderr: r.stderr }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, worker))
+
+  for (const item of groupResults) {
+    results.push({ group: item.group, file: item.file, ok: item.ok, ms: item.ms })
+    if (item.ok) {
+      console.log(`  ✓ ${item.file}  (${(item.ms / 1000).toFixed(1)}s)`)
+    } else {
+      failed++
+      console.log(`  ✗ ${item.file}  (${(item.ms / 1000).toFixed(1)}s)  exit=${item.status}`)
+      const tail = `${item.stdout || ''}\n${item.stderr || ''}`.trim().split(/\r?\n/).slice(-25).join('\n')
+      if (tail) console.log(tail.split('\n').map((l) => '      ' + l).join('\n'))
+    }
+  }
+}
+
 console.log('7FA4 Chat — 测试总览')
 console.log('='.repeat(72))
 
 for (const g of groups) {
-  console.log(`\n▶ ${g.name}`)
-  for (const f of g.files) {
-    const t0 = Date.now()
-    const r = spawnSync(process.execPath, [path.join(ROOT, f)], { cwd: ROOT, encoding: 'utf8', timeout: 15 * 60 * 1000 })
-    const ms = Date.now() - t0
-    const ok = r.status === 0
-    results.push({ group: g.name, file: f, ok, ms })
-    if (ok) {
-      console.log(`  ✓ ${f}  (${(ms / 1000).toFixed(1)}s)`)
-    } else {
-      failed++
-      console.log(`  ✗ ${f}  (${(ms / 1000).toFixed(1)}s)  exit=${r.status}`)
-      const tail = `${r.stdout || ''}\n${r.stderr || ''}`.trim().split(/\r?\n/).slice(-25).join('\n')
-      if (tail) console.log(tail.split('\n').map((l) => '      ' + l).join('\n'))
-    }
-  }
+  await runGroup(g)
 }
 
 const totalMs = Date.now() - startedAt

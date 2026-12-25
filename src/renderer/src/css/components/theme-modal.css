@@ -20,7 +20,7 @@
   background: var(--surface-1);
   border: var(--border-width) solid var(--line-hairline);
   border-radius: var(--radius-xl);
-  cursor: pointer;
+  cursor: default;
   animation: fadeInUp var(--motion-dur-slow) var(--motion-ease-out-expo) both;
   animation-delay: calc(min(var(--i, 0), var(--motion-stagger-max)) * var(--motion-stagger));
   transition:
@@ -163,14 +163,16 @@
   color: var(--fg);
   font-family: inherit;
   font-size: var(--text-xs);
-  cursor: pointer;
+  cursor: default;
   transition: border-color var(--motion-dur-fast) var(--motion-ease-standard),
     background-color var(--motion-dur-fast) var(--motion-ease-standard);
 }
 
-.tm-base-chip:hover {
-  background: var(--surface-hover);
-  border-color: var(--line-strong);
+@media (hover: hover) {
+  .tm-base-chip:hover {
+    background: var(--surface-hover);
+    border-color: var(--line-strong);
+  }
 }
 
 .tm-base-chip.is-active {
@@ -270,6 +272,7 @@
   min-height: 0;
   padding: var(--space-2) var(--space-3) var(--space-3);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .tm-group-title {
@@ -308,7 +311,7 @@
   border: 1.5px solid color-mix(in srgb, var(--fg) 42%, var(--line-strong));
   border-radius: var(--radius-sm);
   overflow: hidden;
-  cursor: pointer;
+  cursor: default;
   background-image:
     linear-gradient(45deg, color-mix(in srgb, var(--fg) 10%, transparent) 25%, transparent 25%),
     linear-gradient(-45deg, color-mix(in srgb, var(--fg) 10%, transparent) 25%, transparent 25%),
@@ -321,14 +324,16 @@
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);
 }
 
-.tm-swatch-pick:hover {
-  border-color: var(--brand);
-  transform: scale(1.06);
+@media (hover: hover) {
+  .tm-swatch-pick:hover {
+    border-color: var(--brand);
+    transform: scale(1.06);
+  }
 }
 
 .tm-swatch-pick:has(.tm-color-native:focus-visible) {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: var(--focus-offset);
 }
 
 .tm-swatch-fill {
@@ -345,7 +350,7 @@
   padding: 0;
   border: none;
   opacity: 0;
-  cursor: pointer;
+  cursor: default;
 }
 
 .tm-var-meta {

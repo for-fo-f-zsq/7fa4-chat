@@ -64,10 +64,14 @@
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
   line-height: var(--leading-tight);
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .ui-banner-desc {
   color: var(--fg-muted);
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .ui-banner-close {
@@ -84,7 +88,7 @@
   color: inherit;
   font-size: var(--icon-sm);
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   opacity: var(--opacity-muted);
   transition:
     background-color var(--motion-dur-fast) var(--motion-ease-standard),

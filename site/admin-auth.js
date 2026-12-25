@@ -7,23 +7,14 @@
  *   dev   开发者，最高权限：全部后台功能 + 管理员名单管理
  *   admin 管理员：除「管理员管理」外的全部后台功能
  *
- * 身份验证完全依赖 7FA4 OJ 登录态：
- *   1. 读取请求头 Cookie；
- *   2. 转发 GET {OJ_BASE_URL}/chat/info（带 Cookie，超时 3s）；
- *   3. 返回 {success:true,user:{id,...}} 时取数字主键 user.id 作为 uid；
- *   4. 用 uid 在 admins.json 中查 level，查不到即无权限。
- *   OJ 不可达时返回 503，数据文件损坏时自动兜底重建，绝不抛崩进程。
- *
  * 数据文件（默认 site/data/admin/，可用 ADMIN_DATA_DIR 覆盖）：
- *   admins.json        {"dev":[{uid,name,addedAt}],"admin":[...],"updatedAt":ISO}
- *   audit.jsonl        审计日志，每行一条 {ts,uid,level,action,target,detail}
- *   announcement.json  {"text","updatedAt","updatedBy"}
- *   memo-<uid>.json    {"content","updatedAt"} 个人备忘录（按 uid 隔离）
+ *   admins.json / audit.jsonl / announcement.json / memo-<uid>.json
  */
 
-const fs = require('fs');
-const fsp = fs.promises;
+const fsp = require('fs').promises;
 const path = require('path');
+const { sendJson, readJson } = require('./lib/http');
+const { atomicWrite } = require('./lib/fs-store');
 
 const DATA_DIR = process.env.ADMIN_DATA_DIR || path.join(__dirname, 'data', 'admin');
 const ADMINS_FILE = path.join(DATA_DIR, 'admins.json');
@@ -42,17 +33,6 @@ const MAX_AUDIT_LINES = 5000;
 
 /* ------------------------------------------------------------------ 基础工具 */
 
-function sendJson(res, status, payload, extra) {
-  const body = Buffer.from(JSON.stringify(payload));
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': body.length,
-    'Cache-Control': 'no-store',
-    ...(extra || {})
-  });
-  res.end(body);
-}
-
 function errorPayload(code, message) {
   return { success: false, error: { code, message } };
 }
@@ -61,59 +41,16 @@ function sendError(res, status, code, message) {
   sendJson(res, status, errorPayload(code, message));
 }
 
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    let settled = false;
-    req.on('data', (chunk) => {
-      if (settled) return;
-      size += chunk.length;
-      if (size > limit) {
-        settled = true;
-        req.resume();
-        reject(Object.assign(new Error('body_too_large'), { code: 413 }));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (!settled) {
-        settled = true;
-        resolve(Buffer.concat(chunks).toString('utf8'));
-      }
-    });
-    req.on('error', (e) => {
-      if (!settled) {
-        settled = true;
-        reject(e);
-      }
-    });
-  });
-}
-
-async function readJson(req, limit = 64 * 1024) {
-  const text = await readBody(req, limit);
-  try {
-    return JSON.parse(text || '{}');
-  } catch (e) {
-    throw Object.assign(new Error('bad_json'), { code: 400 });
-  }
-}
-
-async function atomicWrite(file, data, mode) {
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  await fsp.writeFile(tmp, data, mode ? { mode } : undefined);
-  await fsp.rename(tmp, file);
-}
-
 function toIso(value) {
   if (typeof value === 'string') {
     const t = Date.parse(value);
     if (!Number.isNaN(t)) return new Date(t).toISOString();
   }
   return new Date().toISOString();
+}
+
+function badReqError(code) {
+  return Object.assign(new Error(code), { code: 400 });
 }
 
 /* ------------------------------------------------------------------ 管理员名单 */
@@ -155,7 +92,6 @@ function normalizeAdmins(raw) {
     if (Array.isArray(raw.dev)) for (const e of raw.dev) addTo(out.dev, e);
     if (Array.isArray(raw.admin)) for (const e of raw.admin) addTo(out.admin, e);
   }
-  // 991 永远属于 dev：缺失补上、若出现在 admin 组则迁移
   let devEntry = out.dev.find((e) => e.uid === DEV_UID);
   if (!devEntry) {
     const idx = out.admin.findIndex((e) => e.uid === DEV_UID);
@@ -178,7 +114,7 @@ async function readAdminsRaw() {
   let mtime = 0;
   try {
     mtime = (await fsp.stat(ADMINS_FILE)).mtimeMs;
-  } catch (e) {
+  } catch {
     const healed = defaultAdmins();
     await writeAdmins(healed).catch(() => {});
     adminsCache = healed;
@@ -192,7 +128,6 @@ async function readAdminsRaw() {
     parsed = JSON.parse(await fsp.readFile(ADMINS_FILE, 'utf8'));
   } catch (e) {
     console.warn('[admin] admins.json 读取失败，已按默认名单自愈：', e.message);
-    parsed = null;
   }
   const normalized = normalizeAdmins(parsed);
   const needsHeal =
@@ -205,7 +140,7 @@ async function readAdminsRaw() {
   adminsCache = normalized;
   try {
     adminsCacheMtime = (await fsp.stat(ADMINS_FILE)).mtimeMs;
-  } catch (e) {
+  } catch {
     adminsCacheMtime = 0;
   }
   return normalized;
@@ -213,16 +148,12 @@ async function readAdminsRaw() {
 
 function writeAdmins(admins) {
   const task = adminsWriteChain.then(async () => {
-    const payload = {
-      dev: admins.dev,
-      admin: admins.admin,
-      updatedAt: new Date().toISOString()
-    };
+    const payload = { dev: admins.dev, admin: admins.admin, updatedAt: new Date().toISOString() };
     await atomicWrite(ADMINS_FILE, JSON.stringify(payload, null, 2) + '\n');
     adminsCache = payload;
     try {
       adminsCacheMtime = (await fsp.stat(ADMINS_FILE)).mtimeMs;
-    } catch (e) {
+    } catch {
       adminsCacheMtime = 0;
     }
     return payload;
@@ -236,7 +167,6 @@ async function readAdmins() {
   return readAdminsRaw();
 }
 
-/** @returns {Promise<{level:'dev'|'admin'|null, entry:object|null}>} */
 async function getAdminIdentity(uid) {
   const id = Number(uid);
   if (!Number.isInteger(id) || id <= 0) return { level: null, entry: null };
@@ -248,14 +178,11 @@ async function getAdminIdentity(uid) {
   return { level: null, entry: null };
 }
 
-/** 添加或调整管理员等级；uid=991 只允许留在 dev。返回 {admins, action, previousLevel}。 */
 async function upsertAdmin(uid, level, name) {
   const id = Number(uid);
-  if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error('invalid_uid'), { code: 400 });
-  if (!LEVELS.includes(level)) throw Object.assign(new Error('invalid_level'), { code: 400 });
-  if (id === DEV_UID && level !== 'dev') {
-    throw Object.assign(new Error('immutable_dev'), { code: 400 });
-  }
+  if (!Number.isInteger(id) || id <= 0) throw badReqError('invalid_uid');
+  if (!LEVELS.includes(level)) throw badReqError('invalid_level');
+  if (id === DEV_UID && level !== 'dev') throw badReqError('immutable_dev');
   const admins = await readAdmins();
   const previous = admins.dev.find((e) => e.uid === id) || admins.admin.find((e) => e.uid === id) || null;
   const previousLevel = admins.dev.some((e) => e.uid === id) ? 'dev' : admins.admin.some((e) => e.uid === id) ? 'admin' : null;
@@ -266,23 +193,16 @@ async function upsertAdmin(uid, level, name) {
   };
   admins.dev = admins.dev.filter((e) => e.uid !== id);
   admins.admin = admins.admin.filter((e) => e.uid !== id);
-  if (level === 'dev') admins.dev.push(entry);
-  else admins.admin.push(entry);
-  // 保持 991 在 dev 首位
+  (level === 'dev' ? admins.dev : admins.admin).push(entry);
   admins.dev.sort((a, b) => (a.uid === DEV_UID ? -1 : b.uid === DEV_UID ? 1 : 0));
   await writeAdmins(admins);
-  return {
-    admins,
-    action: previous ? 'admin.update' : 'admin.add',
-    previousLevel
-  };
+  return { admins, action: previous ? 'admin.update' : 'admin.add', previousLevel };
 }
 
-/** 移除管理员；991 永远拒绝。返回 {admins, removed}。 */
 async function removeAdmin(uid) {
   const id = Number(uid);
-  if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error('invalid_uid'), { code: 400 });
-  if (id === DEV_UID) throw Object.assign(new Error('immutable_dev'), { code: 400 });
+  if (!Number.isInteger(id) || id <= 0) throw badReqError('invalid_uid');
+  if (id === DEV_UID) throw badReqError('immutable_dev');
   const admins = await readAdmins();
   const before = admins.dev.length + admins.admin.length;
   admins.dev = admins.dev.filter((e) => e.uid !== id);
@@ -296,7 +216,6 @@ async function removeAdmin(uid) {
 
 let auditWriteChain = Promise.resolve();
 
-/** 追加一条审计记录（best-effort，失败只记日志不影响主流程）。 */
 function appendAudit(entry) {
   const record = {
     ts: new Date().toISOString(),
@@ -324,48 +243,45 @@ async function readAudit(options = {}) {
   let raw = '';
   try {
     raw = await fsp.readFile(AUDIT_FILE, 'utf8');
-  } catch (e) {
+  } catch {
     return { items: [], total: 0 };
   }
   const lines = raw.split('\n').filter((l) => l.trim());
   const records = [];
-  for (let i = lines.length - 1; i >= 0; i--) {
-    // 从最新往旧读，超出上限即停止
-    if (records.length > MAX_AUDIT_LINES) break;
+  for (let i = lines.length - 1; i >= 0 && records.length <= MAX_AUDIT_LINES; i--) {
     try {
       const rec = JSON.parse(lines[i]);
       if (!rec || typeof rec !== 'object') continue;
       if (action && rec.action !== action) continue;
       if (uid !== null && Number(rec.uid) !== uid) continue;
       records.push(rec);
-    } catch (e) {
+    } catch {
       /* 跳过损坏行 */
     }
   }
   return { items: records.slice(offset, offset + limit), total: records.length };
 }
 
-/* ------------------------------------------------------------------ 站点公告 */
+/* -------------------------------------------------------------- 公告与备忘录 */
+
+async function readJsonOrNull(filePath) {
+  try { return JSON.parse(await fsp.readFile(filePath, 'utf8')); } catch { return null; }
+}
 
 async function readAnnouncement() {
-  try {
-    const parsed = JSON.parse(await fsp.readFile(ANNOUNCEMENT_FILE, 'utf8'));
-    return {
-      text: typeof parsed?.text === 'string' ? parsed.text : '',
-      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
-      updatedBy: Number.isInteger(Number(parsed?.updatedBy)) && Number(parsed?.updatedBy) > 0 ? Number(parsed.updatedBy) : null,
-      updatedByName: typeof parsed?.updatedByName === 'string' ? parsed.updatedByName : ''
-    };
-  } catch (e) {
-    return { text: '', updatedAt: null, updatedBy: null, updatedByName: '' };
-  }
+  const parsed = await readJsonOrNull(ANNOUNCEMENT_FILE);
+  const by = Number(parsed?.updatedBy);
+  return {
+    text: typeof parsed?.text === 'string' ? parsed.text : '',
+    updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
+    updatedBy: Number.isInteger(by) && by > 0 ? by : null,
+    updatedByName: typeof parsed?.updatedByName === 'string' ? parsed.updatedByName : ''
+  };
 }
 
 async function writeAnnouncement(text, actor) {
-  if (typeof text !== 'string') throw Object.assign(new Error('invalid_text'), { code: 400 });
-  if (text.length > MAX_ANNOUNCEMENT) {
-    throw Object.assign(new Error('too_long'), { code: 400 });
-  }
+  if (typeof text !== 'string') throw badReqError('invalid_text');
+  if (text.length > MAX_ANNOUNCEMENT) throw badReqError('too_long');
   const next = {
     text,
     updatedAt: new Date().toISOString(),
@@ -376,28 +292,22 @@ async function writeAnnouncement(text, actor) {
   return next;
 }
 
-/* ------------------------------------------------------------------ 个人备忘录 */
-
 function memoFileFor(uid) {
   const id = Number(uid);
   return path.join(DATA_DIR, `memo-${Number.isInteger(id) && id > 0 ? id : 0}.json`);
 }
 
 async function readMemo(uid) {
-  try {
-    const parsed = JSON.parse(await fsp.readFile(memoFileFor(uid), 'utf8'));
-    return {
-      content: typeof parsed?.content === 'string' ? parsed.content : '',
-      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null
-    };
-  } catch (e) {
-    return { content: '', updatedAt: null };
-  }
+  const parsed = await readJsonOrNull(memoFileFor(uid));
+  return {
+    content: typeof parsed?.content === 'string' ? parsed.content : '',
+    updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null
+  };
 }
 
 async function writeMemo(uid, content) {
-  if (typeof content !== 'string') throw Object.assign(new Error('invalid_content'), { code: 400 });
-  if (content.length > MAX_MEMO) throw Object.assign(new Error('too_long'), { code: 400 });
+  if (typeof content !== 'string') throw badReqError('invalid_content');
+  if (content.length > MAX_MEMO) throw badReqError('too_long');
   const next = { content, updatedAt: new Date().toISOString() };
   await atomicWrite(memoFileFor(uid), JSON.stringify(next, null, 2) + '\n');
   return next;
@@ -405,15 +315,9 @@ async function writeMemo(uid, content) {
 
 /* ------------------------------------------------------------------ OJ 身份验证 */
 
-/**
- * 转发 OJ /chat/info 验证登录态。
- * @returns {Promise<{ok:true,uid:number,name:string,user:object}|{ok:false,status:number,code:string,message:string}>}
- */
 async function verifyOjLogin(req) {
   const cookie = req && req.headers ? String(req.headers.cookie || '').trim() : '';
-  if (!cookie) {
-    return { ok: false, status: 401, code: 'UNAUTHORIZED', message: '请先登录 7FA4 OJ' };
-  }
+  if (!cookie) return { ok: false, status: 401, code: 'UNAUTHORIZED', message: '请先登录 7FA4 OJ' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OJ_TIMEOUT_MS);
   let response;
@@ -423,7 +327,7 @@ async function verifyOjLogin(req) {
       headers: { Cookie: cookie, Accept: 'application/json' },
       signal: controller.signal
     });
-  } catch (e) {
+  } catch {
     return { ok: false, status: 503, code: 'OJ_UNAVAILABLE', message: '无法连接 OJ 验证身份' };
   } finally {
     clearTimeout(timer);
@@ -432,14 +336,12 @@ async function verifyOjLogin(req) {
   if (response.status === 401 || response.status === 403) {
     return { ok: false, status: 401, code: 'UNAUTHORIZED', message: 'OJ 登录态已失效，请重新登录' };
   }
-  if (!response.ok) {
-    return { ok: false, status: 503, code: 'OJ_UNAVAILABLE', message: '无法连接 OJ 验证身份' };
-  }
+  if (!response.ok) return { ok: false, status: 503, code: 'OJ_UNAVAILABLE', message: '无法连接 OJ 验证身份' };
 
   let data;
   try {
     data = await response.json();
-  } catch (e) {
+  } catch {
     return { ok: false, status: 503, code: 'OJ_UNAVAILABLE', message: 'OJ 返回了无法解析的响应' };
   }
   const ojUser = data && data.success !== false ? data.user : null;
@@ -452,66 +354,31 @@ async function verifyOjLogin(req) {
   return { ok: true, uid, name, user: ojUser };
 }
 
-/**
- * 请求级鉴权：OJ 登录态 + 后台名单。
- * @param {import('http').IncomingMessage} req
- * @param {{level?: 'dev'|'admin'}} [options] 需要的最高权限级别
- * @returns {Promise<{ok:true,user:{uid:number,name:string,level:string}}|{ok:false,status:number,code:string,message:string}>}
- */
 async function requireAdmin(req, options = {}) {
   const oj = await verifyOjLogin(req);
   if (!oj.ok) return oj;
   const { level, entry } = await getAdminIdentity(oj.uid);
-  if (!level) {
-    return { ok: false, status: 403, code: 'FORBIDDEN', message: '当前 OJ 账号没有后台权限' };
-  }
-  const required = options.level;
-  if (required === 'dev' && level !== 'dev') {
+  if (!level) return { ok: false, status: 403, code: 'FORBIDDEN', message: '当前 OJ 账号没有后台权限' };
+  if (options.level === 'dev' && level !== 'dev') {
     return { ok: false, status: 403, code: 'FORBIDDEN', message: '该操作仅限开发者（dev）' };
   }
-  return {
-    ok: true,
-    user: { uid: oj.uid, name: oj.name || entry?.name || `UID ${oj.uid}`, level }
-  };
+  return { ok: true, user: { uid: oj.uid, name: oj.name || entry?.name || `UID ${oj.uid}`, level } };
 }
 
 /* ------------------------------------------------------------------ 启动自愈 */
 
-// 模块加载即尝试自愈名单与目录，失败不影响服务启动。
 fsp.mkdir(DATA_DIR, { recursive: true })
   .then(() => readAdmins())
   .then(() => {
-    const admins = adminsCache;
-    const adminCount = admins ? admins.dev.length + admins.admin.length : 0;
-    console.log(
-      `[admin] 管理员名单就绪：dev=${admins ? admins.dev.length : 0} admin=${admins ? admins.admin.length : 0}（共 ${adminCount} 人）`
-    );
+    const a = adminsCache;
+    const count = a ? a.dev.length + a.admin.length : 0;
+    console.log(`[admin] 管理员名单就绪：dev=${a ? a.dev.length : 0} admin=${a ? a.admin.length : 0}（共 ${count} 人）`);
   })
   .catch((e) => console.warn('[admin] 初始化管理员数据失败（将继续以兜底逻辑运行）：', e.message));
 
 module.exports = {
-  DATA_DIR,
-  ADMINS_FILE,
-  AUDIT_FILE,
-  ANNOUNCEMENT_FILE,
-  DEV_UID,
-  MAX_ANNOUNCEMENT,
-  MAX_MEMO,
-  sendJson,
-  errorPayload,
-  sendError,
-  readJson,
-  readAdmins,
-  publicAdmins,
-  getAdminIdentity,
-  upsertAdmin,
-  removeAdmin,
-  appendAudit,
-  readAudit,
-  readAnnouncement,
-  writeAnnouncement,
-  readMemo,
-  writeMemo,
-  verifyOjLogin,
-  requireAdmin
+  DATA_DIR, ADMINS_FILE, AUDIT_FILE, ANNOUNCEMENT_FILE, DEV_UID, MAX_ANNOUNCEMENT, MAX_MEMO,
+  sendJson, errorPayload, sendError, readJson, readAdmins, publicAdmins, getAdminIdentity,
+  upsertAdmin, removeAdmin, appendAudit, readAudit, readAnnouncement, writeAnnouncement,
+  readMemo, writeMemo, verifyOjLogin, requireAdmin
 };

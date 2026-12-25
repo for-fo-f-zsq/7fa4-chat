@@ -38,9 +38,11 @@
     width var(--motion-dur-fast) var(--motion-ease-out-expo);
 }
 
-.emoji-drag-bar:hover i {
-  width: var(--space-10);
-  background: var(--brand);
+@media (hover: hover) {
+  .emoji-drag-bar:hover i {
+    width: var(--space-10);
+    background: var(--brand);
+  }
 }
 
 /* 类型切换外观由 UiSegmented 提供，这里只保留位置。 */
@@ -74,14 +76,22 @@
   font-size: 26px;
   line-height: 1.2;
   text-align: center;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
   border-radius: var(--radius-md);
-  transition: background-color var(--motion-dur-fast) var(--motion-ease-standard);
+  transition:
+    background-color var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
 }
 
-.emoji-item:hover {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .emoji-item:hover {
+    background: var(--surface-hover);
+  }
+}
+
+.emoji-item:active {
+  transform: scale(var(--press-scale, 0.96));
 }
 
 .sticker-toolbar {
@@ -109,17 +119,24 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-2);
-  cursor: pointer;
+  cursor: default;
   border-radius: var(--radius-md);
   border: var(--border-width) solid transparent;
   transition:
     background-color var(--motion-dur-fast) var(--motion-ease-standard),
-    border-color var(--motion-dur-fast) var(--motion-ease-standard);
+    border-color var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
 }
 
-.sticker-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--line-hairline);
+@media (hover: hover) {
+  .sticker-item:hover {
+    background: var(--surface-hover);
+    border-color: var(--line-hairline);
+  }
+}
+
+.sticker-item:active {
+  transform: scale(var(--press-scale, 0.96));
 }
 
 .sticker-item img {
@@ -152,10 +169,16 @@
     color var(--motion-dur-fast) var(--motion-ease-standard);
 }
 
-.sticker-item:hover .sticker-del-btn,
 .sticker-item:focus-within .sticker-del-btn {
   opacity: 1;
   transform: scale(1);
+}
+
+@media (hover: hover) {
+  .sticker-item:hover .sticker-del-btn {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -182,7 +205,7 @@
   padding: 0;
   font-size: 0;
   line-height: 0;
-  cursor: pointer;
+  cursor: default;
   border-radius: var(--radius-md);
   transition:
     transform var(--motion-dur-fast) var(--motion-ease-spring),
@@ -229,18 +252,25 @@
   font-weight: 600;
   color: var(--fg-muted);
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
   background: none;
   border: none;
   border-radius: var(--radius-pill);
   transition:
     background-color var(--motion-dur-fast) var(--motion-ease-standard),
-    color var(--motion-dur-fast) var(--motion-ease-standard);
+    color var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
 }
 
-.unicode-cats .unicode-cat:hover {
-  color: var(--fg-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .unicode-cats .unicode-cat:hover {
+    color: var(--fg-primary);
+    background: var(--surface-hover);
+  }
+}
+
+.unicode-cats .unicode-cat:active {
+  transform: scale(var(--press-scale, 0.96));
 }
 
 .unicode-cats .unicode-cat.active {

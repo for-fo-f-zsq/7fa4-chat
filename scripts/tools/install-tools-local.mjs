@@ -17,13 +17,13 @@
  *
  * 平时不用直接调：`npm run tools:local` = build:tools + 本脚本。
  */
-import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
-import { readFileSync, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { readJsonFile, sha256File, writeFileAtomic } from './validate-tool.mjs'
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DIST_TOOLS = path.join(ROOT_DIR, 'dist-tools')
@@ -31,7 +31,7 @@ const MANIFEST = path.join(DIST_TOOLS, 'tools.json')
 
 /** Electron 的 userData 目录：Windows = %APPDATA%/<name>（用 package.json 的 name，不是 productName）。 */
 function defaultToolsRoot() {
-  const pkg = JSON.parse(readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
+  const pkg = readJsonFile(path.join(ROOT_DIR, 'package.json'))
   // 注意：Electron 的 app.getPath('userData') 用的是 package.json 的 name（7fa4-chat），
   // 不是 build.productName（"7FA4 Chat"）——用错会装到另一个目录，App 永远读不到。
   const name = pkg.name
@@ -59,11 +59,6 @@ function parseArgs(argv) {
   return out
 }
 
-async function sha256File(file) {
-  const buf = await fs.readFile(file)
-  return { size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') }
-}
-
 async function installOne(tool, toolsRoot, dryRun) {
   const { id, version, dir } = tool
   const srcDir = path.join(DIST_TOOLS, dir)
@@ -76,7 +71,7 @@ async function installOne(tool, toolsRoot, dryRun) {
   const files = []
   for (const rel of tool.files.map((f) => f.path)) {
     const abs = path.join(srcDir, ...rel.split('/'))
-    const { size, sha256 } = await sha256File(abs)
+    const [{ size }, sha256] = await Promise.all([fs.stat(abs), sha256File(abs)])
     files.push({ path: rel, size, sha256 })
   }
   const size = files.reduce((s, f) => s + f.size, 0)
@@ -105,7 +100,7 @@ async function installOne(tool, toolsRoot, dryRun) {
   const manifestPath = path.join(versionDir, 'manifest.json')
   if (existsSync(manifestPath)) {
     try {
-      manifestObj = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''))
+      manifestObj = readJsonFile(manifestPath)
     } catch (e) {
       console.warn(`  ⚠ 解析 ${id}/${version}/manifest.json 失败:`, e?.message || e)
     }
@@ -121,9 +116,7 @@ async function installOne(tool, toolsRoot, dryRun) {
     permissions: Array.isArray(manifestObj?.permissions) ? manifestObj.permissions : [],
     grantedPermissions: Array.isArray(manifestObj?.permissions) ? manifestObj.permissions : [],
   }
-  const tmp = `${installedFile}.tmp-${process.pid}`
-  await fs.writeFile(tmp, JSON.stringify(installed, null, 2))
-  await fs.rename(tmp, installedFile)
+  await writeFileAtomic(installedFile, JSON.stringify(installed, null, 2))
 
   // 与 main 进程一致：只留当前版本，避免 userData 里堆积旧包
   const entries = await fs.readdir(idDir, { withFileTypes: true }).catch(() => [])
@@ -142,7 +135,7 @@ async function main() {
     console.error(`✗ 找不到 ${path.relative(ROOT_DIR, MANIFEST)}，先跑 npm run build:tools`)
     process.exit(1)
   }
-  const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'))
+  const manifest = readJsonFile(MANIFEST)
   const all = Array.isArray(manifest.tools) ? manifest.tools : []
   const targets = args.only.length ? all.filter((t) => args.only.includes(t.id)) : all
   if (!targets.length) {

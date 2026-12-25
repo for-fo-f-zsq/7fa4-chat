@@ -8,7 +8,7 @@
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-tight);
-  cursor: pointer;
+  cursor: default;
   -webkit-user-select: none;
   user-select: none;
 }

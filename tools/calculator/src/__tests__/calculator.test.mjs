@@ -24,19 +24,19 @@ import {
 console.log('--- 开始 Calculator 单元测试 ---')
 
 // 1. 工具清单：版本号只校验格式，避免每次发版都要改测试
-console.log('1. 验证 tool.json 与常量表...')
-const toolJsonPath = path.resolve('tools/calculator/tool.json')
-const toolJson = JSON.parse(fs.readFileSync(toolJsonPath, 'utf-8'))
-assert.equal(toolJson.id, 'calculator', 'tool.json 的 id 必须是 calculator')
-assert.match(toolJson.version, /^\d+\.\d+\.\d+$/, 'tool.json 版本号应为 x.y.z')
-assert.equal(toolJson.entry, 'index.html', '入口文件应为 index.html')
-assert.ok(toolJson.minAppVersion, '必须声明 minAppVersion')
+console.log('1. 验证 manifest.json 与常量表...')
+const manifestPath = path.resolve('tools/calculator/manifest.json')
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
+assert.equal(manifest.id, 'calculator', 'manifest.json 的 id 必须是 calculator')
+assert.match(manifest.version, /^\d+\.\d+\.\d+$/, 'manifest.json 版本号应为 x.y.z')
+assert.equal(manifest.entry, 'index.html', '入口文件应为 index.html')
+assert.ok(manifest.minAppVersion, '必须声明 minAppVersion')
 assert.deepEqual(MODES.map((m) => m.value), ['normal', 'mod', 'frac'], '三种模式必须齐备')
 assert.ok(PAD_KEYS.includes('**'), '键盘必须提供 ** 幂运算符')
 assert.ok(!PAD_KEYS.includes('^'), '键盘不能放裸 ^：该引擎里 ^ 是按位异或')
 assert.ok(MOD_PRESETS.every((p) => /^\d+$/.test(p.value)), '模数预设必须是纯数字')
 assert.ok(CATEGORY_FUNCS.bit.includes('^'), '^ 应归到位运算分类')
-console.log('✓ tool.json 与常量表通过')
+console.log('✓ manifest.json 与常量表通过')
 
 // 2. 普通模式：优先级、幂、取模、除法、除零
 console.log('2. 验证普通模式四则与优先级...')

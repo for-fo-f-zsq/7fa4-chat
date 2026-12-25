@@ -166,10 +166,10 @@
 <style scoped src="../css/components/chat-view.css"></style>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { store } from '../store.js'
 import { UiBanner } from '../ui'
-import { isAndroidShell } from '../utils/env.js'
+import { hasCap } from '../platform/capabilities.js'
 
 import NavBar from '../components/common/NavBar.vue'
 import ToolHost from '../components/common/ToolHost.vue'
@@ -180,13 +180,13 @@ import ConversationList from '../components/chat/ConversationList.vue'
 import ChatHeader from '../components/chat/ChatHeader.vue'
 import MessageList from '../components/chat/MessageList.vue'
 import InputFooter from '../components/chat/InputFooter.vue'
-import SearchPanel from '../components/chat/SearchPanel.vue'
-import SettingsPanel from '../components/panels/SettingsPanel.vue'
-import AboutPanel from '../components/panels/AboutPanel.vue'
-import UpdatePanel from '../components/panels/UpdatePanel.vue'
-import DonatePanel from '../components/panels/DonatePanel.vue'
-import ToolsView from './ToolsView.vue'
-import ToolStoreView from './ToolStoreView.vue'
+const SearchPanel = defineAsyncComponent(() => import('../components/chat/SearchPanel.vue'))
+const SettingsPanel = defineAsyncComponent(() => import('../components/panels/SettingsPanel.vue'))
+const AboutPanel = defineAsyncComponent(() => import('../components/panels/AboutPanel.vue'))
+const UpdatePanel = defineAsyncComponent(() => import('../components/panels/UpdatePanel.vue'))
+const DonatePanel = defineAsyncComponent(() => import('../components/panels/DonatePanel.vue'))
+const ToolsView = defineAsyncComponent(() => import('./ToolsView.vue'))
+const ToolStoreView = defineAsyncComponent(() => import('./ToolStoreView.vue'))
 import { useChatWorkspace } from '../composables/chat/useChatWorkspace.js'
 import { bindDesktopSiteNoticeBridge, hasDesktopSiteNoticeWindow } from '../composables/chat/useNotices.js'
 
@@ -238,11 +238,17 @@ const androidBackHandler = () => {
   }
   return false
 }
+let unsubscribeAndroidBack = null
 onMounted(() => {
-  if (isAndroidShell()) window.__7fa4AndroidBack = androidBackHandler
+  if (hasCap('hasBackButton') && typeof window.api?.onAndroidBack === 'function') {
+    unsubscribeAndroidBack = window.api.onAndroidBack(androidBackHandler)
+  }
 })
 onBeforeUnmount(() => {
-  if (window.__7fa4AndroidBack === androidBackHandler) delete window.__7fa4AndroidBack
+  if (typeof unsubscribeAndroidBack === 'function') {
+    unsubscribeAndroidBack()
+    unsubscribeAndroidBack = null
+  }
 })
 
 const hasDesktopNoticeWindow = hasDesktopSiteNoticeWindow()

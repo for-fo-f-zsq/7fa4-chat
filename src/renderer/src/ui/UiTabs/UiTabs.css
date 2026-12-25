@@ -65,7 +65,7 @@
   font: inherit;
   font-size: var(--text-base);
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
   transition: color var(--motion-dur-fast) var(--motion-ease-standard),
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);
 }

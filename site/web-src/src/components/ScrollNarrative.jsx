@@ -20,11 +20,11 @@ const CHAPTERS = [
     id: 'toolkit',
     num: '02',
     kicker: '工具不离手',
-    title: '把常用演算工具装进侧边栏',
-    body: '图论编辑器、Markdown 制图、图片打码标注、BigInt 科学计算器、四宫格计时器与 GeoGebra 全部拆分为独立静态包，逐文件 SHA-256 校验，断网也能独立运行。',
+    title: 'Tool Protocol v2 离线工具舱',
+    body: '图论编辑器、Markdown 编辑、图片标注、BigInt 科学计算器与 GeoGebra 基于单一 manifest.json 打包，运行于独立隔离源，声明式权限与逐文件 SHA-256 校验，断网照常使用。',
     metrics: [
-      { label: '离线工具包', value: '6 款按需加载' },
-      { label: '图片回传', value: '零中转直发' }
+      { label: '协议标准', value: 'Tool Protocol v2' },
+      { label: '离线工具包', value: '5 款按需安装' }
     ],
     Icon: Cpu
   },
@@ -32,11 +32,11 @@ const CHAPTERS = [
     id: 'sovereignty',
     num: '03',
     kicker: '本地即主权',
-    title: 'SQLite WAL 落盘与 72h 连接遥测',
-    body: '聊天记录与加密凭据保存在本机目录，支持全量备份导出与跨设备恢复。后台持久化记录最近 72 小时连接可用率与延迟曲线，异常波动一目了然。',
+    title: '多后端隔离 SQLite 与 72h 遥测',
+    body: '聊天记录、附件缓存与加密凭据按 serverId 严格分区落盘，官方与自建开源后端（server 分支）同包切换互不串扰；持久化记录最近 72 小时连接可用率与延迟曲线。',
     metrics: [
       { label: '持久层', value: 'SQLite WAL' },
-      { label: '离线回看', value: '全历史秒开' }
+      { label: '多后端', value: '按服隔离' }
     ],
     Icon: Database
   }
@@ -182,10 +182,10 @@ export default function ScrollNarrative({ reducedMotion }) {
                     >
                       <div className="grid grid-cols-2 gap-3">
                         {[
-                          { name: '图论编辑器', desc: 'Tarjan · MST · 树形 DP', ver: 'v1.1.4' },
-                          { name: '图片标注', desc: 'O(1) 马赛克 · 矢量箭头', ver: 'v1.1.5' },
-                          { name: '科学计算器', desc: 'BigInt 分数 · 模线性同余', ver: 'v1.1.0' },
-                          { name: 'Markdown 工作台', desc: '大纲抽屉 · 导出高清长图', ver: 'v1.1.3' }
+                          { name: '图论编辑器', desc: 'Tarjan · MST · 树形 DP', ver: 'v1.2.3' },
+                          { name: '图片标注', desc: 'O(1) 马赛克 · 矢量箭头', ver: 'v1.2.1' },
+                          { name: '科学计算器', desc: 'BigInt 分数 · 模线性同余', ver: 'v1.2.1' },
+                          { name: 'Markdown 工作台', desc: '大纲抽屉 · 导出高清长图', ver: 'v1.2.1' }
                         ].map((tool) => (
                           <div key={tool.name} className="rounded-2xl border border-[var(--border-hairline)] bg-white/[0.035] light:bg-white p-3.5">
                             <div className="flex items-center justify-between gap-2 mb-1">
@@ -199,9 +199,9 @@ export default function ScrollNarrative({ reducedMotion }) {
                       <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-2.5 flex items-center justify-between text-xs">
                         <span className="inline-flex items-center gap-2 text-emerald-300 light:text-emerald-800">
                           <ShieldCheck className="w-4 h-4" />
-                          全部工具支持逐文件 SHA-256 校验与离线运行
+                          Tool Protocol v2 · 逐文件 SHA-256 校验与离线沙箱
                         </span>
-                        <span className="font-mono text-[11px] text-emerald-400 light:text-emerald-700">VERIFIED</span>
+                        <span className="font-mono text-[11px] text-emerald-400 light:text-emerald-700">V2</span>
                       </div>
                     </motion.div>
                   )}
@@ -232,7 +232,7 @@ export default function ScrollNarrative({ reducedMotion }) {
                       <div className="rounded-2xl border border-[var(--border-hairline)] bg-white/[0.03] light:bg-slate-100 p-4 font-mono text-xs grid gap-1.5">
                         <div className="text-[var(--ink-primary)]">PRAGMA journal_mode = WAL;</div>
                         <div className="text-emerald-400 light:text-emerald-700">PRAGMA synchronous = FULL;</div>
-                        <div className="text-[var(--ink-muted)]">// 断网秒恢复本地消息缓存，支持一键导出备份包</div>
+                        <div className="text-[var(--ink-muted)]">// 按 serverId 分区落盘，官方与自建后端数据互不串扰</div>
                       </div>
                     </motion.div>
                   )}

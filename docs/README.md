@@ -8,7 +8,7 @@
 | [PROJECT-GUIDE.md](PROJECT-GUIDE.md) | 环境与命令、目录约定、调试、工具开发流程、打包发布、常见坑、提交前检查清单 | 构建脚本、npm scripts、开发流程、发布流程变化时 |
 | [tools/工具开发协议.md](tools/工具开发协议.md) | 工具扩展开放协议：包格式、`manifest.json` Schema、权限模型、RPC 与事件、上架检查表 | 协议语义变化时（需升版本号并说明兼容性） |
 
-根目录另见 [README.md](../README.md)（项目概览与快速开始）、[CHANGELOG](../CHANGELOG)（版本日志）、[deploy/README.md](../deploy/README.md)（服务器部署）。
+根目录另见 [README.md](../README.md)（简体中文概览与快速开始）、[README.en.md](../README.en.md)（English README）、[CHANGELOG](../CHANGELOG)（版本日志）、[deploy/README.md](../deploy/README.md)（服务器部署）；自托管开源后端见 [`server` 分支](https://github.com/for-fo-f-zsq/7fa4-chat/tree/server)。
 
 ## 迁移参考（历史）
 

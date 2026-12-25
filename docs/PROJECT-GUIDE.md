@@ -48,7 +48,7 @@ npm run dev
 
 | 要改/新增的东西 | 放哪儿 | 注意 |
 | --- | --- | --- |
-| 主进程能力（窗口、托盘、文件、更新、工具安装） | `src/main/index.js` 对应区块 | 新 IPC 必须用 `handleMainIpc` / `handleAllowedIpc` 注册 |
+| 主进程能力（窗口、托盘、文件、更新、工具安装） | `src/main/index.js` 及 `src/main/{app,lib,tools}/` 对应模块 | 新 IPC 必须用 `handleMainIpc` / `handleAllowedIpc` 注册 |
 | 消息同步/引擎逻辑 | `src/main/engine/` 对应模块 | 纯 CommonJS；不直接 `import electron`，依赖全部从 `createEngine` 注入 |
 | 本地存储 | `src/main/storage.js` | schema 变更需兼容旧库（`CREATE TABLE IF NOT EXISTS` + 迁移分支） |
 | 渲染层页面与组件 | `src/renderer/src/{views,components,composables}` | 别名 `@` → `src/renderer/src` |
@@ -56,14 +56,14 @@ npm run dev
 | 运行环境适配 | `src/renderer/src/platform/` | Electron / Capacitor / 浏览器三套 `window.api` 实现 |
 | 工具源码 | `tools/<id>/` | 每个工具自包含，公共能力放 `tools/shared/` |
 | 构建/发布脚本 | `scripts/<domain>/` | 只用 Node 标准库 + 已有 devDependencies，不新增依赖 |
-| 构建配置 | `config/` | 桌面 `electron.vite.config.js`、工具 `tools.vite.config.mjs`、网页 `vite.web.config.mjs`、官网 `vite.site.config.mjs` |
+| 构建配置 | `config/` | 桌面 `electron.vite.config.js`、工具 `tools.vite.config.mjs`、网页 `vite.web.config.mjs`、Android `vite.android.config.mjs`、官网 `vite.site.config.mjs` |
 | 测试 | `tests/`（引擎冒烟 `tests/engine/`、单测 `tests/unit/`、站点 `tests/site/`） | 新增测试请挂到 `package.json` 的 `test` 串联里 |
 | 官网 / 商店 / 反馈 | `site/` | `site/server.js` 是服务入口，`site/public/` 是静态资源 |
 
 **构建产物与源码的耦合点**（改这里最容易踩坑）：
 
-- `config/electron.vite.config.js` 中 `MAIN_CJS_MODULES = ['storage.js','tool-windows.js']` 决定哪些主进程 CommonJS 文件被原样拷贝到 `out/main/`；**新增主进程 CJS 模块必须加入该数组**（`src/main/engine/` 下的 `.js` 会被整目录自动拷贝，无需登记）；
-- 渲染层三个 HTML 入口（`index.html` / `tool-window.html` / `site-notice.html`）与 preload 两个入口（`index.js` / `site-notice.js`）在配置中显式列出，新增窗口要同时补 preload、vite 输入和主进程禁止导航白名单。
+- `config/electron.vite.config.js` 中 `MAIN_CJS_MODULES = ['storage.js', 'tool-windows.js', 'tool-platform.js', 'server-profile.js']` 与 `MAIN_CJS_DIRS = ['engine', 'lib', 'app', 'tools']` 决定哪些主进程 CommonJS 文件与目录被原样拷贝到 `out/main/`；**新增根级主进程 CJS 模块必须加入 `MAIN_CJS_MODULES`**（上述四个子目录下的 `.js` 会被递归自动拷贝）；
+- 渲染层三个 HTML 入口（`index.html` / `tool-window.html` / `site-notice.html`）与 preload 三个入口（`index.js` / `site-notice.js` / `tool-host.js`）在配置中显式列出，新增窗口要同时补 preload、vite 输入和主进程禁止导航白名单。
 
 ## 4. 开发命令速查
 
@@ -81,11 +81,11 @@ npm run dev
 | `npm run publish:tools` | 历史兼容脚本：只打印待提交的商店 zip 与站点提交流程，不再上传（真实提交为 `POST /api/tools/submit`） |
 | `npm run build:web` | 网页版构建到 `out/web/` |
 | `npm run build:web:site` | 网页版构建并同步到 `site/public/web/` |
-| `npm run build:android:assets` | 构建 Android 使用的渲染层产物 |
+| `npm run build:android:assets` | 独立单入口构建 Android 产物到 `out/android/`（`config/vite.android.config.mjs`） |
 | `npm run sync:android` | 构建并 `npx cap sync android` |
 | `npm run build:android` | 构建 Android APK |
 | `npm run site:build` / `site:test` | 官网构建 / 本地站点联调检查 |
-| `npm test` | 全量测试（SFC/选择器检查 + 各单元测试 + 工具测试） |
+| `npm test` / `node tests/run-all.mjs` | 全量测试（引擎冒烟 + SFC/选择器/单元 + 工具 + 网页引擎） |
 | `npm run clean` | 清理构建产物 |
 
 ## 5. 调试
@@ -123,11 +123,10 @@ npm run dev
 
 ```text
 tools/<id>/
-├─ tool.json          # 构建清单：id/name/desc/version/minAppVersion/entry/icon
-├─ manifest.json      # 协议清单（上架/运行时使用的 manifest.json Schema）
+├─ manifest.json      # 单一工具协议 v2 清单（id/name/summary/version/minAppVersion/entry/icon/permissions/window）
 ├─ index.html         # 唯一入口（vite root）
 └─ src/
-   ├─ main.js         # 必须首行 import '../../shared/bridge-client.js' 再 import 组件
+   ├─ main.js         # 推荐引入 ../../shared/sdk.js（或使用运行时 window.tool7fa4）
    └─ *.vue / *.js    # 工具自身源码
 ```
 
@@ -135,7 +134,7 @@ tools/<id>/
 
 - 工具包是**纯静态产物**，不允许依赖 Node.js、原生模块或宿主渲染层代码（`@/ui`、`@shared` 分别指向 `tools/shared/vendor/ui` 与 `tools/shared`）；
 - 资源必须用相对路径（构建配置 `base:'./'`），否则 `tool://` 下 404；
-- 跨边界能力（主题、用户信息、存储、日志、关闭请求）全部走桥接 `window.api` / `window.__toolBridge`，见 `tools/shared/bridge-client.js` 头部注释。
+- 跨边界能力（主题、用户信息、存储、日志、关闭请求）全部走 RPC v2 桥接与统一 `window.tool7fa4` SDK（见 `tools/shared/sdk.js` 与 `tools/shared/bridge/`），旧 `window.__toolBridge` 仅作兼容垫片保留。
 
 ### 6.2 本地构建与安装
 

@@ -1,13 +1,42 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { BrowserWindow, dialog, screen } = require('electron');
 
-const TOOL_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
-const HOST_PROTOCOL_VERSION = '1.0';
+let toolProtocol;
+try {
+  toolProtocol = require('../shared/tool-protocol');
+} catch {
+  toolProtocol = require('./shared/tool-protocol');
+}
+
+const {
+  PROTOCOL_VERSION,
+  TOOL_ID_RE,
+  ERROR_CODES,
+  isProtocolCompatible: isProtocolVersionCompatible,
+  canonicalPermission,
+  permissionSatisfied,
+  makeToolError,
+} = toolProtocol;
+
+const HOST_PROTOCOL_VERSION = PROTOCOL_VERSION;
 const DEFAULT_WIDTH = 1024;
 const DEFAULT_HEIGHT = 740;
 const MIN_WIDTH = 340;
 const MIN_HEIGHT = 420;
+
+function resolveToolPreloadPath(preloadPath) {
+  if (!preloadPath || typeof preloadPath !== 'string') return preloadPath;
+  const candidate = path.join(path.dirname(preloadPath), 'tool-host.js');
+  try {
+    if (path.basename(preloadPath) !== 'tool-host.js' && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  } catch { /* ignore */ }
+  return preloadPath;
+}
 
 function isValidToolUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return false;
@@ -19,21 +48,8 @@ function isValidToolUrl(rawUrl) {
   }
 }
 
-function parseProtocolVersion(raw) {
-  const parts = String(raw == null ? '' : raw)
-    .trim()
-    .split('.')
-    .map((p) => parseInt(p.trim(), 10))
-    .map((n) => (Number.isFinite(n) && n >= 0 ? n : 0));
-  return [parts[0] || 0, parts[1] || 0];
-}
-
 function isProtocolCompatible(minProtocolVersion) {
-  const raw = String(minProtocolVersion == null ? '' : minProtocolVersion).trim() || HOST_PROTOCOL_VERSION;
-  const [minMaj, minMin] = parseProtocolVersion(raw);
-  const [hostMaj, hostMin] = parseProtocolVersion(HOST_PROTOCOL_VERSION);
-  if (minMaj !== hostMaj) return minMaj < hostMaj;
-  return minMin <= hostMin;
+  return isProtocolVersionCompatible(minProtocolVersion, HOST_PROTOCOL_VERSION);
 }
 
 class ToolWindowManager {
@@ -56,7 +72,7 @@ class ToolWindowManager {
     getToolManifest,
     onBackgroundChanged
   } = {}) {
-    this.preloadPath = preloadPath;
+    this.preloadPath = resolveToolPreloadPath(preloadPath);
     this.htmlPath = htmlPath;
     this.devServerUrl = devServerUrl;
     this.getIconPathFn = typeof getIconPath === 'function' ? getIconPath : null;
@@ -245,7 +261,7 @@ class ToolWindowManager {
         o.opacity !== undefined ||
         o.bounds !== undefined;
       if (hasOverlayKeys && !allowOverlay) {
-        return { success: false, code: 'permission_denied', error: '缺少权限：window.overlay' };
+        return makeToolError(ERROR_CODES.permission_denied, '缺少权限：window.overlay');
       }
 
       if (o.alwaysOnTop !== undefined) {
@@ -413,8 +429,8 @@ class ToolWindowManager {
       ? manifest.grantedPermissions
       : permissions;
     const allowOverlay = grantedPermissions.some((p) => {
-      const k = String(p || '').trim().toLowerCase();
-      return k === 'window.overlay' || k === 'overlay' || k === 'window.float' || k === 'alwaysontop' || k === 'timer.float' || k === 'timerfloat';
+      const c = canonicalPermission(p);
+      return permissionSatisfied(c, 'window.overlay');
     });
 
     const isTransparent = !!(allowOverlay && winCfg.transparent);

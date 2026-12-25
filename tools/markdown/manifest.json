@@ -1,4 +1,7 @@
 {
+  "manifestVersion": 2,
+  "protocol": "^2.0",
+  "protocolVersion": 2,
   "id": "markdown",
   "name": "Markdown 编辑",
   "summary": "Markdown 编写预览、公式表情与导出 HTML / PNG",
@@ -10,11 +13,10 @@
   "entry": "index.html",
   "icon": "fas fa-file-lines",
   "minAppVersion": "4.0.0",
-  "protocolVersion": 1,
   "singleInstance": true,
   "background": false,
   "window": { "width": 1040, "height": 720, "minWidth": 320, "minHeight": 420 },
-  "permissions": ["files", "clipboard"],
+  "permissions": ["files.read", "files.write", "clipboard.read", "clipboard.write"],
   "network": { "enabled": false, "domains": [] },
   "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
   "actions": [

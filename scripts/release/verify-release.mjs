@@ -3,7 +3,7 @@
  * scripts/release/verify-release.mjs —— 发布后只读收尾校验与 GitHub Actions Step Summary 输出。
  *
  * 校验项（只读告警，不破坏已完成发布）：
- *   1. 站点工具商店目录 /api/tools/catalog 与本地 tools/*\/tool.json 版本核对；
+ *   1. 站点工具商店目录 /api/tools/catalog 与本地 tools/*\/manifest.json 版本核对；
  *   2. 官网 /api/downloads（带 30s 缓存等待窗口，并断言 windows/macos/linux/android
  *      各平台至少一条下载项）、/api/changelog、/api/status 在线检查；
  *   3. 写入 $GITHUB_STEP_SUMMARY（安装包大小汇总 + 校验状态）。
@@ -18,6 +18,12 @@ const REQUIRED_PLATFORMS = ['windows', 'macos', 'linux', 'android'];
 const VERSION = String(process.env.VERSION || '').replace(/^v/i, '');
 const DIST_DIR = process.env.DIST_DIR || 'dist';
 const SUMMARY_FILE = process.env.GITHUB_STEP_SUMMARY || '';
+const CACHE_WAIT_MS = (() => {
+  const raw = process.env.VERIFY_CACHE_WAIT_SEC;
+  if (raw === undefined || raw === '') return 35_000;
+  const sec = Number(raw);
+  return Number.isFinite(sec) && sec >= 0 ? Math.round(sec * 1000) : 35_000;
+})();
 
 const warn = (msg) => console.log(`::warning::[verify] ${String(msg).replace(/\r?\n/g, ' ')}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,7 +43,7 @@ async function checkToolsCatalog() {
   const local = {};
   if (existsSync('tools')) {
     for (const id of readdirSync('tools')) {
-      const file = join('tools', id, 'tool.json');
+      const file = join('tools', id, 'manifest.json');
       if (!existsSync(file)) continue;
       const meta = JSON.parse(readFileSync(file, 'utf8'));
       if (meta?.id) local[meta.id] = String(meta.version || '');
@@ -89,8 +95,12 @@ async function checkSiteDownloads() {
         dlText = `version=${remoteVer || '?'}, items=${items.length}, ${coverage}`;
         if (remoteVer === VERSION && items.length > 0) break;
         if (attempt === 1) {
-          console.log(`[verify] 官网下载区缓存中（${dlText}），等待 35s 缓存过期后复检…`);
-          await sleep(35_000);
+          if (CACHE_WAIT_MS <= 0) {
+            warn(`官网 /api/downloads 暂显示 ${dlText}（期望 ${VERSION}，已跳过缓存等待）`);
+            break;
+          }
+          console.log(`[verify] 官网下载区缓存中（${dlText}），等待 ${Math.round(CACHE_WAIT_MS / 1000)}s 缓存过期后复检…`);
+          await sleep(CACHE_WAIT_MS);
           continue;
         }
         warn(`官网 /api/downloads 仍显示 ${dlText}（期望 ${VERSION}）`);

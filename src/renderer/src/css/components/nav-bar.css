@@ -35,7 +35,7 @@
   height: var(--control-h-lg);
   margin-bottom: var(--space-2);
   border-radius: var(--radius-xl);
-  cursor: pointer;
+  cursor: default;
   transition:
     transform var(--motion-dur-base) var(--motion-ease-spring),
     opacity var(--motion-dur-fast) var(--motion-ease-standard);

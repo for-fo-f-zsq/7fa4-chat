@@ -33,6 +33,8 @@
   color: var(--fg);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .update-status-text {
@@ -43,6 +45,8 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
   transition: color var(--motion-dur-base) var(--motion-ease-standard);
 }
 
@@ -133,4 +137,5 @@
   margin-top: 2px;
   padding-right: var(--space-1);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }

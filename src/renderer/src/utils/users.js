@@ -1,10 +1,15 @@
 // 用户信息库、年级颜色体系、展示名与 ranklist 慢速同步
-import { reactive } from 'vue'
+import { markRaw, shallowReactive } from 'vue'
 import { store } from '../store.js'
 import { engineRanklist } from '../engine/bridge.js'
 
-export const usersJson = reactive({})
+// usersJson 是包含数千名用户的静态/整条替换映射表，仅需根级键响应性，避免对每条 15 字段对象套深 Proxy。
+export const usersJson = shallowReactive({})
 export const ranklistOrder = [] // 按 ranklist 顺序存储 uid
+
+function toRawEntry(entry) {
+  return entry && typeof entry === 'object' ? markRaw(entry) : entry
+}
 
 export async function loadUsersDb() {
   try {
@@ -16,7 +21,9 @@ export async function loadUsersDb() {
     }
     const obj = r.data
     for (const k of Object.keys(usersJson)) delete usersJson[k]
-    Object.assign(usersJson, obj)
+    if (obj && typeof obj === 'object') {
+      for (const k of Object.keys(obj)) usersJson[k] = toRawEntry(obj[k])
+    }
     return true
   } catch (e) {
     console.error('[users-db] 加载失败:', e)
@@ -33,7 +40,9 @@ export function applyUsersSnapshot(snapshot) {
     if (!store.users || typeof store.users !== 'object') store.users = {}
     Object.assign(store.users, users)
   }
-  if (names && typeof names === 'object') Object.assign(usersJson, names)
+  if (names && typeof names === 'object') {
+    for (const k of Object.keys(names)) usersJson[k] = toRawEntry(names[k])
+  }
   if (Array.isArray(order)) {
     ranklistOrder.length = 0
     ranklistOrder.push(...order)

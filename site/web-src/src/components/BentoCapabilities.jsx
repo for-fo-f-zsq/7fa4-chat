@@ -29,7 +29,7 @@ const PLUGIN_ROWS = [
   { name: '图论编辑器', tag: 'tree_mwis · dag_lp', dot: 'bg-blue-400', stat: 'dag_lp = 13' },
   { name: 'Markdown 编辑器', tag: '大纲 · 长图导出', dot: 'bg-cyan-400', stat: 'Ctrl+F 就绪' },
   { name: '图片标注与马赛克', tag: '编辑后直接发送', dot: 'bg-violet-400', stat: 'O(1) 采样' },
-  { name: '科学计算器 & 计时器', tag: 'BigInt · 四宫格', dot: 'bg-emerald-400', stat: '精确分数' }
+  { name: '科学计算器 & GeoGebra', tag: 'BigInt · 函数绘图', dot: 'bg-emerald-400', stat: '精确分数' }
 ];
 
 const STREAM_FILES = [
@@ -215,9 +215,9 @@ export default function BentoCapabilities({ reducedMotion }) {
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="text-xl font-semibold text-[var(--ink-primary)] mb-2">六大离线工具箱，按需即取</h3>
+                <h3 className="text-xl font-semibold text-[var(--ink-primary)] mb-2">Tool Protocol v2 离线工具生态</h3>
                 <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-                  独立静态包逐文件 SHA-256 校验，断网照常使用；图片编辑完成后直接回传聊天输入框。
+                  单一 <code className="font-mono text-xs px-1 py-0.5 rounded bg-white/8 light:bg-slate-200/70">manifest.json</code> 与独立隔离源，逐文件 SHA-256 校验，断网照常运行；支持一键安装、更新与权限声明。
                 </p>
               </div>
               <PauseControl paused={paused.tools} onToggle={() => togglePause('tools')} />
@@ -297,9 +297,9 @@ export default function BentoCapabilities({ reducedMotion }) {
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="text-xl font-semibold text-[var(--ink-primary)] mb-2">拖拽互传与本地优先存储</h3>
+                <h3 className="text-xl font-semibold text-[var(--ink-primary)] mb-2">波形语音消息与本地优先存储</h3>
                 <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-                  课件、代码与长图直接拖拽转发；SQLite WAL 本地持久化，1280px 智能压缩确保稳定送达。
+                  按住录音实时采样波形、上滑取消，气泡内支持拖拽进度与倍速回放；文件拖拽互传与按后端隔离的 SQLite WAL 存储。
                 </p>
               </div>
               <PauseControl paused={paused.files} onToggle={() => togglePause('files')} />
@@ -328,14 +328,22 @@ export default function BentoCapabilities({ reducedMotion }) {
 
               <div className="rounded-xl border border-[var(--border-strong)] bg-[#0e121e]/95 light:bg-white p-3.5">
                 <div className="flex items-center gap-2 text-xs text-[var(--ink-primary)] mb-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="font-medium">SQLite WAL · 本地加密缓存</span>
-                  <code className="ml-auto font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-100 text-[var(--ink-muted)]">sync=FULL</code>
+                  <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                  <span className="font-medium">语音消息 · 实时波形与拖拽进度</span>
+                  <code className="ml-auto font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 light:text-cyan-700">1.0× / 1.5×</code>
+                </div>
+                <div className="flex items-center gap-1 h-5 mb-2.5 px-1" aria-hidden="true">
+                  {[28, 45, 72, 54, 88, 64, 40, 76, 95, 62, 48, 82, 58, 36, 68, 90, 52, 42, 70, 48, 30, 56, 38, 24].map((h, i) => (
+                    <span
+                      key={i}
+                      style={{ height: `${h}%` }}
+                      className={`flex-1 rounded-full ${i < 11 ? 'bg-cyan-400/90' : 'bg-white/20 light:bg-slate-300'}`}
+                    />
+                  ))}
                 </div>
                 <div className="grid gap-1 font-mono text-[11px]">
-                  <div className="text-emerald-400 light:text-emerald-700">+ 凭据本地加密 · 支持导出备份与导入恢复</div>
-                  <div className="text-emerald-400 light:text-emerald-700">+ 气泡拖到会话列表即转发 · 拖到输入区编辑</div>
-                  <div className="text-[var(--ink-muted)]">~ 自动缩边至 1280px · 避免长文或大图拒收</div>
+                  <div className="text-emerald-400 light:text-emerald-700">+ 上滑取消录音 · 远端语音内存缓存离线回放</div>
+                  <div className="text-[var(--ink-muted)]">~ SQLite WAL 按 serverId 隔离 · 支持导出备份</div>
                 </div>
               </div>
             </div>
@@ -349,9 +357,9 @@ export default function BentoCapabilities({ reducedMotion }) {
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="text-xl font-semibold text-[var(--ink-primary)] mb-2">72h 可用率监控与玻璃态通知</h3>
+                <h3 className="text-xl font-semibold text-[var(--ink-primary)] mb-2">72h 可用率监控与原生桌面体验</h3>
                 <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-                  分时段记录在线延迟与故障计数；桌面端支持四角玻璃态通知卡片、定时免打扰与仅提醒 @我。
+                  分时段记录在线延迟与故障计数；回归原生标题栏交互，支持四角玻璃态通知、12 个上课免打扰时段与仅提醒 @我。
                 </p>
               </div>
               <PauseControl paused={paused.telemetry} onToggle={() => togglePause('telemetry')} />

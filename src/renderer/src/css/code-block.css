@@ -74,6 +74,7 @@
   box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
+  cursor: default;
 }
 
 .luogu-code-block-wrapper .luogu-code-lang {
@@ -116,7 +117,9 @@
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
   opacity: 0.55;
   transition: opacity var(--motion-dur-fast) var(--motion-ease-standard),
     color var(--motion-dur-fast) var(--motion-ease-standard),
@@ -125,10 +128,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.luogu-code-block-wrapper .luogu-code-copy-btn:hover {
-  opacity: 1;
-  color: var(--text-primary);
-  background-color: color-mix(in srgb, var(--text-primary) 8%, transparent);
+@media (hover: hover) {
+  .luogu-code-block-wrapper .luogu-code-copy-btn:hover {
+    opacity: 1;
+    color: var(--text-primary);
+    background-color: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  }
 }
 
 .luogu-code-block-wrapper .luogu-code-copy-btn:active {
@@ -202,6 +207,8 @@ body.web .luogu-code-block-wrapper .luogu-code-copy-btn {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
   -webkit-overflow-scrolling: touch;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* 内层 code 只负责「撑到最长行」并接管滚动，自身不画任何底色/内边距。
@@ -225,6 +232,8 @@ body.web .luogu-code-block-wrapper .luogu-code-copy-btn {
   word-break: normal;
   overflow-wrap: normal;
   box-sizing: border-box;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ---- 行 / 行号 / 高亮行 ---- */

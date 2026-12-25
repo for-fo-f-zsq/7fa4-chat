@@ -30,12 +30,12 @@ import {
 console.log('--- 开始 Graph Editor 单元测试 ---')
 
 // 1. 验证版本号
-console.log('1. 验证 tool.json 版本号...')
-const toolJsonPath = path.resolve('tools/graph_editor/tool.json')
-const toolJson = JSON.parse(fs.readFileSync(toolJsonPath, 'utf-8'))
+console.log('1. 验证 manifest.json 版本号...')
+const manifestPath = path.resolve('tools/graph_editor/manifest.json')
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
 // 只校验格式，不钉死具体版本：钉死会让每次发版都必须改测试，反而掩盖真正的回归
-assert.match(toolJson.version, /^\d+\.\d+\.\d+$/, 'tool.json 版本号应为 x.y.z')
-console.log(`✓ tool.json 版本号格式正确（当前 ${toolJson.version}）`)
+assert.match(manifest.version, /^\d+\.\d+\.\d+$/, 'manifest.json 版本号应为 x.y.z')
+console.log(`✓ manifest.json 版本号格式正确（当前 ${manifest.version}）`)
 
 // 2. 验证工具模式与提示
 console.log('2. 验证模式工具与提示文案...')

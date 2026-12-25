@@ -37,6 +37,8 @@
   line-height: var(--leading-snug);
   margin-bottom: var(--space-3);
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .poll-opts {
@@ -63,7 +65,7 @@
 }
 
 .poll-opt--clickable {
-  cursor: pointer;
+  cursor: default;
 }
 
 @media (hover: hover) {
@@ -151,6 +153,8 @@
   flex: 1;
   min-width: 0;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .poll-opt-meta {
@@ -198,6 +202,8 @@
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .poll-invalid i {

@@ -15,14 +15,16 @@
 // 本模块不做顶层副作用（不建连接、不读 storage），只在被显式调用时读取 window，
 // 方便 web 构建与单测环境安全 import。
 import { recordRpc } from './diagnostics.js'
+import { getHostCapabilities } from '../platform/capabilities.js'
 
-/** 引擎推送的全部事件通道（与主进程 src/main/engine/events.js 的 EVENT_NAMES 一致）。 */
+/** 引擎推送的全部事件通道（与主进程 src/main/engine/constants.js 的 EVENT_NAMES 一致）。 */
 export const ENGINE_EVENT_NAMES = [
   'oj-status',
   'oj-info',
   'oj-chats',
   'oj-initial-done',
   'oj-token',
+  'oj-times',
   'oj-notices',
   'oj-notice-updated',
   'oj-relogin',
@@ -411,8 +413,8 @@ export function collectLocalStorageData() {
 
 /** 持久化键导出：收集 localStorage 并通过 `{ data }` 写入 `<data_dir>/webstore.json`。 */
 export function engineWebstoreExport() {
-  // 仅网页版需要把 localStorage 导出给浏览器后端持久化；Electron 主进程引擎没有该 RPC。
-  if (window.__7FA4_ELECTRON__ === true) return Promise.resolve(null)
+  // 按宿主能力门控：仅支持 webstoreExport 的宿主（纯网页版）需要导出 localStorage。
+  if (!getHostCapabilities().webstoreExport) return Promise.resolve(null)
   if (!isEngineMode()) return Promise.resolve(null)
   const data = collectLocalStorageData()
   if (Object.keys(data).length === 0) return Promise.resolve(null)

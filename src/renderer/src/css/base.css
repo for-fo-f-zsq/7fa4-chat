@@ -11,7 +11,13 @@
 
 /* ---------- 1. reset（全部包在 :where() 内保持 0 特异性，永不压过任何组件类） ---------- */
 :where(*), :where(*)::before, :where(*)::after { margin: 0; padding: 0; box-sizing: border-box; }
-:where(html, body) { height: 100%; }
+:where(html, body) {
+    height: 100%;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
 :where(body) {
     font-family: var(--font-sans);
     font-size: var(--text-base);
@@ -20,6 +26,8 @@
     background-color: var(--surface-0);
     background-image: var(--gradient-panel);
     background-attachment: fixed;
+    caret-color: var(--brand);
+    accent-color: var(--brand);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -52,11 +60,19 @@
 :where(small) { font-size: var(--text-sm); color: var(--fg-muted); }
 :where(code, pre, kbd, samp) { font-family: var(--font-mono); font-size: 0.92em; }
 :where(button, input, textarea, select) { font: inherit; color: inherit; }
-:where(button) { background: none; border: 0; padding: 0; cursor: pointer; }
+:where(button) { background: none; border: 0; padding: 0; cursor: default; }
+:where(input, textarea, [contenteditable='true'], [contenteditable=''], pre, code) {
+    user-select: text;
+    -webkit-user-select: text;
+}
 :where(img, svg, video, canvas) { display: block; max-width: 100%; }
+:where(img:not([draggable='true']), a:not([draggable='true'])) { -webkit-user-drag: none; }
 :where(ul, ol) { list-style: none; }
 :where(a) { color: var(--fg-link); text-decoration: none; }
-:where(a:hover) { color: var(--brand-hover); }
+:where(a[href]) { cursor: pointer; }
+@media (hover: hover) {
+    :where(a:hover) { color: var(--brand-hover); }
+}
 :where([hidden]) { display: none; }
 ::selection { background: var(--brand-soft); color: var(--fg); }
 
@@ -82,9 +98,8 @@
 :where(*)::-webkit-scrollbar-corner { background: transparent; }
 
 /* ---------- 6. 平台（Web / Capacitor Android） ---------- */
-body.web { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
-body.web :is(input, textarea, [contenteditable='true']) { user-select: text; -webkit-user-select: text; }
 /* web/移动端不显示桌面窗口标题栏（P1：迁移期曾丢失，导致所有页面整体下移 32px） */
+/* 注：user-select: none / touch-action: manipulation 已上移至 :where(html, body) */
 body.web .title-bar { display: none; }
 
 /* ---------- 7. 第三方/内容白名单 ---------- */

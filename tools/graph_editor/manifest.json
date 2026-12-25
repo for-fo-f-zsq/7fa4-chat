@@ -1,4 +1,7 @@
 {
+  "manifestVersion": 2,
+  "protocol": "^2.0",
+  "protocolVersion": 2,
   "id": "graph_editor",
   "name": "Graph Editor",
   "summary": "交互式图论编辑器：图算法高亮与 PNG 导出",
@@ -10,7 +13,6 @@
   "entry": "index.html",
   "icon": "fas fa-diagram-project",
   "minAppVersion": "4.0.0",
-  "protocolVersion": 1,
   "singleInstance": true,
   "background": false,
   "window": { "width": 1000, "height": 700, "minWidth": 320, "minHeight": 420 },

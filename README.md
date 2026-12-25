@@ -1,179 +1,153 @@
 <p align="center"><img src="site/public/assets/icon.png" width="96" alt="7FA4 Chat"></p>
 
-# 7FA4 Chat
+<h1 align="center">7FA4 Chat</h1>
 
-面向 7FA4 OJ 社区的跨平台聊天客户端：桌面端（Windows / Linux / macOS）、Android 端与纯浏览器网页版共用同一套 Vue 3 前端与消息引擎协议。
+<p align="center">
+  <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+</p>
 
-当前主线版本为 **5.1.0**，桌面壳为 **Electron**，消息引擎运行在**主进程 JS** 中（`src/main/engine/`），渲染层通过 `window.api.engine` 桥与引擎通信。
+<p align="center">
+  面向 7FA4 OJ 社区与自建后端的跨平台聊天客户端（Electron 桌面端 · Web PWA · Android Capacitor · 自托管服务端）
+</p>
 
-[下载安装包](https://github.com/for-fo-f-zsq/7fa4-chat/releases) · [GitHub 仓库](https://github.com/for-fo-f-zsq/7fa4-chat) · [GitLab 项目（886）](https://jx.7fa4.cn:9080/projects/886) · [更新日志](CHANGELOG) · [接口文档](https://jx.7fa4.cn:8888/article/134)
+<p align="center">
+  <a href="https://github.com/for-fo-f-zsq/7fa4-chat/releases">下载安装包</a> ·
+  <a href="https://github.com/for-fo-f-zsq/7fa4-chat">GitHub 仓库</a> ·
+  <a href="https://github.com/for-fo-f-zsq/7fa4-chat/tree/server">自建后端（server 分支）</a> ·
+  <a href="CHANGELOG">更新日志</a> ·
+  <a href="docs/README.md">文档索引</a> ·
+  <a href="https://jx.7fa4.cn:8888/article/134">接口文档</a>
+</p>
 
 ---
 
 ## 简介
 
-7FA4 Chat 基于 [7FA4 Chat API](https://jx.7fa4.cn:8888/article/134) 构建，提供即时消息、文件与图片收发、Markdown、站点通知、OJ 题库工具等能力：
+7FA4 Chat 当前主线版本为 **5.1.0**（`main` 分支），由 Vue 3 前端与统一的消息引擎契约驱动，同时支持以下形态：
 
-- **桌面端**：Electron 原生窗口、托盘常驻、系统通知、SQLite 本地消息库、自动更新；
-- **Android 端**：Capacitor 原生壳，复用同一份渲染层产物；
-- **网页端**：纯浏览器 SPA，无需安装，轻量首屏，绑定 OJ 登录状态；
-- **工具平台**：工具以独立静态包发布，可单独构建与更新，并支持第三方按公开协议开发。
+- **桌面端（Windows / Linux / macOS）**：Electron 41 原生壳、托盘常驻、系统通知、SQLite 本地加密库、V8 字节码构建与自动更新；
+- **网页版（Web PWA）**：独立构建的轻客户端 SPA，支持安装为 PWA 独立窗口，兼容官方 OJ Cookie 与自建后端应用内登录；
+- **Android 端**：Capacitor 7 原生壳 + 独立单入口构建（`out/android`），接入原生存储、通知、浏览器与分享能力；
+- **自建后端**：位于独立 [`server`](https://github.com/for-fo-f-zsq/7fa4-chat/tree/server) 分支的零依赖 Node.js 22+ + SQLite 后端，同一客户端安装包即可切换连接官方镜像或自建实例。
 
-## 核心特性
+## 核心亮点
 
-### 5.1.0 主要变化
+- **统一能力注册表与模块化引擎**：`src/renderer/src/platform/capabilities.js` 作为单一事实来源合并宿主能力与服务端协商 `caps`；浏览器/移动端引擎拆分出 `engine/core` 与 `engine/web`，支持 `web-lite`（轻客户端基线同步）与 `android-full`（全量首爬 + 持久化基线）双策略；Android 端接入 Capacitor 原生插件与独立单入口构建（`config/vite.android.config.mjs` → `out/android`）。
+- **跨平台语音升级**：录制侧采用状态机（`useVoiceRecorder.js`），支持实时波形采样、上传 / 内联（`files` / `inline`）双传输模式与按 `limit.length_limit` 动态预算时长；交互侧采用 `pointerId` 手势跟踪与上滑取消（`useVoiceGesture.js`）；播放侧为全局单例（`useVoicePlayer.js`），支持拖拽进度（`seek`）、倍速播放、自动连播未听语音（`autoNext`）与 LRU Blob 缓存。
+- **Tool Protocol v2 工具平台**：统一采用单一 `manifest.json` v2 清单（移除旧版重复清单），独立工具宿主窗口使用最小化隔离预加载脚本（`src/preload/tool-host.js`），通信层升级至 RPC v2（结构化错误码、`AbortSignal` 取消、`Transferable` 零拷贝传输），并提供统一 `window.tool7fa4` SDK（`tools/shared/sdk.js`）。
+- **自建开源后端（[`server`](https://github.com/for-fo-f-zsq/7fa4-chat/tree/server) 分支）**：零外部运行时依赖（Node.js `>=22.5.0` + `node:sqlite`），支持 Docker Compose / systemd / Caddy / Nginx 部署，提供 HTTP `Range`/`206` 媒体流式下载、Tool Protocol v2 ZIP 校验商店、内置管理后台（`/admin`）、健康检查与 MIT 开源许可。
+- **原生应用质感打磨**：界面外壳默认禁用文本选择（`user-select: none`）并为输入框/代码块/可编辑区保留选择白名单；默认箭头光标、精细的 `hover` / `active` / `focus-visible` 状态、全局 `overscroll-behavior: none` 防回弹，以及仅在可编辑控件/链接/已选文本处放行的全局右键菜单拦截（`src/renderer/src/main.js`）。
+- **多后端严格隔离**：支持在登录页或设置中切换「API 网址」，数据库、附件缓存、工具数据与加密凭据按 `serverId` 独立分区；支持应用内修改个人资料、12 个上课免打扰时段、主题系统（雾蓝 / 暖沙 / 鼠尾草 / 暗夜 / 石墨 / 高对比）、KaTeX 公式与代码高亮。
 
-- **系统与界面**：桌面端回归 Electron 原生标题栏与主进程 JS 消息引擎（`src/main/engine/`）；设置面板新增独立「后端与服务」一级分类，分类跳转优化至 `220ms`，窄屏自动切换抽屉栏。
-- **多后端与账号**：支持官方镜像与自建后端同包切换，展示 `caps` 扩展能力与限流；数据库、附件缓存、工具包、工具草稿与加密凭据按 `serverId` 严格隔离，切服自动登录；新增应用内修改个人资料（兼容 OJ 与自建后端 `POST /user/:id/edit`）。
-- **消息与体验**：新增右键扣 QQ 表情、语音 / 纯文本 / Markdown 三态输入栏与语音上拉取消；图片预览支持全屏与左翻加载；收到的文件支持点击下载直开与首次拖出等待缓存。
-- **存储与安全**：存储分布图新增「附件与图片缓存」与「其他后端数据」独立展示，彻底修复工具草稿清理；加固消息媒体公网白名单与文件 URL / 私网 SSRF 防护。
-- **工具与通知**：内置 12 个上课免打扰时段与解除自动补弹；工具商店支持一键下载/更新，重设计计算器、图片、Markdown 与 Graph Editor（`minWidth` 放宽至 `320`）。
-
-### 聊天与消息
-
-- Markdown 消息、图片、文件、表情与自定义表情（QQ 表情）发送与渲染；
-- 消息日期分组、搜索与关键词高亮、图片预览（左右切换与快捷键）、消息滚动定位；
-- 会话列表排序、草稿与免打扰偏好、未读计数、断线重连与连接状态可视化（最近 24 小时可用率、延迟与故障明细）；
-- 站点强制通知：桌面端以独立置顶窗口展示，网页与安卓回退右下角浮层，支持「确认 / 已读 / 查看页面」。
-
-### 客户端能力
-
-- 多标签页式导航、主题系统（雾蓝 / 暖沙 / 鼠尾草 / 暗夜 / 石墨 / 高对比）、KaTeX 数学公式、代码高亮；
-- 桌面端：系统通知、托盘、开机自启、最小化到托盘、窗口状态记忆、文件拖出保存、导出 Markdown / 导出图片；
-- 本地数据：SQLite（WAL）持久化消息与偏好，敏感字段 AES-256-GCM 加密，支持备份导出与恢复；
-- 自动更新：`electron-updater` + GitLab 包（`latest/`），检查更新、下载进度与退出安装全流程在应用内完成。
-
-### 自建后端（多后端）
-
-- 登录页与设置里可切换「API 网址」，同一个安装包既能连官方 OJ，也能连自己部署的后端，不需要改代码或重新打包；
-- 后端只需实现 OJ 的接口子集（登录、`/chat/info`、`/chat/chat`、`/chat/users`、`/chat/group`、`/notices`、`/api/files`）；`/chat/info` 的 `caps` 与 `limit` 决定文件上传、用户列表、消息与文件大小上限等差异化能力；
-- 数据按后端分区：每个后端独立的 `data-<serverId>.db` 与 `files-cache/<serverId>/`，登录 cookie 按 host 隔离，切换后端等于换一套账号与数据；
-- 附件消息可以是「只有 url」的引用（不再内嵌 base64），客户端用当前登录态下载、预览、另存与拖出。
-
-### 工具
+### 内置工具
 
 | 工具 | 说明 |
 | --- | --- |
 | 计算器 | 科学计算器：表达式求值、阶乘、快速幂、对数、组合排列、gcd/lcm、质因数分解、模逆元 |
 | 图论编辑器 | 交互式图编辑器：点击建点、拖拽连边、力导向布局，连通分量 / 桥 / MST / 二分图高亮 |
-| 图片编辑 | 画笔 / 橡皮 / 直线 / 箭头 / 矩形 / 椭圆 / 马赛克 / 文字，画布调整、旋转翻转、撤销重做、保存导出 |
-| Markdown | Markdown 编写与预览：打开文件、新建、保存到文件、导出为图片 |
-| 数学 | GeoGebra 图形计算器：官方 calculator.html 全屏嵌入，支持函数绘图与交互式几何 |
+| 图片编辑 | 画笔 / 橡皮 / 直线 / 箭头 / 矩形 / 椭圆 / 马赛克 / 文字，画布调整、旋转翻转、撤销重做、导出 |
+| Markdown | Markdown 编写与预览：打开/新建/保存文件、导出为图片 |
+| 数学 | GeoGebra 图形计算器：离线嵌入，支持函数绘图与交互式几何 |
 
-工具自身不含 Node.js / 原生代码，运行于独立窗口与独立隔离源（`tool://<id>/…`），跨边界能力全部经桥接协议 RPC。
+工具不含 Node.js 或原生代码，运行于独立沙箱窗口与隔离源（`tool://<id>/…`），详见 [工具开发协议 v2](docs/tools/工具开发协议.md)。
 
-## 技术栈
+## 仓库分支
 
-| 层次 | 选型 |
+| 分支 | 说明 |
 | --- | --- |
-| 桌面壳 | Electron 41（`electron-vite` 构建，`electron-builder` 打包，`bytenode` 隐藏主进程源码） |
-| 前端 | Vue 3 + Vite、TailwindCSS、KaTeX、Prism |
-| 主进程 | Node.js（CommonJS）、`express` + `http-proxy-middleware`（本地回环服务与 OJ 代理）、`node:sqlite` |
-| 数据 | SQLite（WAL） + AES-256-GCM；密码用 `safeStorage`（Windows DPAPI / macOS Keychain / Linux keyring） |
-| 更新 | `electron-updater`（generic feed → GitLab 项目 886 的 `latest/`） |
-| 移动端 | Capacitor 7（Android，复用 `out/renderer` 产物） |
-| 官网 / 商店 | Node 服务 + 静态站点（`site/`），工具商店 API 提供 catalog / 详情 / zip 下载（`site/tools-store.js`） |
+| `main` | 当前主线（5.1.0）：Electron 桌面端、Web PWA、Android Capacitor、工具平台与官网 |
+| [`server`](https://github.com/for-fo-f-zsq/7fa4-chat/tree/server) | 自托管开源后端：零依赖 Node.js 22+ + SQLite、管理后台、Tool v2 商店（MIT） |
+| `tauri` | 历史 Tauri + Rust 版本归档（5.0.0），仅作参考 |
 
 ## 仓库结构
 
 ```text
 7fa4-chat/
 ├─ src/
-│  ├─ main/                  # Electron 主进程
-│  │  ├─ index.js            # 入口：窗口/托盘/本地服务/代理/IPC/更新/工具安装
-│  │  ├─ engine/             # 主进程 JS 消息引擎（11 个 CommonJS 模块）
-│  │  ├─ storage.js          # SQLite 用户数据（会话/消息/偏好/kv，AES-256-GCM）
-│  │  ├─ tool-windows.js     # 独立工具窗口宿主
-│  │  └─ loader.js           # 打包入口（bytenode 加载 index.jsc）
-│  ├─ preload/               # contextBridge 暴露 window.api / window.api.engine
-│  └─ renderer/              # Vue 3 前端（src/renderer/src/）
-│     ├─ index.html          # 主窗口入口
-│     ├─ tool-window.html    # 独立工具窗入口
-│     └─ site-notice.html    # 站点通知窗入口
-├─ tools/                    # 5 个独立工具工程 + shared/（桥接库、UI、工具链）
-├─ site/                     # 官网、工具商店、反馈与网页版托管
-├─ android/                  # Capacitor Android 原生工程
-├─ config/                   # electron-vite / tools / web / site 构建配置
-├─ scripts/                  # desktop / web / android / tools / release / data 脚本
-├─ tests/                    # 单元与联调测试（engine、site、unit）
-├─ resources/                # 桌面图标、KaTeX 运行期资源
-├─ deploy/                   # 服务器自动部署（systemd + 拉取脚本）
-├─ docs/                     # 架构、开发指南、工具协议
-├─ CHANGELOG                 # 版本更新日志（发布流程强校验）
-├─ capacitor.config.json     # Android 壳配置
-└─ package.json
+│  ├─ main/                     # Electron 主进程
+│  │  ├─ app/                   # 应用模块（代理服务/安全/设置/更新/文件拖拽/引擎桥/通知窗）
+│  │  ├─ engine/                # 主进程 JS 消息引擎（14 个 CommonJS 模块）
+│  │  ├─ lib/                   # 基础库（原子写盘/MIME/网络防护/ZIP）
+│  │  ├─ tools/                 # 工具平台服务端模块（CSP/KV 存储/商店/投稿/系统能力）
+│  │  ├─ storage.js             # SQLite（WAL）+ AES-256-GCM 本地存储
+│  │  ├─ tool-platform.js       # 工具平台 v2 调度
+│  │  ├─ tool-windows.js        # 独立工具窗口宿主
+│  │  ├─ server-profile.js      # 多后端 serverId 分区
+│  │  ├─ index.js               # 主进程入口
+│  │  └─ loader.js              # 打包入口（bytenode 加载 index.jsc）
+│  ├─ preload/                  # index.js / site-notice.js / tool-host.js（最小化工具宿主桥）
+│  ├─ shared/                   # 跨进程共享协议常量（tool-protocol.js）
+│  └─ renderer/src/             # Vue 3 前端
+│     ├─ platform/              # 运行时画像与统一能力注册表（electron / web / android）
+│     ├─ engine/                # 引擎桥与核心（bridge/apply/web-engine、core/、web/）
+│     ├─ tools/                 # 渲染层工具桥接宿主（协议/权限/主题/处理器）
+│     ├─ composables/           # 组合式逻辑（含语音录制/手势/播放状态机、轮询、设置、工具）
+│     ├─ components/            # UI 组件（聊天/弹窗/面板/设置子模块/工具宿主）
+│     └─ css/                   # 设计令牌、主题、底座与组件样式
+├─ tools/                       # 5 个独立工具工程（单一 manifest.json v2）
+│  └─ shared/bridge/            # RPC v2 客户端、错误模型与统一 SDK（sdk.js）
+├─ site/                        # 官网、工具商店、反馈与网页版托管
+│  ├─ lib/                      # 站点基础库（存储/HTTP/路径守卫/SemVer/ZIP）
+│  ├─ tools/                    # 工具商店公开与管理处理器
+│  └─ web-src/                  # 官网前端源码
+├─ android/                     # Capacitor 7 Android 原生工程
+├─ config/                      # electron / tools / web / android / site Vite 配置
+├─ scripts/                     # desktop / web / android / tools / release / data 脚本
+├─ tests/                       # engine / unit / web / site 测试与 run-all.mjs 入口
+├─ deploy/                      # 服务端自动部署配置
+└─ docs/                        # 架构、开发指南与工具协议 v2 文档
 ```
 
 ## 快速开始
 
 ### 环境要求
 
-- Node.js **22+**（`node:sqlite` / `DatabaseSync` 依赖，CI 使用 Node 22）
-- 首次安装需要能下载 Electron 二进制；离线环境可用镜像
-- Windows / Linux / macOS 均可开发，打包产物按平台区分
+- **Node.js 22+**（主进程与自建后端依赖 `node:sqlite`）
+- 统一使用 `npm ci` 全量安装依赖（`devDependencies` 包含前端、Vite 与 Capacitor 依赖；`electron-builder` 仅收集运行期 `dependencies`）
+- Android 打包需要 Android SDK、Gradle 与 JDK
 
-### 安装依赖
+### 安装与开发
 
 ```bash
 npm ci
-```
 
-> 依赖必须全量安装：`package.json` 只声明主进程运行期依赖（`electron-updater` / `express` / `http-proxy-middleware` / `bytenode`），前端与构建依赖全部在 `devDependencies`，由 Vite 打包；electron-builder 也只收集 `dependencies`，避免把整个依赖树塞进安装包。
-
-### 开发
-
-```bash
-npm run dev            # 启动桌面端（electron-vite dev）
-npm run dev:web        # 启动网页版（纯浏览器 SPA）
+npm run dev            # 启动 Electron 桌面端（主进程 express + Vite 127.0.0.1:5173）
+npm run dev:web        # 启动网页版 SPA 开发服务器
 npm run site:dev       # 启动官网 / 工具商店本地服务
 ```
-
-`npm run dev` 会启动主进程本地服务（`127.0.0.1` 上动态端口）与 Vite（`127.0.0.1:5173`）；渲染层的相对 API 请求由 Vite 插件转发到主进程 express。主进程把端口写入系统临时目录的 `7fa4-chat-dev-port` 握手文件，Vite 插件按该文件动态代理。
 
 ### 构建
 
 ```bash
-npm run build                # 桌面端构建：主进程/预加载/渲染层 + KaTeX 同步 + 主进程 V8 字节码
-npm run pack                 # 构建并打出免安装目录（electron-builder --dir）
-npm run dist                 # 构建并打出安装包（Windows NSIS/zip、Linux AppImage/deb、macOS dmg/zip）
-npm run build:tools          # 构建全部工具到 dist-tools/（含 tools.json 清单与 sha256）
-npm run tools:local          # 构建工具并安装到本机 userData，便于开发调试
-npm run build:web            # 构建网页版到 out/web/
-npm run build:web:site       # 构建网页版并同步到 site/public/web/
-npm run build:android:assets # 构建 Android 使用的渲染层产物（out/renderer）
-npm run sync:android         # 构建产物并通过 Capacitor 同步到 android/ 工程
-npm run build:android        # 构建 Android APK（需要 Android SDK / Gradle）
+npm run build                  # 桌面端完整构建（含 KaTeX 同步、字体裁剪与 V8 字节码）
+npm run pack                   # 构建并生成免安装目录（electron-builder --dir）
+npm run dist                   # 构建并生成安装包（Win NSIS/zip · Linux AppImage/deb · macOS dmg/zip）
+npm run build:web              # 构建 Web PWA 到 out/web/
+npm run build:web:site         # 构建 Web PWA 并同步到 site/public/web/
+npm run build:android:assets   # 独立单入口构建 Android 前端产物到 out/android/
+npm run sync:android           # 构建产物并执行 npx cap sync android
+npm run build:android          # 构建 Android APK
+npm run build:tools            # 构建全部工具与商店 zip（dist-tools/packages/）
+npm run tools:local            # 构建工具并安装到本机 userData 便于调试
+npm run site:build             # 构建官网静态站点
 ```
 
 ### 测试
 
 ```bash
-npm test               # 全量：SFC 绑定/选择器检查 + Markdown/存储/滚动/通知/发布脚本/工具单测
+node tests/run-all.mjs         # 运行全部测试（等效 npm test：engine / unit / tools / web）
+node tests/run-all.mjs --list  # 仅列出测试清单
+npm run site:test              # 官网与工具商店本地联调检查
 ```
-
-## 发布流程
-
-1. 更新 `package.json` 的 `version`，在 `CHANGELOG` 顶部补充对应版本段落；
-2. 推送形如 `v5.1.0` 的 tag（或手动触发 `Build & Release` 工作流）；
-3. CI 依次执行：版本与 CHANGELOG 前置校验 → `npm test` → 三平台打包（Windows x64/arm64、Linux、macOS）→ 发布；
-4. 产物发布到 **GitHub Releases**（保留全部历史版本）与 **GitLab 项目 886** 的 `latest/` Generic Package（客户端自动更新读取此处，只保留最新一版）；
-5. 工具包由开发者本机 `npm run build:tools` 打出商店 zip 后提交到站点工具商店（`POST /api/tools/submit`，审核通过后客户端从 `/api/tools/catalog` 获取），与安装包发布解耦。
-
-工作站内出包可先 `npm run dist` 自测；服务器部署见 [deploy/README.md](deploy/README.md)。
 
 ## 文档
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：进程模型、主进程 JS 引擎、IPC、工具平台、存储、更新、多端构建
-- [docs/PROJECT-GUIDE.md](docs/PROJECT-GUIDE.md)：目录约定、开发与调试、工具开发、打包发布、常见问题
-- [docs/tools/工具开发协议.md](docs/tools/工具开发协议.md)：工具包格式、清单 Schema、权限与 RPC 协议
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：进程模型、模块化主进程与引擎、能力注册表、安全模型、工具平台 v2、存储与多端构建
+- [docs/PROJECT-GUIDE.md](docs/PROJECT-GUIDE.md)：环境准备、目录约定、开发命令、调试、工具开发与发布流程
+- [docs/tools/工具开发协议.md](docs/tools/工具开发协议.md)：工具扩展开放协议 v2（`manifest.json`、权限、RPC v2、`window.tool7fa4` SDK）
 - [CHANGELOG](CHANGELOG)：版本更新日志
 
-## 反馈与贡献
+## 反馈与许可
 
 - 问题反馈：应用内「意见反馈」，或 [GitHub Issues](https://github.com/for-fo-f-zsq/7fa4-chat/issues)
-- 赞助与致谢名单：`assets/sponsors.json`（客户端「关于」页展示）
-- 提交代码前请先跑 `npm test`，并保持 `docs/` 中的描述与实现同步
-
-## 许可证
-
-[MIT](LICENSE)
+- 许可证：[MIT](LICENSE)

@@ -39,7 +39,7 @@
   border: none;
   background: transparent;
   color: var(--fg-muted);
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;

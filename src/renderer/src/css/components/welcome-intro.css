@@ -37,6 +37,7 @@ html.has-titlebar .welcome-overlay {
   min-height: 0;
   padding: var(--space-4) var(--space-6) var(--space-3);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .welcome-page {

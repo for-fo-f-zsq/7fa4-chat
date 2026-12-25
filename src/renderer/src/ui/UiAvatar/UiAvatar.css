@@ -40,7 +40,7 @@
 }
 
 .ui-avatar.is-clickable {
-  cursor: pointer;
+  cursor: default;
 }
 
 .ui-avatar.is-clickable:focus-visible {

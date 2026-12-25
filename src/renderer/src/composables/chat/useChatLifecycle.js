@@ -4,8 +4,8 @@ import { applyFontSize, ranklistOrder, usersJson } from '../../utils.js'
 import { loadUsersDb } from '../../utils/users.js'
 import { showToast } from '../useToast.js'
 import { ALLOWED_THEME_VARS, isValidThemeVarValue } from '../modals/useThemeEditor.js'
-import { engineInfo, engineSnapshot, isEngineMode } from '../../engine/bridge.js'
-import { isWebBrowser } from '../../utils/env.js'
+import { engineInfo, engineSnapshot } from '../../engine/bridge.js'
+import { getRuntimeProfile } from '../../platform/capabilities.js'
 import { recordStage, recordStatus } from '../../engine/diagnostics.js'
 import { dispatchToolSendImage } from './useChatActions.js'
 
@@ -29,7 +29,6 @@ export function useChatLifecycle({
   let autoSaveTimer = null
   let unsubscribeNotifClick = null
   let unsubscribeFlush = null
-  let unsubscribeAndroidBack = null
   let unsubscribeToolSendImage = null
   let unsubscribeToolUsersReq = null
   let unsubscribeToolAudioPlay = null
@@ -94,7 +93,7 @@ export function useChatLifecycle({
     let pollingStarted = false
     // 网页版没有应用内登录：身份完全由 OJ cookie 决定。会话失效时不跳转、不弹提示框，
     // 保持应用壳并把状态标成 rejected —— 由已有的「连接失败」横幅（带「重新登录」）引导用户去 OJ 登录。
-    const web = isWebBrowser()
+    const web = !getRuntimeProfile().isNative
     const markWebLoggedOut = () => {
       store.initializing = false
       // 让已有的「连接失败」横幅出现（它有「重新登录」按钮），不再额外弹框/自动跳转。
@@ -108,8 +107,12 @@ export function useChatLifecycle({
     store.initializing = true
     recordStage('加载本地数据')
     try {
-      setting.value = (await window.api.loadSetting()) || {}
-      store.setting = setting.value
+      if (store.setting && typeof store.setting === 'object' && Object.keys(store.setting).length > 0) {
+        setting.value = store.setting
+      } else {
+        setting.value = (await window.api.loadSetting()) || {}
+        store.setting = setting.value
+      }
       if (setting.value.fontSize) applyFontSize(setting.value.fontSize)
       store.online = navigator.onLine
       if (store.logined) {
@@ -153,7 +156,6 @@ export function useChatLifecycle({
       window.addEventListener('online', onOnline)
       window.addEventListener('offline', onOffline)
       window.addEventListener('focus', notifications.clearPendingNotifications)
-      if (window.api.onAndroidBack) unsubscribeAndroidBack = window.api.onAndroidBack(onAndroidBack)
       if (typeof window.api.onToolSendImage === 'function') {
         unsubscribeToolSendImage = window.api.onToolSendImage((payload) => {
           if (typeof onToolSendImage === 'function') onToolSendImage(payload)
@@ -270,7 +272,9 @@ export function useChatLifecycle({
             nickname: initialInfo.user.nickname,
             realname: initialInfo.user.real_name,
           })
-          await persistence.loadData()
+          if (persistence.loadedDataUid.value !== store.self.uid) {
+            await persistence.loadData()
+          }
           updateConnStatus({
             online: true,
             apiReachable: true,
@@ -326,7 +330,6 @@ export function useChatLifecycle({
     window.removeEventListener('focus', notifications.clearPendingNotifications)
     if (unsubscribeNotifClick) unsubscribeNotifClick()
     if (unsubscribeFlush) unsubscribeFlush()
-    if (unsubscribeAndroidBack) unsubscribeAndroidBack()
     if (unsubscribeToolSendImage) unsubscribeToolSendImage()
     if (unsubscribeToolUsersReq) unsubscribeToolUsersReq()
     if (unsubscribeToolAudioPlay) unsubscribeToolAudioPlay()

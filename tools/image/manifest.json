@@ -1,4 +1,7 @@
 {
+  "manifestVersion": 2,
+  "protocol": "^2.0",
+  "protocolVersion": 2,
   "id": "image",
   "name": "图片编辑",
   "summary": "画笔、标注、马赛克、裁剪旋转与分享到聊天",
@@ -10,11 +13,10 @@
   "entry": "index.html",
   "icon": "fas fa-image",
   "minAppVersion": "4.0.0",
-  "protocolVersion": 1,
   "singleInstance": true,
   "background": false,
   "window": { "width": 980, "height": 700, "minWidth": 320, "minHeight": 360 },
-  "permissions": ["files", "files.read", "files.write", "chat.share", "clipboard", "clipboard.write"],
+  "permissions": ["files.read", "files.write", "chat.share", "clipboard.read", "clipboard.write"],
   "network": { "enabled": false, "domains": [] },
   "csp": { "inlineScript": false, "wasm": false, "iframe": [], "dataFont": false },
   "actions": [

@@ -57,13 +57,14 @@ const BASELINES_VERSION = 1;
 const ENGINE_SEQ_KV_KEY = 'engine-seq';
 const SEQ_SAVE_EVERY = 50;
 
-// ---- 与渲染端 bridge.js ENGINE_EVENT_NAMES 严格一致的 9 个事件 ----
+// ---- 与渲染端 bridge.js ENGINE_EVENT_NAMES 严格一致的 10 个事件 ----
 const EVENT_NAMES = [
   'oj-status',
   'oj-info',
   'oj-chats',
   'oj-initial-done',
   'oj-token',
+  'oj-times',
   'oj-notices',
   'oj-notice-updated',
   'oj-relogin',

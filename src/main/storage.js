@@ -131,13 +131,23 @@ class UserStore {
 
   init() {
     fs.mkdirSync(path.dirname(this.dbPath), { recursive: true })
-    // 密钥版本升级：旧版（v1）密文一律解不开，检测到就整体作废 —— 数据都由服务端重新拉取
-    if (this.detectStale()) {
-      const mb = (sizeOf(this.dbPath) / 1048576).toFixed(1)
-      this.dropStale()
-      console.log(`[Store] 检测到旧版数据（密钥 v1），已作废本地缓存 ${mb}MB，将从服务端重新拉取`)
-    }
+    const existed = fs.existsSync(this.dbPath)
     this.db = new DatabaseSync(this.dbPath)
+    // 密钥版本升级：旧版（v1）密文一律解不开，检测到就整体作废 —— 数据都由服务端重新拉取
+    let hasCurrentKeyVer = false
+    if (existed) {
+      const check = this._checkKeyVer(this.db)
+      if (check === 'stale') {
+        const mb = (sizeOf(this.dbPath) / 1048576).toFixed(1)
+        try { this.db.close() } catch {}
+        this.db = null
+        this.dropStale()
+        console.log(`[Store] 检测到旧版数据（密钥 v1），已作废本地缓存 ${mb}MB，将从服务端重新拉取`)
+        this.db = new DatabaseSync(this.dbPath)
+      } else if (check === 'current') {
+        hasCurrentKeyVer = true
+      }
+    }
     for (const stmt of SCHEMA.split(';')) {
       const s = stmt.trim()
       if (s) {
@@ -150,25 +160,39 @@ class UserStore {
     // 才可能回滚最后几个提交。对聊天缓存这种可从服务端重新拉取的数据，这个取舍完全值得：
     // 旧值 FULL 让每次 saveAll 的 COMMIT 都要等磁盘 fsync，机械盘/杀软实时扫描时主进程会卡住几十 ms。
     try { this.db.exec('PRAGMA synchronous=NORMAL') } catch {}
-    try { this.setKV(KEYVER_MARK, String(DATA_KEY_VER)) } catch {}
+    try { this.db.exec('PRAGMA cache_size=-8000') } catch {}
+    try { this.db.exec('PRAGMA temp_store=MEMORY') } catch {}
+    if (!hasCurrentKeyVer) {
+      try { this.setKV(KEYVER_MARK, String(DATA_KEY_VER)) } catch {}
+    }
     return this
   }
 
+  /** 检查数据库密钥版本状态：'current' | 'stale' | 'ok' */
+  _checkKeyVer(db) {
+    try {
+      const mark = db.prepare('SELECT value FROM kv WHERE key=?').get(KEYVER_MARK)
+      if (mark && String(mark.value) === String(DATA_KEY_VER)) return 'current'
+      const row = db.prepare('SELECT content AS c FROM messages LIMIT 1').get()
+        || db.prepare('SELECT meta AS c FROM convos LIMIT 1').get()
+        || db.prepare('SELECT value AS c FROM prefs LIMIT 1').get()
+      if (!row) return 'ok'
+      try { decryptText(row.c); return 'ok' } catch { return 'stale' }
+    } catch {
+      return 'ok' // 表结构读不出（全新空文件等）→ 不擅自删
+    }
+  }
+
   /** 是否残留旧密钥数据：kv 无版本标记，且库里已有密文用当前密钥解不开（空库/新库不算） */
-  detectStale() {
+  detectStale(existingDb = null) {
+    if (existingDb) return this._checkKeyVer(existingDb) === 'stale'
     if (!fs.existsSync(this.dbPath)) return false
     let db = null
     try {
       db = new DatabaseSync(this.dbPath)
-      const mark = db.prepare('SELECT value FROM kv WHERE key=?').get(KEYVER_MARK)
-      if (mark && String(mark.value) === String(DATA_KEY_VER)) return false
-      const row = db.prepare('SELECT content AS c FROM messages LIMIT 1').get()
-        || db.prepare('SELECT meta AS c FROM convos LIMIT 1').get()
-        || db.prepare('SELECT value AS c FROM prefs LIMIT 1').get()
-      if (!row) return false
-      try { decryptText(row.c); return false } catch { return true }
+      return this._checkKeyVer(db) === 'stale'
     } catch {
-      return false // 表结构读不出（全新空文件等）→ 不擅自删
+      return false
     } finally {
       try { db?.close() } catch {}
     }
@@ -388,7 +412,7 @@ class UserStore {
     if (!this.db) return { success: false, error: 'db not ready' }
     try {
       const rows = this.db.prepare(
-        'SELECT kind, cid, content FROM messages m WHERE uid=? AND mid = (SELECT MAX(mid) FROM messages WHERE uid=? AND kind = m.kind AND cid = m.cid)'
+        'SELECT m.kind, m.cid, m.content FROM messages m INNER JOIN (SELECT kind, cid, MAX(mid) AS max_mid FROM messages WHERE uid=? GROUP BY kind, cid) latest ON m.uid=? AND m.kind=latest.kind AND m.cid=latest.cid AND m.mid=latest.max_mid'
       ).all(uid, uid)
       const data = []
       for (const r of rows) {

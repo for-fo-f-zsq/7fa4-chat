@@ -18,15 +18,10 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      replace_android_asset:
-        description: '只替换线上 v5.1.0 的安卓包（GitHub Release + GitLab generic 包，其余资产不动）'
-        type: boolean
-        default: false
-      replace_all_assets:
-        description: '全矩阵重建后覆盖线上 v5.1.0 的全部发行资产（GitHub Release + GitLab 包，不动 tag）'
-        type: boolean
-        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read    # 默认只读；仅 release job 提升为 write
@@ -163,7 +158,7 @@ jobs:
   # ============ 构建校验：5.0.0 网页版（out/web → site/public/web）与官网主页 ============
   # 网页版/官网由服务器 deploy/auto-deploy.sh 从 main 自动构建上线，不属于桌面安装包发布资产；
   # 此处只做「同 commit 可构建 + 产物齐全」的门禁与 Artifacts 存档，避免网页端坏了还照样发版。
-  # 不并入 release-github / release-gitlab 的 needs：桌面安装包发布不被网页构建阻塞。
+  # 不并入 release 的 needs：桌面安装包发布不被网页构建阻塞。
   build-web:
     needs: preflight
     runs-on: ubuntu-latest
@@ -213,9 +208,7 @@ jobs:
           name: web-site-build
           if-no-files-found: error
           retention-days: 7
-          path: |
-            out/web/**
-            site/public/**
+          path: site/public/**
 
   # ============ 构建：Windows (x64/arm64 拆分) / Linux / macOS 并行 ============
   build:
@@ -256,8 +249,30 @@ jobs:
           node-version: '22'
           cache: npm
 
+      - name: Compute binary cache keys
+        id: cache-keys
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const el = lock.packages?.["node_modules/electron"]?.version || "unknown";
+            const eb = lock.packages?.["node_modules/electron-builder"]?.version || "unknown";
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `electron=${el}\neb=${eb}\n`);
+          '
+
+      - name: Cache Electron binary
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.electron }}
+          restore-keys: |
+            electron-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install dependencies
         run: npm ci
+        env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
 
       - name: Build renderer & main (electron-vite)
         run: npm run build
@@ -282,7 +297,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/eb-cache
-          key: eb-${{ runner.os }}-${{ matrix.win_arch || matrix.platform }}-${{ hashFiles('package-lock.json') }}
+          key: eb-${{ runner.os }}-${{ matrix.win_arch || matrix.platform }}-${{ steps.cache-keys.outputs.electron }}-${{ steps.cache-keys.outputs.eb }}
           restore-keys: |
             eb-${{ runner.os }}-${{ matrix.win_arch || matrix.platform }}-
             eb-${{ runner.os }}-
@@ -291,6 +306,7 @@ jobs:
         run: npx electron-builder ${{ matrix.eb_args }} --publish never
         env:
           # 走直连拉取 electron / fpm / nsis 等二进制（GitHub runner 外网通畅）
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
           ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/eb-cache
 
       - name: Rename Windows manifest for parallel merge
@@ -313,6 +329,7 @@ jobs:
           name: ${{ matrix.artifact }}
           if-no-files-found: error
           retention-days: 7
+          compression-level: 0
           path: |
             build/*.exe
             build/*.zip
@@ -326,7 +343,7 @@ jobs:
   build-android:
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     env:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -369,9 +386,13 @@ jobs:
 
       - name: Install SDK components
         run: |
-          # 接受许可后安装工程所需组件（compileSdk 35）；已安装时秒过
-          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-          yes | "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          # 接受许可后安装工程所需组件（compileSdk 35）；已预装时跳过 sdkmanager
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && [ -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            echo "已预装 platforms;android-35 与 build-tools;35.0.0，跳过 sdkmanager"
+          else
+            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            yes | "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          fi
           echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
           echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
 
@@ -381,12 +402,14 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/build.gradle', 'android/app/build.gradle') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/build.gradle', 'android/variables.gradle', 'android/app/build.gradle') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
       - name: Install dependencies
         run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
       - name: Build Android renderer assets
         run: npm run build:android:assets
@@ -427,23 +450,24 @@ jobs:
           name: dist-android
           if-no-files-found: error
           retention-days: 7
+          compression-level: 0
           path: android/app/build/outputs/apk/release/*.apk
 
-  # ============ 并行发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
-  # GitHub Release (~16s) 与 GitLab 上传并发执行，互不阻塞。
+  # ============ 发布：GitHub Release + 自建 GitLab（仅在 tag 推送时执行）============
+  # 合并为单个 job：避免重复 checkout / Node 安装 / ~1GB dist-* 下载 / 重复拷贝与重复 SHA-512 校验。
+  # 顺序：先创建/更新 GitHub Release (~16s) → 再 publish-gitlab.mjs --apply（唯一校验与上传入口）→ 只读校验摘要。
   # 工具包不进应用 CI：由开发者本机 `npm run build:tools` 产出 dist-tools/packages/<id>-<version>.zip
-  # 并提交站点 /api/tools/submit，
-  # 此处不再重复运行 build-tools（本工作流只发布应用本体与 Android 安装包）。
-  release-github:
+  # 并提交站点 /api/tools/submit，此处不再重复运行 build-tools。
+  release:
     needs: [preflight, test, build, build-android]
-    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.replace_all_assets)
+    if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
     concurrency:
-      group: release-github-${{ github.ref }}
+      group: release-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
     steps:
@@ -475,9 +499,6 @@ jobs:
       - name: List collected files
         run: ls -la dist
 
-      - name: Validate release upload plan (dry-run)
-        run: node scripts/release/publish-gitlab.mjs --version "$VERSION"
-
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -494,43 +515,6 @@ jobs:
             dist/*.dmg
             dist/*.yml
             dist/*.apk
-
-  release-gitlab:
-    needs: [preflight, test, build, build-android]
-    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.replace_all_assets)
-    concurrency:
-      group: release-gitlab-${{ github.ref }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      VERSION: ${{ needs.preflight.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Build release body (Markdown)
-        run: |
-          set -euo pipefail
-          node scripts/release/build-release-body.mjs "$VERSION" > release-body.md
-
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: dist-*
-          merge-multiple: false
-          path: dist-parts
-
-      - name: Collect artifacts & merge Windows manifests
-        run: node scripts/release/merge-win-yml.mjs --collect-from dist-parts --dir dist --version "$VERSION"
-
-      - name: Validate release upload plan (dry-run)
-        run: node scripts/release/publish-gitlab.mjs --version "$VERSION"
 
       # ---- 自建 GitLab：先并发传安装包→再传元数据→校验→再清理旧包与旧链接→重建 Release ----
       # 逻辑已收敛至 scripts/release/publish-gitlab.mjs（复用 release-assets.mjs，支持本地 --dry-run 与单测）。
@@ -558,53 +542,3 @@ jobs:
         env:
           DIST_DIR: dist
         run: node scripts/release/verify-release.mjs
-
-  # ============ 仅替换安卓包：手动触发，重建 APK 后覆盖 GitHub Release 与 GitLab 包（不打 tag、不动其它资产）============
-  replace-android-asset:
-    needs: [preflight, build-android]
-    if: github.event_name == 'workflow_dispatch' && inputs.replace_android_asset
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.preflight.outputs.version }}
-      APK_NAME: 7FA4-Chat-${{ needs.preflight.outputs.version }}-android.apk
-    steps:
-      - name: Download Android artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dist-android
-          path: apk
-
-      - name: Replace GitHub Release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          ls -la apk
-          gh release upload "v$VERSION" "apk/$APK_NAME" --clobber --repo "${{ github.repository }}"
-          gh api "repos/${{ github.repository }}/releases/tags/v$VERSION" \
-            --jq '.assets[] | select(.name=="'"$APK_NAME"'") | "\(.name) \(.size) \(.updated_at)"'
-
-      - name: Replace GitLab generic package file
-        env:
-          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_API: https://jx.7fa4.cn:9080/api/v4/projects/886
-        run: |
-          set -euo pipefail
-          if [ -z "${GITLAB_TOKEN:-}" ]; then echo "::error::缺少 secret GITLAB_TOKEN"; exit 1; fi
-          PKG_ID=$(curl -fsS --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
-            "$GITLAB_API/packages?package_name=7FA4-Chat&package_version=$VERSION&per_page=5" \
-            | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const a=JSON.parse(d);if(!a[0])process.exit(1);console.log(a[0].id)})")
-          echo "package id=$PKG_ID"
-          FILE_ID=$(curl -fsS --header "PRIVATE-TOKEN: $GITLAB_TOKEN" \
-            "$GITLAB_API/packages/$PKG_ID/package_files?per_page=100" \
-            | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const a=JSON.parse(d);const f=a.find(x=>x.file_name===process.argv[1]);console.log(f?f.id:'')})" "$APK_NAME")
-          if [ -n "$FILE_ID" ]; then
-            curl -fsS -X DELETE --header "PRIVATE-TOKEN: $GITLAB_TOKEN" "$GITLAB_API/packages/$PKG_ID/package_files/$FILE_ID"
-            echo "deleted old file id=$FILE_ID"
-          fi
-          curl -fsS -X PUT --header "PRIVATE-TOKEN: $GITLAB_TOKEN" --upload-file "apk/$APK_NAME" \
-            "$GITLAB_API/packages/generic/7FA4-Chat/$VERSION/$APK_NAME"
-          echo "uploaded $APK_NAME"

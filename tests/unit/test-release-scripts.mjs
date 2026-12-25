@@ -54,10 +54,12 @@ chk('release.yml: 包含 preflight 门禁并约束 test/build/build-web/build-an
     && needsOf('build-android').includes('preflight'),
 );
 chk('release.yml: 发布 job 等待 test/build/build-android 且不依赖已迁出的 build-tools',
-  needsOf('release-github').includes('test')
-    && needsOf('release-github').includes('build')
-    && needsOf('release-github').includes('build-android')
-    && needsOf('release-gitlab').includes('build')
+  needsOf('release').includes('test')
+    && needsOf('release').includes('build')
+    && needsOf('release').includes('build-android')
+    && !('release-github' in releaseJobs)
+    && !('release-gitlab' in releaseJobs)
+    && !('replace-android-asset' in releaseJobs)
     && !('build-tools' in releaseJobs)
     && !needsOf('release').includes('build-tools'),
 );
@@ -67,10 +69,9 @@ chk('release.yml: Windows 并行 job 显式锁定单架构 target:arch（避免�
   winEntries.length === 2
     && winEntries.every((item) => item.eb_args.includes(`:${item.win_arch}`)),
 );
-const ghDlStep = (releaseJobs['release-github']?.steps || []).find((s) => String(s.uses || '').includes('download-artifact'));
-const glDlStep = (releaseJobs['release-gitlab']?.steps || []).find((s) => String(s.uses || '').includes('download-artifact'));
+const releaseDlStep = (releaseJobs.release?.steps || []).find((s) => String(s.uses || '').includes('download-artifact'));
 chk('release.yml: 发布阶段禁用 merge-multiple 静默覆盖，改走碰撞校验收集',
-  ghDlStep?.with?.['merge-multiple'] === false && glDlStep?.with?.['merge-multiple'] === false,
+  releaseDlStep?.with?.['merge-multiple'] === false,
 );
 
 // 2. release-assets 筛选与排序
@@ -188,7 +189,7 @@ chk(`build-release-body.mjs 可提取当前版本 (${pkg.version}) 正文`,
   bodyRes.stderr,
 );
 
-// 6. 所有 tools/*/tool.json 结构合法（供 verify-release / build-tools 使用；忽略 shared 等无 tool.json 的公共目录）
+// 6. 所有 tools/*/manifest.json 结构合法（供 verify-release / build-tools 使用；忽略 shared 等无 manifest.json 的公共目录）
 // tools 目录随工具流水线迁出 mainline 时自动跳过（当前迁移进行中，见 .tmp/tests-report.md 遗留风险）
 const toolsDir = join(ROOT, 'tools');
 const toolsDirExists = existsSync(toolsDir);
@@ -196,13 +197,13 @@ const toolMetaFiles = !toolsDirExists
   ? []
   : readdirSync(toolsDir)
       .filter((d) => !d.startsWith('.'))
-      .map((d) => ({ dir: d, file: join(toolsDir, d, 'tool.json') }))
+      .map((d) => ({ dir: d, file: join(toolsDir, d, 'manifest.json') }))
       .filter((x) => existsSync(x.file));
 const badTools = toolMetaFiles.filter((x) => {
   const m = JSON.parse(readFileSync(x.file, 'utf8'));
   return !m?.id || !m?.version;
 });
-chk('tools/*/tool.json 均包含 id 与 version（tools 目录已迁出时跳过）',
+chk('tools/*/manifest.json 均包含 id 与 version（tools 目录已迁出时跳过）',
   !toolsDirExists || (toolMetaFiles.length >= 5 && badTools.length === 0),
   toolsDirExists ? `count=${toolMetaFiles.length} bad=${badTools.map((x) => x.dir).join(',')}` : 'tools/ 不存在，跳过',
 );
@@ -290,8 +291,12 @@ try {
   mkdirSync(join(parts, 'dist-mac'), { recursive: true });
   writeFileSync(join(parts, 'dist-win-x64', '7FA4-Chat-4.0.4-x64.exe'), 'win-binary-content');
   writeFileSync(join(parts, 'dist-mac', '7FA4-Chat-4.0.4-x64-mac.zip'), 'mac-zip-content');
-  const colOk = collectArtifacts({ collectFrom: parts, dir: distOk });
-  chk('collectArtifacts 正常汇集无冲突产物', colOk.collected === 2 && existsSync(join(distOk, '7FA4-Chat-4.0.4-x64.exe')));
+  const colOk = collectArtifacts({ collectFrom: parts, dir: distOk, copy: true });
+  chk('collectArtifacts 正常汇集无冲突产物（--copy 保留源分片）',
+    colOk.collected === 2
+      && existsSync(join(distOk, '7FA4-Chat-4.0.4-x64.exe'))
+      && existsSync(join(parts, 'dist-win-x64', '7FA4-Chat-4.0.4-x64.exe')),
+  );
 
   // 注入同名冲突文件
   writeFileSync(join(parts, 'dist-mac', '7FA4-Chat-4.0.4-x64.exe'), 'oops-collision');

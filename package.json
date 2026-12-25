@@ -193,7 +193,10 @@
       "!src",
       "node_modules/**/*",
       "!node_modules/@types/**",
-      "!node_modules/undici-types/**"
+      "!node_modules/undici-types/**",
+      "!node_modules/**/*.map",
+      "!node_modules/**/*.md",
+      "!node_modules/**/{README,CHANGELOG,HISTORY,LICENSE,LICENCE}*"
     ],
     "extraResources": [
       {

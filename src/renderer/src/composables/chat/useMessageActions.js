@@ -2,16 +2,12 @@ import { reactive, onUnmounted } from 'vue'
 import { store } from '../../store.js'
 import {
   parseMsgContent,
-  renderMarkdown,
   compressBase64Image,
   copyMsgContent,
   downloadMsgContent,
-  markVoiceHeard,
 } from '../../utils.js'
 import { showToast } from '../useToast.js'
-
-let activeVoiceAudio = null
-let activeVoiceEl = null
+import { useVoicePlayer } from './useVoicePlayer.js'
 
 /**
  * 指针按下即开始把「只有 url」的附件预下载到本地缓存（files-cache/<serverId>/），
@@ -180,6 +176,7 @@ export function useMessageActions({
     isOwn: false,
   })
 
+  const voicePlayer = useVoicePlayer()
   let avatarClickTimer = null
   onUnmounted(() => {
     if (avatarClickTimer) clearTimeout(avatarClickTimer)
@@ -383,38 +380,17 @@ export function useMessageActions({
     if (audioEl) {
       e.preventDefault()
       e.stopPropagation()
-      const src = audioEl.dataset.audioSrc
-      if (!src) return
-      if (audioEl.dataset.audioId) {
-        markVoiceHeard(audioEl.dataset.audioId)
-      }
-      audioEl.classList.remove('is-unheard')
-      if (activeVoiceEl === audioEl && activeVoiceAudio) {
-        activeVoiceAudio.pause()
-        activeVoiceAudio.currentTime = 0
-        audioEl.classList.remove('is-playing')
-        activeVoiceAudio = null
-        activeVoiceEl = null
-        return
-      }
-      if (activeVoiceAudio) {
-        try { activeVoiceAudio.pause() } catch {}
-        activeVoiceEl?.classList.remove('is-playing')
-      }
-      const audio = new Audio(src)
-      activeVoiceAudio = audio
-      activeVoiceEl = audioEl
-      audioEl.classList.add('is-playing')
-      const cleanup = () => {
-        audioEl.classList.remove('is-playing')
-        if (activeVoiceAudio === audio) {
-          activeVoiceAudio = null
-          activeVoiceEl = null
+      const msgId = audioEl.dataset.audioId || ''
+      const waveEl = e.target.closest('.audio-wave')
+      if (waveEl && msgId && voicePlayer.playingMsgId.value === String(msgId) && voicePlayer.isPlaying.value) {
+        const rect = waveEl.getBoundingClientRect()
+        if (rect.width > 0) {
+          const ratio = (e.clientX - rect.left) / rect.width
+          voicePlayer.seek(ratio)
+          return
         }
       }
-      audio.addEventListener('ended', cleanup)
-      audio.addEventListener('error', cleanup)
-      audio.play().catch(cleanup)
+      voicePlayer.togglePlay({ el: audioEl, containerEl: messageAreaEl?.value })
       return
     }
     const fileEl = e.target.closest('.file-msg')

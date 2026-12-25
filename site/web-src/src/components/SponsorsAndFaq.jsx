@@ -115,7 +115,7 @@ export default function SponsorsAndFaq({ sponsors, sponsorsLoading, downloads, r
               <div className="pb-4 pt-3 border-t border-[var(--border-hairline)] text-[13.5px] text-[var(--ink-secondary)] grid gap-2.5">
                 <p>每个安装包都有唯一的 SHA-256 摘要。下载后可在本地终端计算并比对下方列表：</p>
                 <ul className="grid gap-1.5 pl-4 list-disc">
-                  <li>Windows（PowerShell / CMD）：<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">certutil -hashfile 7FA4-Chat-5.0.0-x64.exe SHA256</code></li>
+                  <li>Windows（PowerShell / CMD）：<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">certutil -hashfile 7FA4-Chat-{downloads?.version || __SITE_APP_VERSION__}-x64.exe SHA256</code></li>
                   <li>macOS / Linux：<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">shasum -a 256</code> 或 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">sha256sum</code> 后接文件名</li>
                 </ul>
                 <p className="text-[var(--ink-muted)]">仅字母大小写不同属正常现象；若有任意字符不一致，请删除并重新下载。{versionText}</p>
@@ -143,7 +143,8 @@ export default function SponsorsAndFaq({ sponsors, sponsorsLoading, downloads, r
                   <li>Windows 10 / 11（x64、arm64 安装版与便携 zip）</li>
                   <li>macOS 11+（Apple Silicon 与 Intel dmg）</li>
                   <li>Linux（x86_64、arm64 的 AppImage 与 deb 包）</li>
-                  <li>Android 8.0+（arm64 APK）与纯浏览器网页端</li>
+                  <li>Android 8.0+（Capacitor 原生壳 APK）与可安装的 Web PWA 网页端</li>
+                  <li>配套开源自建后端（<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">server</code> 分支，零外部依赖 Node + SQLite）</li>
                 </ul>
               </div>
             </details>
@@ -154,7 +155,7 @@ export default function SponsorsAndFaq({ sponsors, sponsorsLoading, downloads, r
               </summary>
               <div className="pb-4 pt-3 border-t border-[var(--border-hairline)] text-[13.5px] text-[var(--ink-secondary)]">
                 <p>
-                  不需要。直接使用日常登录 7FA4 OJ 的账号密码即可，会话与群组完全同步。默认线路为 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">jx.7fa4.cn</code>，如在校内网环境可将登录页「API 网址」切换为 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">in.7fa4.cn</code>。
+                  不需要。直接使用日常登录 7FA4 OJ 的账号密码即可，会话与群组完全同步。默认线路为 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">jx.7fa4.cn</code>，校内环境可切至 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">in.7fa4.cn</code>；也支持在登录页或设置中切换到自建开源后端（<code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">server</code> 分支），数据按 <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-white/8 light:bg-slate-200/70">serverId</code> 隔离。
                 </p>
               </div>
             </details>

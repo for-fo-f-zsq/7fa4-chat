@@ -24,7 +24,7 @@
   color: var(--ibtn-fg);
   font-size: var(--ibtn-icon);
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;

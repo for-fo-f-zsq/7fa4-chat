@@ -86,11 +86,18 @@
   letter-spacing: var(--tracking-tight);
 }
 
+.about-version {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .about-tagline {
   margin: var(--space-2) 0 0;
   color: var(--fg-muted);
   font-size: var(--text-md);
   line-height: var(--leading-relaxed);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* 极简作者栏：默认仅展示作者与 AI 协作标签，悬停展示模型列表 */
@@ -112,6 +119,8 @@
   color: var(--fg);
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-wide);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .about-meta-dot {
@@ -130,7 +139,7 @@
   background: var(--surface-1);
   border: var(--border-width) solid var(--line-hairline);
   border-radius: var(--radius-pill);
-  cursor: pointer;
+  cursor: default;
   transition:
     color var(--motion-dur-fast) var(--motion-ease-out-expo),
     background var(--motion-dur-fast) var(--motion-ease-out-expo),
@@ -151,8 +160,8 @@
 }
 
 .about-ai-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: var(--focus-offset);
 }
 
 /* 悬停浮层内的 AI 模型分组列表 */

@@ -14,7 +14,7 @@ import { useGlobalShortcuts } from './useGlobalShortcuts.js'
 import { useChatNavigation } from './useChatNavigation.js'
 import { useChatLifecycle } from './useChatLifecycle.js'
 import { useChatModals } from './useChatModals.js'
-import { isWebBrowser } from '../../utils/env.js'
+import { getRuntimeProfile } from '../../platform/capabilities.js'
 
 /**
  * ChatView 工作区编排：统一装配状态、导航、轮询、动作、快捷键与生命周期。
@@ -30,7 +30,7 @@ export function useChatWorkspace({
   const setting = ref({})
   const version = ref('')
   // 网页版判定只在这里做一次，向下传：ChatView 用它隐藏工具入口，导航/会话列表用它走 web 分支。
-  const isWeb = isWebBrowser()
+  const isWeb = !getRuntimeProfile().isNative
 
   const modals = useChatModals()
   const { isNarrow: isNarrowLayout } = useNarrow()

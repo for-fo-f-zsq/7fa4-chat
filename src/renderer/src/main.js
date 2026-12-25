@@ -10,8 +10,7 @@ import './css/app-frame.css';
 
 // 桌面窗口外壳：Electron 5.x 基座同样是无边框窗口，四角与描边由 app-frame.css 裁出。
 const isElectronShell = window.__7FA4_ELECTRON__ === true;
-const isDesktopShell = isElectronShell;
-const isWindowsShell = isDesktopShell && /Windows/i.test(navigator.userAgent);
+const isWindowsShell = isElectronShell && /Windows/i.test(navigator.userAgent);
 if (isWindowsShell) {
   document.documentElement.classList.add('app-frame');
   const syncMaximized = (maximized) => {
@@ -25,46 +24,64 @@ if (isWindowsShell) {
   }
 }
 
+const isAndroidBuild =
+  typeof __7FA4_PLATFORM__ !== 'undefined' && __7FA4_PLATFORM__ === 'android';
 
-// 网页版运行时（window.api + 浏览器引擎后端）必须在挂载前装好：
-// 组件 setup / onMounted 会立刻读 window.api，晚装会拿到 undefined。
-// 用 define 常量而非运行期判断，桌面 bundle 里这段在构建期就被摇掉（__7FA4_WEB_BUILD__=false）。
 const isAndroidCapacitor =
   !isElectronShell && (
-    (typeof window.Capacitor !== 'undefined' && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
+    isAndroidBuild ||
+    (typeof window.Capacitor !== 'undefined' &&
+      typeof window.Capacitor.isNativePlatform === 'function' &&
+      window.Capacitor.isNativePlatform()) ||
     window.__7FA4_PLATFORM__ === 'android' ||
     (window.__7FA4_RPC__ && window.__7FA4_RPC__.platform === 'android')
   );
-if (typeof __7FA4_WEB_BUILD__ !== 'undefined' && __7FA4_WEB_BUILD__) {
-  const { installWebRuntime } = await import('./platform/web-bootstrap.js');
-  installWebRuntime();
-} else if (isAndroidCapacitor) {
-  // Android Capacitor 复用 electron-vite build（__7FA4_WEB_BUILD__=false），必须在运行期挂载 web-api + web-engine。
-  const { installWebRuntime } = await import('./platform/web-bootstrap.js');
-  installWebRuntime({ android: true });
-}
 
-// Electron 桌面壳（5.x 基座）：window.api / window.api.engine 由 preload 注入，
-// 引擎跑在主进程 JS，渲染层经 IPC（engine:rpc / engine:event:*）通信。
-if (isElectronShell) {
-  const { installElectronRuntime } = await import('./platform/electron-bootstrap.js');
-  installElectronRuntime();
-}
+const isWebBuild =
+  typeof __7FA4_WEB_BUILD__ !== 'undefined' && __7FA4_WEB_BUILD__;
 
-const app = createApp(App);
-
-// 全局自动聚焦指令：任何 v-if 打开（挂载）的输入框自动捕捉光标，与画图工具文本框一致。
-// 用于解决 Linux 桌面壳下打开输入框后无法直接选中/输入的问题。
-app.directive('autofocus', {
-  mounted(el) {
-    // 确保元素已真正插入 DOM 后再聚焦；Linux 下窗口未聚焦时用 rAF 重试一次
-    nextTick(() => {
-      try { el.focus?.(); } catch {}
-      requestAnimationFrame(() => {
-        try { if (document.activeElement !== el) el.focus?.(); } catch {}
-      });
-    });
+// 使用 async bootstrap 而非顶层 await，兼容 Android es2020 构建目标。
+async function bootstrap() {
+  if (isElectronShell) {
+    const { installElectronRuntime } = await import('./platform/electron-bootstrap.js');
+    installElectronRuntime();
+  } else if (isAndroidCapacitor) {
+    const { installAndroidRuntime } = await import('./platform/android-bootstrap.js');
+    installAndroidRuntime();
+  } else if (isWebBuild || !window.api) {
+    const { installWebRuntime } = await import('./platform/web-bootstrap.js');
+    installWebRuntime();
   }
-});
 
-app.mount('#app');
+  const app = createApp(App);
+
+  // 全局自动聚焦指令：任何 v-if 打开（挂载）的输入框自动捕捉光标，与画图工具文本框一致。
+  // 用于解决 Linux 桌面壳下打开输入框后无法直接选中/输入的问题。
+  app.directive('autofocus', {
+    mounted(el) {
+      // 确保元素已真正插入 DOM 后再聚焦；Linux 下窗口未聚焦时用 rAF 重试一次
+      nextTick(() => {
+        try { el.focus?.(); } catch {}
+        requestAnimationFrame(() => {
+          try { if (document.activeElement !== el) el.focus?.(); } catch {}
+        });
+      });
+    }
+  });
+
+  // 桌面原生右键菜单策略：禁止界面外壳弹出浏览器默认菜单，仅对可编辑控件、链接、显式放行节点或已选文本保留。
+  // 冒泡阶段监听且跳过已 defaultPrevented 的事件，确保不干扰 Vue 组件自身的 @contextmenu.prevent。
+  const ALLOW_CONTEXT_MENU_SELECTOR =
+    "input, textarea, [contenteditable='true'], [contenteditable=''], a[href], [data-allow-contextmenu]";
+  document.addEventListener('contextmenu', (e) => {
+    if (e.defaultPrevented) return;
+    const target = e.target instanceof Element ? e.target : e.target?.parentElement;
+    if (target?.closest?.(ALLOW_CONTEXT_MENU_SELECTOR)) return;
+    if (window.getSelection?.()?.toString()?.trim()) return;
+    e.preventDefault();
+  });
+
+  app.mount('#app');
+}
+
+bootstrap();

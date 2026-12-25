@@ -36,7 +36,7 @@
   font: inherit;
   font-size: var(--text-base);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
     border-color var(--motion-dur-fast) var(--motion-ease-standard),
     box-shadow var(--motion-dur-fast) var(--motion-ease-standard),
@@ -188,7 +188,7 @@
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
     color var(--motion-dur-fast) var(--motion-ease-standard);
 }
@@ -206,6 +206,7 @@
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
 
@@ -217,7 +218,7 @@
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-md);
   color: var(--fg);
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
     color var(--motion-dur-fast) var(--motion-ease-standard),
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);

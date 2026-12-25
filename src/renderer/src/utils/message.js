@@ -1,41 +1,5 @@
 // 消息内容渲染、分类判定、@提及解析、摘要与复制/下载动作
 import { store } from '../store.js'
-
-const HEARD_VOICES_KEY = '7fa4_heard_voices_v1'
-let heardVoicesSet = null
-
-function ensureHeardVoices() {
-  if (heardVoicesSet) return heardVoicesSet
-  heardVoicesSet = new Set()
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(HEARD_VOICES_KEY) : null
-    if (raw) {
-      const arr = JSON.parse(raw)
-      if (Array.isArray(arr)) for (const id of arr) heardVoicesSet.add(String(id))
-    }
-  } catch {}
-  return heardVoicesSet
-}
-
-export function isVoiceHeard(id) {
-  if (id == null || id === '') return true
-  return ensureHeardVoices().has(String(id))
-}
-
-export function markVoiceHeard(id) {
-  if (id == null || id === '') return
-  const set = ensureHeardVoices()
-  const key = String(id)
-  if (set.has(key)) return
-  set.add(key)
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const arr = [...set]
-      if (arr.length > 500) arr.splice(0, arr.length - 500)
-      localStorage.setItem(HEARD_VOICES_KEY, JSON.stringify(arr))
-    }
-  } catch {}
-}
 import { QUANCODE, qqfaceUrl } from '../qqface-data.js'
 import {
   renderMarkdown as renderLuoguMarkdown,
@@ -45,6 +9,26 @@ import { esc, formatSize, parseMsgContent } from './format.js'
 import { mediaUrlFromData } from './media.js'
 import { getUsername, usersJson } from './users.js'
 import { parsePoll, pollPlainText } from './poll.js'
+import {
+  isVoiceHeard,
+  getFileIconInfo,
+  resolveRemoteMediaUrl,
+  isAllowedMediaUrl,
+  isAudioFileObj,
+  buildVoiceWaveformBars,
+} from './messageMedia.js'
+
+export {
+  isVoiceHeard,
+  markVoiceHeard,
+  getFileIconInfo,
+  resolveRemoteMediaUrl,
+  isAllowedMediaUrl,
+  isAudioFileObj,
+  buildVoiceWaveformBars,
+  copyMsgContent,
+  downloadMsgContent,
+} from './messageMedia.js'
 
 export function renderMarkdown(text) {
   return sanitizeMediaHtml(renderLuoguMarkdown(text))
@@ -88,70 +72,6 @@ export function extractMentions(text) {
   }
   if (text.includes('@所有人')) uids.add('all')
   return [...uids]
-}
-
-const FILE_EXT_ICONS = {
-  pdf: { icon: 'fa-file-pdf', color: '#e2574c' },
-  doc: { icon: 'fa-file-word', color: '#2b579a' },
-  docx: { icon: 'fa-file-word', color: '#2b579a' },
-  xls: { icon: 'fa-file-excel', color: '#217346' },
-  xlsx: { icon: 'fa-file-excel', color: '#217346' },
-  csv: { icon: 'fa-file-excel', color: '#217346' },
-  ppt: { icon: 'fa-file-powerpoint', color: '#d24726' },
-  pptx: { icon: 'fa-file-powerpoint', color: '#d24726' },
-  txt: { icon: 'fa-file-alt', color: '#8a8f98' },
-  md: { icon: 'fa-file-alt', color: '#8a8f98' },
-  rtf: { icon: 'fa-file-alt', color: '#8a8f98' },
-  zip: { icon: 'fa-file-archive', color: '#c9a227' },
-  rar: { icon: 'fa-file-archive', color: '#c9a227' },
-  '7z': { icon: 'fa-file-archive', color: '#c9a227' },
-  tar: { icon: 'fa-file-archive', color: '#c9a227' },
-  gz: { icon: 'fa-file-archive', color: '#c9a227' },
-  js: { icon: 'fa-file-code', color: '#e8a33d' },
-  ts: { icon: 'fa-file-code', color: '#3178c6' },
-  jsx: { icon: 'fa-file-code', color: '#e8a33d' },
-  tsx: { icon: 'fa-file-code', color: '#3178c6' },
-  html: { icon: 'fa-file-code', color: '#e44d26' },
-  css: { icon: 'fa-file-code', color: '#264de4' },
-  scss: { icon: 'fa-file-code', color: '#cd6799' },
-  json: { icon: 'fa-file-code', color: '#5c8a3f' },
-  py: { icon: 'fa-file-code', color: '#3572a5' },
-  java: { icon: 'fa-file-code', color: '#e76f00' },
-  c: { icon: 'fa-file-code', color: '#555555' },
-  cpp: { icon: 'fa-file-code', color: '#f34b7d' },
-  h: { icon: 'fa-file-code', color: '#555555' },
-  hpp: { icon: 'fa-file-code', color: '#f34b7d' },
-  sh: { icon: 'fa-terminal', color: '#4eaa25' },
-  bash: { icon: 'fa-terminal', color: '#4eaa25' },
-  sql: { icon: 'fa-database', color: '#e38c00' },
-  yml: { icon: 'fa-file-code', color: '#8a8f98' },
-  yaml: { icon: 'fa-file-code', color: '#8a8f98' },
-  xml: { icon: 'fa-file-code', color: '#8a8f98' },
-  mp3: { icon: 'fa-file-audio', color: '#e91e63' },
-  wav: { icon: 'fa-file-audio', color: '#e91e63' },
-  flac: { icon: 'fa-file-audio', color: '#e91e63' },
-  aac: { icon: 'fa-file-audio', color: '#e91e63' },
-  ogg: { icon: 'fa-file-audio', color: '#e91e63' },
-  mp4: { icon: 'fa-file-video', color: '#9c27b0' },
-  avi: { icon: 'fa-file-video', color: '#9c27b0' },
-  mkv: { icon: 'fa-file-video', color: '#9c27b0' },
-  mov: { icon: 'fa-file-video', color: '#9c27b0' },
-  webm: { icon: 'fa-file-video', color: '#9c27b0' },
-  wmv: { icon: 'fa-file-video', color: '#9c27b0' },
-  exe: { icon: 'fa-cogs', color: '#4a4a4a' },
-  msi: { icon: 'fa-cogs', color: '#4a4a4a' },
-  deb: { icon: 'fa-cogs', color: '#a81c1c' },
-  rpm: { icon: 'fa-cogs', color: '#a81c1c' },
-  dmg: { icon: 'fa-cogs', color: '#8a8f98' },
-  apk: { icon: 'fa-mobile-alt', color: '#3ddc84' },
-  appimage: { icon: 'fa-cogs', color: '#8a8f98' },
-  iso: { icon: 'fa-compact-disc', color: '#8a8f98' },
-  log: { icon: 'fa-file-alt', color: '#8a8f98' },
-}
-
-function getFileIconInfo(name) {
-  const ext = (String(name == null ? '' : name).split('.').pop() || '').toLowerCase()
-  return FILE_EXT_ICONS[ext] || { icon: 'fa-file', color: '#8a8f98' }
 }
 
 const parseContentCache = new Map()
@@ -220,40 +140,55 @@ export function isTextLikeContent(raw) {
   return result
 }
 
-/**
- * 消息里的媒体地址能否直接绑定为 src：
- * - data:/blob:/相对路径（同后端）→ 允许；
- * - 公网 http(s) → 允许（OJ 里贴外链图片是常态）；
- * - 本机/内网/链路本地（含 localhost、127.x、10.x、192.168.x、169.254.x、::1）→ 不允许，
- *   否则任意消息就能驱动客户端探测内网（SSRF）。
- */
-function isAllowedMediaUrl(raw) {
-  const s = String(raw || '').trim()
-  if (!s) return false
-  if (/^(data|blob):/i.test(s)) return true
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) return true // 相对路径，按当前后端 origin 解析
-  if (!/^https?:\/\//i.test(s)) return false
-  let host = ''
-  try {
-    host = new URL(s).hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  } catch {
-    return false
+/** 语音消息摘要文本（会话列表 / 回复引用 / 搜索结果共用） */
+export function formatVoiceSummary(obj) {
+  const dur = Number(obj?.duration) > 0 ? Math.round(Number(obj.duration)) : 0
+  return dur > 0 ? `🎤 语音 ${dur}″` : '🎤 语音'
+}
+
+function renderFileObjHtml(obj, senderId, mediaCacheKey) {
+  const isImage = /^image\//.test(obj.mime || '') || /\.(jpg|jpeg|png|gif|bmp|webp|ico)$/i.test(obj.name || '')
+  const isAudio = isAudioFileObj(obj)
+  const remoteUrl = obj.url ? resolveRemoteMediaUrl(obj.url) : ''
+  // 安全：只有「当前后端同源」或 data:/blob: 才允许直接绑定为 <img>/<audio> 的 src。
+  const safeRemoteUrl = remoteUrl && isAllowedMediaUrl(remoteUrl) ? remoteUrl : ''
+  let fileHtml = ''
+  if (isImage) {
+    const src = safeRemoteUrl || mediaUrlFromData(obj.data || '', obj.mime || 'image/png', mediaCacheKey)
+    const remoteAttr = safeRemoteUrl ? ` data-remote-url="${esc(safeRemoteUrl)}" data-name="${esc(obj.name || '')}"` : ''
+    fileHtml = `<img class="chat-image" data-image-msg="1" src="${esc(src)}" data-media="${esc(src)}"${remoteAttr} data-mime="${esc(obj.mime || '')}">`
+  } else if (isAudio) {
+    const audioMime = String(obj.mime || 'audio/webm').split(';')[0].trim() || 'audio/webm'
+    const src = safeRemoteUrl || mediaUrlFromData(obj.data || '', audioMime, mediaCacheKey)
+    const dur = Number(obj.duration) > 0 ? Math.round(Number(obj.duration)) : 0
+    const widthPx = Math.min(240, Math.max(108, 88 + dur * 4.5))
+    const durText = dur > 0 ? `${dur}″` : '语音'
+    const isSelf = senderId != null && store.self && Number(senderId) === Number(store.self.uid)
+    const unheard = !isSelf && mediaCacheKey != null && !isVoiceHeard(mediaCacheKey)
+    const dotHtml = unheard ? '<span class="audio-msg-unread" aria-label="未听"></span>' : ''
+    const bars = buildVoiceWaveformBars(obj.waveform, mediaCacheKey ?? obj.name, dur)
+    const barsHtml = bars.map((h) => `<i style="--bar-h:${Math.round(h * 100)}%"></i>`).join('')
+    const waveformAttr = Array.isArray(obj.waveform) && obj.waveform.length
+      ? ` data-audio-waveform="${esc(JSON.stringify(bars))}"`
+      : ''
+    const remoteAttr = safeRemoteUrl ? ` data-audio-url="${esc(safeRemoteUrl)}"` : ''
+    fileHtml = `<div class="audio-msg${unheard ? ' is-unheard' : ''}" role="button" tabindex="0" aria-label="${esc('播放语音 ' + durText)}" data-audio-id="${esc(String(mediaCacheKey ?? ''))}" data-audio-src="${esc(src)}" data-audio-dur="${esc(String(dur))}" data-audio-mime="${esc(audioMime)}"${remoteAttr}${waveformAttr} style="min-width:${Math.round(widthPx)}px;--audio-progress:0%"><span class="audio-play-icon" aria-hidden="true"><i class="fas fa-play"></i></span><span class="audio-wave" aria-hidden="true">${barsHtml}</span><span class="audio-msg-dur">${esc(durText)}</span>${dotHtml}</div>`
+  } else {
+    const fi = getFileIconInfo(obj.name || '')
+    const b64 = obj.data || ''
+    const urlAttr = remoteUrl ? ` data-file-url="${esc(remoteUrl)}"` : ''
+    fileHtml = `<div class="file-msg" draggable="true" data-file-b64="${esc(b64)}"${urlAttr} data-name="${esc(obj.name)}" data-mime="${esc(obj.mime || '')}">
+  <div class="file-msg-icon" style="color:${fi.color}"><i class="fas ${fi.icon}"></i></div>
+  <div class="file-msg-info">
+    <div class="file-msg-name">${esc(obj.name)}</div>
+    <div class="file-msg-size">${formatSize(obj.size)}</div>
+  </div>
+</div>`
   }
-  if (!host) return false
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false
-  if (host === '::1' || host === '0:0:0:0:0:0:0:1') return false
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])]
-    if (a === 0 || a === 10 || a === 127) return false
-    if (a === 169 && b === 254) return false
-    if (a === 172 && b >= 16 && b <= 31) return false
-    if (a === 192 && b === 168) return false
-    if (a === 100 && b >= 64 && b <= 127) return false
+  if (obj.content && obj.content.trim()) {
+    fileHtml += '<div class="file-text-content luogu-md">' + renderMarkdown(obj.content) + '</div>'
   }
-  // IPv6 ULA / 链路本地
-  if (/^f[cd][0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host)) return false
-  return true
+  return fileHtml
 }
 
 function _parseContentImpl(raw, senderId, mediaCacheKey) {
@@ -273,50 +208,7 @@ function _parseContentImpl(raw, senderId, mediaCacheKey) {
     }
     return renderMarkdown(raw)
   }
-  if (obj.type === 'file') {
-    const isImage = /^image\//.test(obj.mime || '') || /\.(jpg|jpeg|png|gif|bmp|webp|ico)$/i.test(obj.name || '')
-    const isAudio = /^audio\//.test(obj.mime || '') || /\.(webm|ogg|mp3|wav|m4a|aac)$/i.test(obj.name || '')
-    const resolveRemoteUrl = (raw) => {
-      if (!raw || typeof raw !== 'string') return ''
-      if (/^https?:\/\//i.test(raw)) return raw
-      const base = String(store.setting?.apiUrl || '').trim().replace(/\/+$/, '')
-      return base ? `${base}${raw.startsWith('/') ? '' : '/'}${raw}` : raw
-    }
-    const remoteUrl = obj.url ? resolveRemoteUrl(obj.url) : ''
-    // 安全：只有「当前后端同源」或 data:/blob: 才允许直接绑定为 <img>/<audio> 的 src。
-    // 否则任意消息都能让渲染层（以及自动取图的 IPC）访问内网/任意远端（SSRF）。
-    const safeRemoteUrl = remoteUrl && isAllowedMediaUrl(remoteUrl) ? remoteUrl : ''
-    let fileHtml = ''
-    if (isImage) {
-      const src = safeRemoteUrl || mediaUrlFromData(obj.data || '', obj.mime || 'image/png', mediaCacheKey)
-      const remoteAttr = safeRemoteUrl ? ` data-remote-url="${esc(safeRemoteUrl)}" data-name="${esc(obj.name || '')}"` : ''
-      fileHtml = `<img class="chat-image" data-image-msg="1" src="${esc(src)}" data-media="${esc(src)}"${remoteAttr} data-mime="${esc(obj.mime || '')}">`
-    } else if (isAudio) {
-      const src = safeRemoteUrl || mediaUrlFromData(obj.data || '', obj.mime || 'audio/webm', mediaCacheKey)
-      const dur = Number(obj.duration) > 0 ? Math.round(Number(obj.duration)) : 0
-      const widthPx = Math.min(210, Math.max(88, 76 + dur * 4.5))
-      const durText = dur > 0 ? `${dur}″` : '语音'
-      const isSelf = senderId != null && store.self && Number(senderId) === Number(store.self.uid)
-      const unheard = !isSelf && mediaCacheKey != null && !isVoiceHeard(mediaCacheKey)
-      const dotHtml = unheard ? '<span class="audio-msg-unread" aria-label="未听"></span>' : ''
-      fileHtml = `<div class="audio-msg${unheard ? ' is-unheard' : ''}" role="button" tabindex="0" data-audio-id="${esc(String(mediaCacheKey ?? ''))}" data-audio-src="${esc(src)}" data-audio-dur="${esc(String(dur))}" style="min-width:${Math.round(widthPx)}px"><span class="audio-wave" aria-hidden="true"><i></i><i></i><i></i></span><span class="audio-msg-dur">${esc(durText)}</span>${dotHtml}</div>`
-    } else {
-      const fi = getFileIconInfo(obj.name || '')
-      const b64 = obj.data || ''
-      const urlAttr = remoteUrl ? ` data-file-url="${esc(remoteUrl)}"` : ''
-      fileHtml = `<div class="file-msg" draggable="true" data-file-b64="${esc(b64)}"${urlAttr} data-name="${esc(obj.name)}" data-mime="${esc(obj.mime || '')}">
-  <div class="file-msg-icon" style="color:${fi.color}"><i class="fas ${fi.icon}"></i></div>
-  <div class="file-msg-info">
-    <div class="file-msg-name">${esc(obj.name)}</div>
-    <div class="file-msg-size">${formatSize(obj.size)}</div>
-  </div>
-</div>`
-    }
-    if (obj.content && obj.content.trim()) {
-      fileHtml += '<div class="file-text-content luogu-md">' + renderMarkdown(obj.content) + '</div>'
-    }
-    return fileHtml
-  }
+  if (obj.type === 'file') return renderFileObjHtml(obj, senderId, mediaCacheKey)
   if (obj.type === 'sticker') {
     const src = mediaUrlFromData(obj.data || '', obj.mime || 'image/png', mediaCacheKey)
     return `<span class="sticker-msg"><img src="${esc(src)}" alt="${esc(obj.name || '')}" data-media="${esc(src)}" data-mime="${esc(obj.mime || '')}"></span>`
@@ -370,11 +262,9 @@ function _parseContentImpl(raw, senderId, mediaCacheKey) {
         html += '<div class="reply-quote"><i class="fas fa-quote-left reply-quote-icon"></i><span class="reply-quote-text">' + replyContent + '</span></div>'
       }
     }
-    if (obj.fmt === 'txt') {
-      html += '<div class="plain-msg">' + esc(obj.content || '') + '</div>'
-    } else {
-      html += renderMarkdown(obj.content || '')
-    }
+    html += obj.fmt === 'txt'
+      ? '<div class="plain-msg">' + esc(obj.content || '') + '</div>'
+      : renderMarkdown(obj.content || '')
     if (Array.isArray(obj.mentions) && obj.mentions.length) {
       if (obj.mentions.includes('all')) {
         html = html.replace(/@所有人/g, '<span class="mention-tag mention-all" data-uid="all">@所有人</span>')
@@ -402,9 +292,7 @@ function _parseContentImpl(raw, senderId, mediaCacheKey) {
  * @param cacheId   可选，建议传 msg.id。传入后：
  *                  - content 长度 > 8KB（含 base64 媒体的消息）走「按 id 缓存」，
  *                    避免把几十 KB 的 base64 串本身当成 Map 键长期驻留；
- *                  - 条目里同时保存原始串做精确校验，同 id 内容被改写（投票合并、
- *                    补同步覆盖）时不会命中旧 HTML。
- *                  不传则行为与以前完全一致（只按 raw+senderId 缓存）。
+ *                  - 条目里同时保存原始串做精确校验，同 id 内容被改写时不会命中旧 HTML。
  */
 export function parseContent(raw, senderId, cacheId) {
   if (!raw) return renderMarkdown(raw || '')
@@ -440,6 +328,11 @@ export function getMessagePlainText(rawContent) {
   if (parsed) {
     if (parsed.type === 'text') return parsed.content || ''
     if (parsed.type === 'file') {
+      if (isAudioFileObj(parsed)) {
+        let s = formatVoiceSummary(parsed)
+        if (parsed.content) s += ': ' + parsed.content
+        return s
+      }
       let s = '📄 ' + (parsed.name || '')
       if (parsed.content) s += ': ' + parsed.content
       return s
@@ -462,20 +355,24 @@ export function isVoteActionMsg(msg) {
   return !!(parsed && (parsed.type === 'vote' || parsed.type === 'poll_vote' || parsed.type === 'react'))
 }
 
-export function getLastMessage(messageIds, messages) {
-  if (!messageIds || messageIds.length === 0 || !messages) return ''
-  let lastId = null
+function findLastVisibleMsg(messageIds, messages) {
+  if (!messageIds || messageIds.length === 0 || !messages) return null
+  let lastMsg = null
   let lastTime = -1
   for (const id of messageIds) {
     const msg = messages[id]
     if (!msg || isVoteActionMsg(msg)) continue
     if ((msg.send_time || 0) > lastTime) {
       lastTime = msg.send_time || 0
-      lastId = id
+      lastMsg = msg
     }
   }
-  if (!lastId) return ''
-  return getMessagePlainText(messages[lastId].content)
+  return lastMsg
+}
+
+export function getLastMessage(messageIds, messages) {
+  const msg = findLastVisibleMsg(messageIds, messages)
+  return msg ? getMessagePlainText(msg.content) : ''
 }
 
 export function getLastMessageTime(messageIds, messages) {
@@ -491,77 +388,9 @@ export function getLastMessageTime(messageIds, messages) {
 }
 
 export function getLastMessageSender(messageIds, messages) {
-  if (!messageIds || messageIds.length === 0 || !messages) return ''
-  let lastId = null
-  let lastTime = -1
-  for (const id of messageIds) {
-    const msg = messages[id]
-    if (!msg || isVoteActionMsg(msg)) continue
-    if ((msg.send_time || 0) > lastTime) {
-      lastTime = msg.send_time || 0
-      lastId = id
-    }
-  }
-  if (!lastId) return ''
-  const msg = messages[lastId]
-  if (msg.sender) {
-    const user = store.users?.[msg.sender]
-    if (user) {
-      const name = user.note || user.nickname || user.username || `User_${msg.sender}`
-      return name + ': '
-    }
-  }
-  return ''
-}
-
-/** 复制消息内容（文本 / 表情 / 文件 / 自定义表情），供消息列表与预览栏共用 */
-export async function copyMsgContent(content) {
-  const obj = parseMsgContent(content)
-  if (obj && obj.type === 'file' && !obj.data && obj.url) {
-    const base = String(store.setting?.apiUrl || '').trim().replace(/\/+$/, '')
-    const fullUrl = /^https?:\/\//i.test(obj.url) ? obj.url : (base ? `${base}${obj.url.startsWith('/') ? '' : '/'}${obj.url}` : obj.url)
-    await window.api.clipboardWriteText(fullUrl)
-    return
-  }
-  if (obj && obj.type === 'file' && obj.data) {
-    const isImage = /^image\//.test(obj.mime || '')
-    if (isImage) {
-      const r = await window.api.clipboardWriteImage(obj.data)
-      if (!r.success) await window.api.clipboardWriteText(obj.name || '')
-    } else {
-      await window.api.clipboardWriteText(obj.name || '')
-    }
-    return
-  }
-  if (obj && obj.type === 'sticker' && obj.data) {
-    const r = await window.api.clipboardWriteImage(obj.data)
-    if (!r.success) await window.api.clipboardWriteText(obj.name || '')
-    return
-  }
-  let text = ''
-  if (obj) {
-    if (obj.type === 'text' || obj.type === 'emoji') text = obj.content
-    else text = content
-  } else {
-    text = content
-  }
-  await window.api.clipboardWriteText(text)
-}
-
-/** 下载消息内嵌的文件 / 图片，供消息列表与预览栏共用 */
-export function downloadMsgContent(content) {
-  const obj = parseMsgContent(content)
-  if (obj && (obj.type === 'file' || obj.type === 'sticker')) {
-    if (obj.data) {
-      window.api.downloadFile(obj.data, obj.name || 'download', obj.mime)
-    } else if (obj.url) {
-      const base = String(store.setting?.apiUrl || '').trim().replace(/\/+$/, '')
-      const fullUrl = /^https?:\/\//i.test(obj.url) ? obj.url : (base ? `${base}${obj.url.startsWith('/') ? '' : '/'}${obj.url}` : obj.url)
-      if (typeof window.api?.downloadFileFromUrl === 'function') {
-        window.api.downloadFileFromUrl(fullUrl, obj.name || 'download', obj.mime)
-      } else {
-        window.api.openExternal(fullUrl)
-      }
-    }
-  }
+  const msg = findLastVisibleMsg(messageIds, messages)
+  if (!msg || !msg.sender) return ''
+  const user = store.users?.[msg.sender]
+  if (!user) return ''
+  return (user.note || user.nickname || user.username || `User_${msg.sender}`) + ': '
 }

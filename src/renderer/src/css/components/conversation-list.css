@@ -56,6 +56,7 @@
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 0;
   scrollbar-width: thin;
 }
@@ -79,7 +80,7 @@
   border-radius: 0;
   border-bottom: var(--border-width) solid var(--line-conversation);
   overflow: hidden;
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color var(--motion-dur-fast) var(--motion-ease-standard),
     transform var(--motion-dur-fast) var(--motion-ease-out-expo);
@@ -169,20 +170,39 @@
   outline-offset: calc(-1 * var(--focus-width));
 }
 
-.conversation-item.active,
-.conversation-item.active:hover {
+.conversation-item.active {
   cursor: default;
   background: var(--surface-active);
   box-shadow: none;
 }
 
-.conversation-item.active::before,
-.conversation-item.active:hover::before {
+.conversation-item.active:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-inset);
+}
+
+.conversation-item.active::before {
   opacity: 1;
   transform: scaleY(1);
   top: 15%;
   bottom: 15%;
   background: linear-gradient(180deg, transparent, var(--brand), transparent);
+}
+
+@media (hover: hover) {
+  .conversation-item.active:hover {
+    cursor: default;
+    background: var(--surface-active);
+    box-shadow: none;
+  }
+
+  .conversation-item.active:hover::before {
+    opacity: 1;
+    transform: scaleY(1);
+    top: 15%;
+    bottom: 15%;
+    background: linear-gradient(180deg, transparent, var(--brand), transparent);
+  }
 }
 
 .conversation-item.exited::before,
@@ -219,14 +239,19 @@
   opacity: 0.6;
 }
 
-.conversation-item.exited:hover .conv-name,
-.conversation-item.inactive:hover .conv-name {
-  color: var(--fg-muted);
+.conversation-item.blocked .conv-name {
+  color: var(--status-danger-ink);
 }
 
-.conversation-item.blocked .conv-name,
-.conversation-item.blocked:hover .conv-name {
-  color: var(--status-danger-ink);
+@media (hover: hover) {
+  .conversation-item.exited:hover .conv-name,
+  .conversation-item.inactive:hover .conv-name {
+    color: var(--fg-muted);
+  }
+
+  .conversation-item.blocked:hover .conv-name {
+    color: var(--status-danger-ink);
+  }
 }
 
 .conv-exited-tag,

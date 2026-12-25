@@ -1,18 +1,23 @@
 /**
  * tools/shared/composables/useToolDraftCache.js
  *
- * 统一的工具草稿/状态缓存 composable：
- * - 优先走宿主隔离 KV（window.tool7fa4.storage），不可用时自动降级到 localStorage；
+ * 统一的工具草稿/状态缓存 composable (SDK v2)：
+ * - 优先走宿主隔离草稿存储（window.tool7fa4.storage.draft），其次 window.tool7fa4.storage；
+ * - 仅在独立调试无宿主模式（无 storage API 或 error.code === 'no_host'）下回退到 localStorage；
+ * - permission_denied / quota_exceeded 等错误直接抛出，绝不静默降级到 localStorage；
  * - 支持防抖自动保存（scheduleSave）、立即落盘（saveNow）、启动恢复（load）与清除（clear）；
  * - 监听 pagehide / beforeunload / visibilitychange，在退出/隐藏时尽量同步落盘。
  */
 import { onBeforeUnmount, onMounted } from 'vue'
 
 function getStorageApi() {
-  if (typeof window !== 'undefined' && window.tool7fa4?.storage) {
-    return window.tool7fa4.storage
-  }
-  return null
+  if (typeof window === 'undefined' || !window.tool7fa4?.storage) return null
+  if (window.tool7fa4.storage.draft) return window.tool7fa4.storage.draft
+  return window.tool7fa4.storage
+}
+
+function isNoHostError(err) {
+  return Boolean(err && err.code === 'no_host')
 }
 
 function lsKey(key) {
@@ -27,8 +32,8 @@ export async function readToolDraft(key) {
       const val = res && typeof res === 'object' && 'value' in res ? res.value : res
       // 宿主存储可用时以宿主为准（null 表示未保存或已被清理，不再回退读旧 localStorage）
       return val != null ? val : null
-    } catch {
-      /* fallback to localStorage only when host storage call failed */
+    } catch (err) {
+      if (!isNoHostError(err)) throw err
     }
   }
   try {
@@ -47,8 +52,8 @@ export async function writeToolDraft(key, value) {
       await storage.set(key, value)
       try { if (typeof localStorage !== 'undefined') localStorage.removeItem(lsKey(key)) } catch {}
       return true
-    } catch {
-      /* fallback to localStorage */
+    } catch (err) {
+      if (!isNoHostError(err)) throw err
     }
   }
   try {
@@ -57,24 +62,27 @@ export async function writeToolDraft(key, value) {
       return true
     }
   } catch {
-    /* ignore quota error on localStorage */
+    /* ignore quota error on standalone localStorage */
   }
   return false
 }
 
 export async function clearToolDraft(key) {
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(lsKey(key))
-  } catch {
-    /* ignore */
-  }
   const storage = getStorageApi()
   if (storage) {
     try {
       await storage.remove(key)
-    } catch {
-      /* ignore */
+      try { if (typeof localStorage !== 'undefined') localStorage.removeItem(lsKey(key)) } catch {}
+      return true
+    } catch (err) {
+      if (!isNoHostError(err)) throw err
     }
+  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(lsKey(key))
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -146,6 +154,6 @@ export function useToolDraftCache({ key, serialize, delayMs = 800 }) {
     load: () => readToolDraft(key),
     saveNow,
     scheduleSave,
-    clear: () => clearToolDraft(key),
+    clear: () => clearToolDraft(key)
   }
 }

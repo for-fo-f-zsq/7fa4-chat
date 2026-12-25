@@ -62,6 +62,7 @@ import {
   createAppHostHandlers,
   createToolBridgeHost,
   detectPlatform,
+  HOST_BRIDGE_VERSION,
   HOST_PROTOCOL_VERSION,
   isToolProtocolCompatible,
   watchAppTheme,
@@ -151,32 +152,46 @@ function ensureVersion() {
 
 /** getEnv 的最新值（bridge 收到 RPC 时才读取，避免使用过期数据） */
 function currentEnv() {
+  const granted = toolGrantedPermissions()
   return {
     toolId: (props.tool && props.tool.id) || '',
     appVersion: appVersion.value,
     platform: platform.value,
     theme: collectThemeState(),
     version: (props.tool && props.tool.version) || '',
-    permissions: toolPermissions(),
+    grantedPermissions: granted,
+    permissions: granted,
     previousVersion: (props.tool && props.tool.installedInfo && props.tool.installedInfo.previousVersion) || null,
+    bridgeVersion: HOST_BRIDGE_VERSION,
     protocolVersion: HOST_PROTOCOL_VERSION,
     minProtocolVersion: (props.tool && props.tool.minProtocolVersion) || HOST_PROTOCOL_VERSION,
   }
 }
 
-/** 工具声明的权限（本地包 / 已安装记录都可能有，取并集） */
-function toolPermissions() {
+/** 工具实际已授予的权限（绝不回退到工具声明的 permissions） */
+function toolGrantedPermissions() {
   const tool = props.tool || {}
   const installed = tool.installedInfo || {}
+  const source = Array.isArray(tool.grantedPermissions)
+    ? tool.grantedPermissions
+    : Array.isArray(installed.grantedPermissions)
+      ? installed.grantedPermissions
+      : []
   const list = []
-  for (const source of [tool.permissions, installed.permissions]) {
-    if (Array.isArray(source)) {
-      for (const item of source) {
-        if (typeof item === 'string' && item && !list.includes(item)) list.push(item)
-      }
-    }
+  for (const item of source) {
+    if (typeof item === 'string' && item && !list.includes(item)) list.push(item)
   }
   return list
+}
+
+function resolveTargetOrigin(url) {
+  if (typeof url !== 'string' || !url) return '*'
+  try {
+    const origin = new URL(url).origin
+    return origin && origin !== 'null' ? origin : '*'
+  } catch {
+    return '*'
+  }
 }
 
 function pushTheme() {
@@ -223,6 +238,7 @@ function connectBridge() {
       port: channel.port1,
       handlers,
       env: currentEnv,
+      grantedPermissions: toolGrantedPermissions,
       onReady: handleReady,
       onClose: () => emit('back'),
       onEvent: (name, data) => {
@@ -237,23 +253,27 @@ function connectBridge() {
       onError: (err) => console.warn('[tool-host] bridge 错误:', err),
     })
     const tool = props.tool || {}
+    const granted = toolGrantedPermissions()
+    const targetOrigin = resolveTargetOrigin(entryUrl.value)
     win.postMessage(
       buildInitMessage({
         appVersion: appVersion.value,
         platform: platform.value,
         // init 就带上当前主题，工具侧可避免首屏闪白
         theme: collectThemeState(),
-        // 协议协商字段：让工具知道自己的上下文与宿主实际能力（docs/tools/工具开发协议.md §5.1）
+        // 协议协商字段：让工具知道自己的上下文与宿主实际能力（Tool Protocol v2）
         toolId: tool.id || '',
         version: tool.version || '',
-        permissions: toolPermissions(),
+        grantedPermissions: granted,
+        permissions: granted,
         previousVersion: (tool.installedInfo && tool.installedInfo.previousVersion) || null,
         singleInstance: true,
         capabilities: Object.keys(handlers),
+        bridgeVersion: HOST_BRIDGE_VERSION,
         protocolVersion: HOST_PROTOCOL_VERSION,
         minProtocolVersion: tool.minProtocolVersion || HOST_PROTOCOL_VERSION,
       }),
-      '*',
+      targetOrigin,
       [channel.port2],
     )
   } catch (err) {

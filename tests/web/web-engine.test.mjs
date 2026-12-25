@@ -378,7 +378,7 @@ test('token 刷新节奏：约 15s 一次，未到期不重复发 oj-token', asy
   engine.dispose();
 });
 
-test('轮询节拍：每轮 target-times + notices，info 与 users 每 5 轮一次（由渲染层随 oj-info 拉 users）', async () => {
+test('轮询节拍：每轮 target-times，notices 每 2 轮一次（round % 2 === 1），info 与 users 每 5 轮一次（由渲染层随 oj-info 拉 users）', async () => {
   const { engine, timers, calls, events } = setup(baseRoutes());
   await engine.start({ pollInterval: 1000 });
   // 首轮是初始同步，只建基线
@@ -393,7 +393,7 @@ test('轮询节拍：每轮 target-times + notices，info 与 users 每 5 轮一
     await engine.whenIdle();
   }
   assert.equal(count('/chat/target-times') - timesBefore, 10, 'target-times 每轮一次');
-  assert.equal(count('/notices') - noticesBefore, 10, 'notices 每轮一次');
+  assert.equal(count('/notices') - noticesBefore, 5, 'notices 每 2 轮一次（NOTICES_EVERY_ROUNDS = 2，round % 2 === 1）');
   assert.equal(count('/chat/info') - infoBefore, 2, 'info 只在第 5、10 轮各刷新一次');
   assert.equal(events.filter((e) => e.name === 'oj-info').length, infoBefore + 2, 'info 事件与刷新次数一致');
   engine.dispose();

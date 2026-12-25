@@ -10,6 +10,8 @@
   line-height: var(--leading-normal);
   word-break: break-word;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .chat-md > :first-child,

@@ -66,6 +66,8 @@
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .userinfo-link {
@@ -76,9 +78,11 @@
   transition: color var(--motion-dur-fast) var(--motion-ease-standard);
 }
 
-.userinfo-link:hover {
-  color: var(--brand-hover);
-  text-decoration: underline;
+@media (hover: hover) {
+  .userinfo-link:hover {
+    color: var(--brand-hover);
+    text-decoration: underline;
+  }
 }
 
 .userinfo-link:focus-visible {

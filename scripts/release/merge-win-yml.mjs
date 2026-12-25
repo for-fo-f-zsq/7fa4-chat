@@ -8,9 +8,9 @@
  * 仅使用 Node 内置模块，无需在 release job 中执行 npm ci。
  *
  * 用法：
- *   node scripts/release/merge-win-yml.mjs [--dir dist] [--version 4.0.3]
+ *   node scripts/release/merge-win-yml.mjs [--collect-from dist-parts] [--dir dist] [--version 4.0.3] [--copy]
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -157,15 +157,23 @@ function mergeWinManifests({ dir = 'dist', expectedVersion = '' } = {}) {
   return { merged: true, outPath, version, fileCount: mergedFiles.length };
 }
 
-function collectArtifacts({ collectFrom, dir = 'dist' }) {
+function moveFileSync(src, dest) {
+  try {
+    renameSync(src, dest);
+  } catch (err) {
+    if (err?.code !== 'EXDEV') throw err;
+    copyFileSync(src, dest);
+    unlinkSync(src);
+  }
+}
+
+function collectArtifacts({ collectFrom, dir = 'dist', copy = false } = {}) {
   if (!existsSync(collectFrom)) {
     throw new Error(`产物分片目录不存在: ${collectFrom}`);
   }
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
 
   const owners = new Map();
-  let count = 0;
+  const discovered = [];
 
   const walk = (srcDir, bucketName) => {
     for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
@@ -181,25 +189,35 @@ function collectArtifacts({ collectFrom, dir = 'dist' }) {
         );
       }
       owners.set(entry.name, bucketName || srcDir);
-      copyFileSync(full, join(dir, entry.name));
-      count++;
+      discovered.push({ name: entry.name, full });
     }
   };
 
   walk(collectFrom, '');
-  return { collected: count };
+
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+
+  for (const item of discovered) {
+    const target = join(dir, item.name);
+    if (copy) copyFileSync(item.full, target);
+    else moveFileSync(item.full, target);
+  }
+  return { collected: discovered.length };
 }
 
 function parseArgs(argv) {
   let dir = 'dist';
   let expectedVersion = '';
   let collectFrom = '';
+  let copy = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--dir' && argv[i + 1]) dir = argv[++i];
     else if (argv[i] === '--version' && argv[i + 1]) expectedVersion = argv[++i];
     else if (argv[i] === '--collect-from' && argv[i + 1]) collectFrom = argv[++i];
+    else if (argv[i] === '--copy') copy = true;
   }
-  return { dir, expectedVersion, collectFrom };
+  return { dir, expectedVersion, collectFrom, copy };
 }
 
 export { collectArtifacts, mergeWinManifests, parseWinManifest };
@@ -209,8 +227,8 @@ const isEntry = process.argv[1]
 if (isEntry) {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.collectFrom) {
-    const col = collectArtifacts({ collectFrom: opts.collectFrom, dir: opts.dir });
-    console.log(`[merge-win-yml] 已收集 ${col.collected} 个构建产物至 ${opts.dir}（零文件名冲突）`);
+    const col = collectArtifacts({ collectFrom: opts.collectFrom, dir: opts.dir, copy: opts.copy });
+    console.log(`[merge-win-yml] 已收集 ${col.collected} 个构建产物至 ${opts.dir}（${opts.copy ? 'copy' : 'move'}，零文件名冲突）`);
   }
   const res = mergeWinManifests(opts);
   if (res.merged) {

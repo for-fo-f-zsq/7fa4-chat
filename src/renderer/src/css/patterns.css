@@ -157,7 +157,7 @@
 }
 
 .p-list-row--interactive {
-  cursor: pointer;
+  cursor: default;
 }
 
 .p-list-row--interactive:active {

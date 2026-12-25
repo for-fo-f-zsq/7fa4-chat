@@ -21,6 +21,7 @@
   gap: 2px;
   max-height: 360px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .addfriend-item.is-friend {

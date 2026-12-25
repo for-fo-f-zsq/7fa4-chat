@@ -4,36 +4,34 @@
  * 反馈系统（用户端提交 + 后台查看）
  *
  * 路由（Caddy 已剥掉 /7fa4-chat 前缀）：
- *   POST /api/feedback                       提交反馈（JSON，截图以 base64 内嵌，可选）
- *   GET  /api/feedback/admin/list            查看全部反馈（需 OJ 后台身份）
- *   POST /api/feedback/admin/status          标记已处理 / 恢复待处理
- *   POST /api/feedback/admin/delete          删除指定反馈及附件
- *   DELETE /api/feedback/admin/item/:id      删除指定反馈及附件（REST 风格）
- *   GET  /api/feedback/admin/memo            读取当前管理员个人备忘录（按 uid 隔离）
- *   POST /api/feedback/admin/memo            保存当前管理员个人备忘录（按 uid 隔离）
- *   GET  /api/feedback/admin/attachment/:id/:file   查看截图
- *   GET  /feedback                           提交页
- *   GET  /admin                              管理控制台（/feedback/admin 同）
- *
- * 鉴权：不再使用管理员口令。每个请求经 site/admin-auth.js 转发 OJ /chat/info
- *       验证 7FA4 OJ 登录态，再用 uid 查管理员名单得到 dev/admin 级别。
+ *   POST   /api/feedback                            提交反馈（JSON，截图 base64 内嵌，可选）
+ *   GET    /api/feedback/admin/list                 查看全部反馈（需 OJ 后台身份）
+ *   POST   /api/feedback/admin/status               标记已处理 / 恢复待处理
+ *   POST   /api/feedback/admin/delete               删除指定反馈及附件
+ *   DELETE /api/feedback/admin/item/:id             删除指定反馈及附件（REST 风格）
+ *   GET    /api/feedback/admin/memo                 读取当前管理员个人备忘录（按 uid 隔离）
+ *   POST   /api/feedback/admin/memo                 保存当前管理员个人备忘录（按 uid 隔离）
+ *   GET    /api/feedback/admin/attachment/:id/:file 查看截图
+ *   GET    /feedback                                提交页
+ *   GET    /admin                                   管理控制台（/feedback/admin 同）
  *
  * 存储：data/feedback/items.json + data/feedback/attachments/<id>/*
- *       个人备忘录、管理员名单、审计日志、公告均由 admin-auth.js 落到 data/admin/。
  */
 
-const fs = require('fs');
-const fsp = fs.promises;
+const fsp = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
 const adminAuth = require('./admin-auth');
+const { sendJson, sendText, readJson, rewriteAssetPrefix } = require('./lib/http');
+const { createJsonStore } = require('./lib/fs-store');
+const { safeJoin } = require('./lib/path-guard');
 
 const DATA_DIR = process.env.FEEDBACK_DIR || path.join(__dirname, 'data', 'feedback');
 const ITEMS_FILE = path.join(DATA_DIR, 'items.json');
 const ATTACH_DIR = path.join(DATA_DIR, 'attachments');
 const PUBLIC_DIR = path.join(__dirname, 'public', 'feedback');
 
-const MAX_BODY = 12 * 1024 * 1024; // 整包上限 12MB（3 张截图 x 最多约 3.5MB base64）
+const MAX_BODY = 12 * 1024 * 1024;
 const MAX_CONTENT = 4000;
 const MAX_CONTACT = 120;
 const MAX_MEMO = adminAuth.MAX_MEMO;
@@ -46,135 +44,21 @@ const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '
 
 /* ------------------------------------------------------------------ 存储 */
 
-let itemsCache = null;
-let itemsCacheMtime = 0;
-let writeChain = Promise.resolve();
+const itemsStore = createJsonStore(ITEMS_FILE, {
+  defaultItems: [],
+  parse: (parsed) => (Array.isArray(parsed) ? parsed : []),
+  serialize: (next) => JSON.stringify(next, null, 2),
+  onError: (e) => console.error('[feedback] 写入失败', e)
+});
 
-async function ensureDirs() {
-  await fsp.mkdir(ATTACH_DIR, { recursive: true });
-}
+const readItems = () => itemsStore.read();
 
-async function readItemsRaw() {
-  // 用 mtime 判断缓存是否还有效：手工删过 items.json 时（例如清理自检数据），
-  // 进程不重启也能立刻看到空列表，不会继续吐旧数据。
-  let mtime = 0;
-  try {
-    mtime = (await fsp.stat(ITEMS_FILE)).mtimeMs;
-  } catch (e) {
-    itemsCache = [];
-    itemsCacheMtime = 0;
-    return itemsCache;
-  }
-  if (itemsCache && mtime === itemsCacheMtime) return itemsCache;
-  try {
-    const text = await fsp.readFile(ITEMS_FILE, 'utf8');
-    const parsed = JSON.parse(text);
-    itemsCache = Array.isArray(parsed) ? parsed : [];
-  } catch (e) {
-    itemsCache = [];
-  }
-  itemsCacheMtime = mtime;
-  return itemsCache;
-}
-
-async function readItems() {
-  await writeChain;
-  return readItemsRaw();
-}
-
-function updateItems(mutator) {
-  const task = writeChain.then(async () => {
-    const items = await readItemsRaw();
-    const next = await mutator(items);
-    if (next === undefined) return { changed: false, items };
-    itemsCache = next;
-    await ensureDirs();
-    const tmp = `${ITEMS_FILE}.${process.pid}.${Date.now()}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(next, null, 2));
-    await fsp.rename(tmp, ITEMS_FILE);
-    try { itemsCacheMtime = (await fsp.stat(ITEMS_FILE)).mtimeMs; } catch (e) { itemsCacheMtime = 0; }
-    return { changed: true, items: next };
-  });
-  writeChain = task.catch((e) => console.error('[feedback] 写入失败', e));
-  return task;
-}
-
-/* ------------------------------------------------------------------ 工具 */
-
-function sendJson(res, status, payload, extra) {
-  const body = Buffer.from(JSON.stringify(payload));
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': body.length,
-    'Cache-Control': 'no-store',
-    ...(extra || {})
-  });
-  res.end(body);
-}
-
-function sendFile(res, status, text, type) {
-  const body = Buffer.from(text);
-  res.writeHead(status, { 'Content-Type': type, 'Content-Length': body.length, 'Cache-Control': 'no-cache' });
-  res.end(body);
-}
-
-function parseCookies(req) {
-  const out = {};
-  const raw = req.headers.cookie;
-  if (!raw) return out;
-  for (const part of String(raw).split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
-  }
-  return out;
-}
-
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    let settled = false;
-    req.on('data', (chunk) => {
-      if (settled) return;
-      size += chunk.length;
-      if (size > limit) {
-        settled = true;
-        // 排空后续请求体而不是直接 destroy，确保 HTTP 413 JSON 能正常写回客户端
-        req.resume();
-        reject(Object.assign(new Error('body_too_large'), { code: 413 }));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (!settled) {
-        settled = true;
-        resolve(Buffer.concat(chunks).toString('utf8'));
-      }
-    });
-    req.on('error', (e) => {
-      if (!settled) {
-        settled = true;
-        reject(e);
-      }
-    });
-  });
-}
-
-async function readJson(req, limit) {
-  const text = await readBody(req, limit);
-  try {
-    return JSON.parse(text || '{}');
-  } catch (e) {
-    throw Object.assign(new Error('bad_json'), { code: 400 });
-  }
-}
+/* ------------------------------------------------------------------ 限流与 IP */
 
 function clientIp(req) {
   const remote = (req.socket && req.socket.remoteAddress) || '';
   const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
   if (isLoopback) {
-    // Caddy 本机反代会在 X-Forwarded-For 末尾追加真实客户端 IP（取最末段防首段伪造）
     const fwd = req.headers['x-forwarded-for'];
     if (fwd) {
       const parts = String(fwd).split(',').map((s) => s.trim()).filter(Boolean);
@@ -184,23 +68,17 @@ function clientIp(req) {
   return remote || 'unknown';
 }
 
-/* -------------------------------------------------------------- 限流 */
-// 简单内存限流：防刷
 const rate = new Map();
-function allowRate(map, ip, maxCount, windowMs) {
+function allowSubmit(ip) {
   const now = Date.now();
-  const hit = map.get(ip);
+  const hit = rate.get(ip);
   if (!hit || now > hit.resetAt) {
-    map.set(ip, { count: 1, resetAt: now + windowMs });
+    rate.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
     return true;
   }
-  if (hit.count >= maxCount) return false;
+  if (hit.count >= 5) return false;
   hit.count++;
   return true;
-}
-
-function allowSubmit(ip) {
-  return allowRate(rate, ip, 5, 10 * 60 * 1000);
 }
 
 setInterval(() => {
@@ -208,13 +86,6 @@ setInterval(() => {
   for (const [ip, v] of rate) if (now > v.resetAt) rate.delete(ip);
 }, 5 * 60 * 1000).unref?.();
 
-/* -------------------------------------------------------------- 身份鉴权 */
-
-/**
- * 请求级后台鉴权（OJ 登录态 + 管理员名单）。
- * 鉴权失败时直接写出标准错误 JSON 并返回 null。
- * @returns {Promise<{uid:number,name:string,level:string}|null>}
- */
 async function requireAdmin(req, res, level) {
   const auth = await adminAuth.requireAdmin(req, level ? { level } : {});
   if (!auth.ok) {
@@ -224,7 +95,17 @@ async function requireAdmin(req, res, level) {
   return auth.user;
 }
 
-/* -------------------------------------------------------------- 提交 */
+/* -------------------------------------------------------------- 提交与删除 */
+
+async function readJsonOrError(req, res, limit, tooLargeMsg) {
+  try {
+    return await readJson(req, limit);
+  } catch (e) {
+    const is413 = e && e.code === 413;
+    sendJson(res, is413 ? 413 : 400, { ok: false, error: is413 ? tooLargeMsg : '请求格式错误' });
+    return null;
+  }
+}
 
 async function submitFeedback(req, res) {
   const ip = clientIp(req);
@@ -233,13 +114,8 @@ async function submitFeedback(req, res) {
     return;
   }
 
-  let body;
-  try {
-    body = await readJson(req, MAX_BODY);
-  } catch (e) {
-    sendJson(res, e.code === 413 ? 413 : 400, { ok: false, error: e.code === 413 ? '内容太大' : '请求格式错误' });
-    return;
-  }
+  const body = await readJsonOrError(req, res, MAX_BODY, '内容太大');
+  if (!body) return;
 
   const content = String(body.content || '').trim();
   if (!content) {
@@ -255,7 +131,6 @@ async function submitFeedback(req, res) {
   const platform = PLATFORMS.has(platformRaw) ? platformRaw : 'unknown';
   const id = 'f' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
 
-  // 截图：可选，最多 3 张，base64 内嵌
   const attachments = [];
   const shots = Array.isArray(body.screenshots) ? body.screenshots.slice(0, MAX_SHOTS) : [];
   for (let i = 0; i < shots.length; i++) {
@@ -265,7 +140,7 @@ async function submitFeedback(req, res) {
     let buf;
     try {
       buf = Buffer.from(String(shot.data || '').replace(/^data:[^,]*,/, ''), 'base64');
-    } catch (e) {
+    } catch {
       continue;
     }
     if (!buf.length || buf.length > MAX_SHOT_BYTES) continue;
@@ -290,7 +165,7 @@ async function submitFeedback(req, res) {
     attachments
   };
 
-  await updateItems((items) => [item, ...items]);
+  await itemsStore.update((items) => [item, ...items]);
   console.log(`[feedback] 新反馈 ${id} platform=${platform} shots=${attachments.length}`);
   sendJson(res, 200, { ok: true, id });
 }
@@ -302,7 +177,7 @@ async function deleteFeedbackItem(res, rawId, actor) {
     return;
   }
   let remaining = null;
-  const { changed } = await updateItems((items) => {
+  const { changed } = await itemsStore.update((items) => {
     const next = items.filter((it) => it.id !== id);
     if (next.length === items.length) return undefined;
     remaining = next;
@@ -312,9 +187,8 @@ async function deleteFeedbackItem(res, rawId, actor) {
     sendJson(res, 404, { ok: false, error: 'not_found' });
     return;
   }
-  const attachRoot = path.resolve(ATTACH_DIR);
-  const targetDir = path.resolve(attachRoot, id);
-  if (targetDir.startsWith(attachRoot + path.sep)) {
+  const targetDir = safeJoin(ATTACH_DIR, id);
+  if (targetDir && targetDir !== path.resolve(ATTACH_DIR)) {
     await fsp.rm(targetDir, { recursive: true, force: true });
   }
   if (actor) {
@@ -340,13 +214,11 @@ async function deleteFeedbackItem(res, rawId, actor) {
 async function adminApi(req, res, pathname) {
   const sub = pathname.slice('/api/feedback/admin'.length) || '/';
 
-  // 口令登录接口已整体下线（历史路由返回 404，提示改用 OJ 登录态）
   if (sub === '/login' || sub === '/logout') {
     adminAuth.sendError(res, 404, 'NOT_FOUND', '口令登录已下线，请使用 7FA4 OJ 登录态访问');
     return;
   }
 
-  // 口令登录已下线：所有管理端请求直接验证 OJ 登录态 + 管理员名单
   const actor = await requireAdmin(req, res);
   if (!actor) return;
 
@@ -368,20 +240,15 @@ async function adminApi(req, res, pathname) {
   }
 
   if (sub === '/status' && req.method === 'POST') {
-    let body;
-    try {
-      body = await readJson(req, 8 * 1024);
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: '请求格式错误' });
-      return;
-    }
+    const body = await readJsonOrError(req, res, 8 * 1024, '内容太大');
+    if (!body) return;
     const id = typeof body.id === 'string' ? body.id.trim() : '';
     if (!ID_RE.test(id)) {
       sendJson(res, 400, { ok: false, error: 'invalid_id' });
       return;
     }
     const status = body.status === 'handled' ? 'handled' : 'new';
-    const { changed } = await updateItems((items) => {
+    const { changed } = await itemsStore.update((items) => {
       if (!items.some((it) => it.id === id)) return undefined;
       return items.map((it) => (it.id === id ? { ...it, status } : it));
     });
@@ -401,13 +268,8 @@ async function adminApi(req, res, pathname) {
   }
 
   if (sub === '/delete' && req.method === 'POST') {
-    let body;
-    try {
-      body = await readJson(req, 8 * 1024);
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: '请求格式错误' });
-      return;
-    }
+    const body = await readJsonOrError(req, res, 8 * 1024, '内容太大');
+    if (!body) return;
     await deleteFeedbackItem(res, body.id, actor);
     return;
   }
@@ -417,7 +279,7 @@ async function adminApi(req, res, pathname) {
     let decodedId = '';
     try {
       decodedId = decodeURIComponent(itemMatch[1]);
-    } catch (e) {
+    } catch {
       sendJson(res, 400, { ok: false, error: 'invalid_id' });
       return;
     }
@@ -427,22 +289,13 @@ async function adminApi(req, res, pathname) {
 
   if (sub === '/memo' && (req.method === 'GET' || req.method === 'HEAD')) {
     const memo = await adminAuth.readMemo(actor.uid);
-    sendJson(res, 200, {
-      ok: true,
-      content: memo.content,
-      updatedAt: memo.updatedAt
-    });
+    sendJson(res, 200, { ok: true, content: memo.content, updatedAt: memo.updatedAt });
     return;
   }
 
   if (sub === '/memo' && req.method === 'POST') {
-    let body;
-    try {
-      body = await readJson(req, 512 * 1024);
-    } catch (e) {
-      sendJson(res, e.code === 413 ? 413 : 400, { ok: false, error: e.code === 413 ? '备忘录内容太大' : '请求格式错误' });
-      return;
-    }
+    const body = await readJsonOrError(req, res, 512 * 1024, '备忘录内容太大');
+    if (!body) return;
     if (body.content !== undefined && typeof body.content !== 'string') {
       sendJson(res, 400, { ok: false, error: '备忘录内容格式错误' });
       return;
@@ -453,11 +306,7 @@ async function adminApi(req, res, pathname) {
       return;
     }
     const saved = await adminAuth.writeMemo(actor.uid, content);
-    sendJson(res, 200, {
-      ok: true,
-      content: saved.content,
-      updatedAt: saved.updatedAt
-    });
+    sendJson(res, 200, { ok: true, content: saved.content, updatedAt: saved.updatedAt });
     return;
   }
 
@@ -466,11 +315,11 @@ async function adminApi(req, res, pathname) {
     const items = await readItems();
     const item = items.find((it) => it.id === attMatch[1]);
     const meta = item && (item.attachments || []).find((a) => a.file === attMatch[2]);
-    if (!meta) {
+    const abs = meta ? safeJoin(ATTACH_DIR, path.join(item.id, meta.file)) : null;
+    if (!meta || !abs) {
       sendJson(res, 404, { ok: false, error: 'not_found' });
       return;
     }
-    const abs = path.join(ATTACH_DIR, item.id, meta.file);
     try {
       const buf = await fsp.readFile(abs);
       res.writeHead(200, {
@@ -479,7 +328,7 @@ async function adminApi(req, res, pathname) {
         'Cache-Control': 'private, max-age=3600'
       });
       res.end(buf);
-    } catch (e) {
+    } catch {
       sendJson(res, 404, { ok: false, error: 'not_found' });
     }
     return;
@@ -488,41 +337,20 @@ async function adminApi(req, res, pathname) {
   sendJson(res, 404, { ok: false, error: 'not_found' });
 }
 
-/* ---------------------------------------------------------------- 页面 */
-
-function rewriteAssetPrefix(html, pathname) {
-  const slashes = (String(pathname || '/').slice(1).match(/\//g) || []).length;
-  const targetPrefix = slashes > 0 ? '../'.repeat(slashes) : './';
-  return html.replace(
-    /((?:href|src)=["'])(?:\.\.\/|\.\/)+(?=(?:assets\/|style\.css|app\.js|favicon\.ico))/g,
-    `$1${targetPrefix}`
-  );
-}
+/* ---------------------------------------------------------------- 页面与入口 */
 
 async function servePage(res, file, pathname) {
   try {
     const raw = await fsp.readFile(path.join(PUBLIC_DIR, file), 'utf8');
-    const html = rewriteAssetPrefix(raw, pathname);
-    const buf = Buffer.from(html, 'utf8');
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Length': buf.length,
-      'Cache-Control': 'no-cache',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'X-Frame-Options': 'SAMEORIGIN'
+    sendText(res, 200, rewriteAssetPrefix(raw, pathname), 'text/html; charset=utf-8', {
+      'Cache-Control': 'no-cache'
     });
-    res.end(buf);
-  } catch (e) {
-    sendFile(res, 404, 'Not Found', 'text/plain; charset=utf-8');
+  } catch {
+    sendText(res, 404, 'Not Found', 'text/plain; charset=utf-8', { 'Cache-Control': 'no-cache' });
   }
 }
 
-/* -------------------------------------------------------------- 入口 */
-
-/** @returns {Promise<boolean>} 是否已处理该请求 */
 async function handle(req, res, pathname) {
-  // 桌面端 / 网页版客户端直接向这里 POST，跨源需要 CORS；只对公开提交口开放，管理口仍限同源 cookie。
   if (pathname === '/api/feedback' && (req.method === 'POST' || req.method === 'OPTIONS')) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');

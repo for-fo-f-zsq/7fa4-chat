@@ -17,6 +17,8 @@
   color: var(--fg-muted);
   font-size: var(--text-sm);
   line-height: 1.7;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .changelog-body :deep(h2) {

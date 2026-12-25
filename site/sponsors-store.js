@@ -15,6 +15,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { atomicWriteSync } = require('./lib/fs-store');
 
 const DATA_DIR = process.env.SITE_DATA_DIR ? path.resolve(process.env.SITE_DATA_DIR) : path.join(__dirname, 'data');
 const SPONSORS_FILE = path.join(DATA_DIR, 'sponsors.json');
@@ -44,20 +45,7 @@ function ensureDataDir() {
 
 /** 同目录临时文件 + rename，避免读到半截内容。 */
 function atomicWrite(filePath, buf) {
-  ensureDataDir();
-  const dir = path.dirname(filePath);
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`);
-  try {
-    fs.writeFileSync(tmp, buf, { mode: 0o600 });
-    fs.renameSync(tmp, filePath);
-  } catch (e) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch (ignore) {
-      /* ignore */
-    }
-    throw e;
-  }
+  atomicWriteSync(filePath, buf, { mode: 0o600 });
 }
 
 function readJsonFile(filePath) {

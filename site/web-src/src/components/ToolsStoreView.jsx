@@ -22,8 +22,11 @@ import { sitePath } from '../utils/siteBase';
 
 const CATEGORY_LABELS = {
   all: '全部',
-  utility: '实用工具',
+  efficiency: '效率工具',
+  algorithm: '算法与图论',
   math: '数学与计算',
+  media: '图片与媒体',
+  utility: '实用工具',
   editor: '编辑与创作',
   productivity: '效率工具',
   visual: '绘图与可视化',
@@ -146,13 +149,13 @@ export default function ToolsStoreView({ reducedMotion = false }) {
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11.5px] font-mono border border-cyan-400/30 bg-cyan-400/10 text-cyan-300">
             <Sparkles className="w-3.5 h-3.5" />
-            OFFICIAL TOOL STORE
+            TOOL PROTOCOL V2 · OFFICIAL STORE
           </div>
           <h1 className="text-[28px] sm:text-[36px] font-bold tracking-tight text-[var(--ink-primary)]">
             7FA4 官方工具商店
           </h1>
           <p className="text-[14.5px] text-[var(--ink-muted)] max-w-[680px]">
-            浏览官方与同学开发的独立工具插件。所有工具均声明权限与联网边界，支持在 7FA4 Chat 桌面端一键安装与更新。
+            浏览基于 Tool Protocol v2（单一 manifest.json）的独立工具插件。所有工具均运行于隔离沙箱并声明权限、联网边界与 SHA-256 校验清单，支持在 7FA4 Chat 桌面端一键安装与更新。
           </p>
         </div>
 

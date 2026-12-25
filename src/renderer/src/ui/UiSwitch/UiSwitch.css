@@ -18,7 +18,7 @@
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-tight);
-  cursor: pointer;
+  cursor: default;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -42,7 +42,8 @@
   background: color-mix(in srgb, var(--fg) 16%, var(--surface-card));
   box-shadow: inset 0 0 0 1px var(--line-hairline);
   transition: background-color var(--motion-dur-fast) var(--motion-ease-standard),
-    box-shadow var(--motion-dur-fast) var(--motion-ease-standard);
+    box-shadow var(--motion-dur-fast) var(--motion-ease-standard),
+    transform var(--motion-dur-fast) var(--motion-ease-out-expo);
 }
 
 .ui-switch-knob {
@@ -87,6 +88,10 @@
   .ui-switch.is-checked:hover:not(.is-disabled) .ui-switch-track {
     background: var(--brand-fill-hover);
   }
+}
+
+.ui-switch:active:not(.is-disabled) .ui-switch-track {
+  transform: scale(0.96);
 }
 
 @media (pointer: coarse) {

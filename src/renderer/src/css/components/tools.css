@@ -36,6 +36,7 @@
   min-height: 0;
   padding: var(--space-1) var(--space-1) var(--space-5);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .tool-drag-item {

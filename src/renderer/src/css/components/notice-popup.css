@@ -87,7 +87,10 @@
   white-space: pre-wrap;
   max-height: 180px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: var(--space-1);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .notice-popup-link {
@@ -104,6 +107,8 @@
   border: var(--border-width) solid var(--status-danger-border);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-2);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .notice-popup-footer {

@@ -108,7 +108,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { UiAvatar, UiCheckbox } from '@/ui'
 import { handleFileDragStart, handleFilePointerDown, decorateCodeBlocks } from '../../composables/chat/useMessageActions.js'
-import { engineImageProxy, isEngineMode } from '../../engine/bridge.js'
+import { engineImageProxy } from '../../engine/bridge.js'
+import { hasCap } from '../../platform/capabilities.js'
 import PollCard from './PollCard.vue'
 
 const remoteImageCache = new Map() // url -> { dataUrl, path }
@@ -308,7 +309,7 @@ function decorateBubbleContent() {
     img.dataset.mdDeco = '1'
     img.setAttribute('decoding', 'async')
     const remoteUrl = img.dataset.remoteUrl
-    if (remoteUrl && isEngineMode() && !String(img.getAttribute('src') || '').startsWith('data:')) {
+    if (remoteUrl && hasCap('canProxyCrossOriginImage') && !String(img.getAttribute('src') || '').startsWith('data:')) {
       if (remoteImageCache.has(remoteUrl)) {
         const entry = remoteImageCache.get(remoteUrl)
         img.src = entry.dataUrl

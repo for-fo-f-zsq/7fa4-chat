@@ -17,6 +17,21 @@ import { readFileSync } from 'node:fs'
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const rendererRoot = resolve(rootDir, 'src/renderer')
 const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'))
+const webApiProxy = process.env.WEB_API_PROXY ? process.env.WEB_API_PROXY.trim() : ''
+
+const proxyPaths = ['/api', '/logout', '/chat', '/image-proxy', '/user', '/ranklist', '/notices', '/notice']
+const devProxy = webApiProxy
+  ? Object.fromEntries(
+      proxyPaths.map((p) => [
+        p,
+        {
+          target: webApiProxy,
+          changeOrigin: true,
+          cookieDomainRewrite: '',
+        },
+      ])
+    )
+  : undefined
 
 export default defineConfig({
   root: rendererRoot,
@@ -24,6 +39,7 @@ export default defineConfig({
   base: process.env.WEB_BASE || '/7fa4-chat/web/',
   publicDir: resolve(rootDir, 'public'),
   plugins: [vue()],
+  ...(devProxy ? { server: { proxy: devProxy } } : {}),
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     // 网页版构建标记：main.js 靠它在挂载前安装 window.api（web-bootstrap），
@@ -43,7 +59,21 @@ export default defineConfig({
     target: 'esnext',
     rollupOptions: {
       // 网页版只要主界面；notification.html / （Electron 专属窗口已移除） 是 Electron 专属窗口
-      input: { index: resolve(rendererRoot, 'index.html') }
+      input: { index: resolve(rendererRoot, 'index.html') },
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/')
+          if (!normalized.includes('/node_modules/')) return
+          if (normalized.includes('/node_modules/katex/')) return 'vendor-katex'
+          if (normalized.includes('/node_modules/prismjs/')) return 'vendor-prism'
+          if (
+            normalized.includes('/node_modules/vue/') ||
+            normalized.includes('/node_modules/@vue/')
+          ) {
+            return 'vendor-vue'
+          }
+        }
+      }
     }
   }
 })

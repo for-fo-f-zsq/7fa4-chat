@@ -81,7 +81,7 @@
   font-weight: var(--weight-medium);
   line-height: var(--leading-snug);
   overflow: hidden;
-  cursor: pointer;
+  cursor: default;
   pointer-events: auto;
   transition:
     border-color var(--duration-fast) var(--ease-out),
@@ -89,8 +89,10 @@
     transform var(--duration-fast) var(--ease-out);
 }
 
-.ui-toast:hover {
-  box-shadow: var(--elev-3);
+@media (hover: hover) {
+  .ui-toast:hover {
+    box-shadow: var(--elev-3);
+  }
 }
 
 .ui-toast:active {
@@ -128,6 +130,8 @@
   line-height: var(--leading-snug);
   text-overflow: ellipsis;
   white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .ui-toast__text {
@@ -138,6 +142,8 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* 有标题时正文降一级，标题才是主信息 */
@@ -164,12 +170,20 @@
   font: inherit;
   font-weight: var(--weight-semibold);
   white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
+  cursor: default;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 
-.ui-toast__action:hover {
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
+@media (hover: hover) {
+  .ui-toast__action:hover {
+    background: color-mix(in srgb, var(--brand) 12%, transparent);
+  }
+}
+
+.ui-toast__action:active {
+  transform: scale(var(--press-scale, 0.97));
 }
 
 .ui-toast__close {
@@ -187,15 +201,22 @@
   color: var(--fg-muted);
   font-size: var(--text-xs);
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 
-.ui-toast__close:hover {
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
-  color: var(--fg);
+@media (hover: hover) {
+  .ui-toast__close:hover {
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
+    color: var(--fg);
+  }
+}
+
+.ui-toast__close:active {
+  transform: scale(var(--press-scale, 0.97));
 }
 
 .ui-toast__action:focus-visible,
@@ -218,8 +239,10 @@
   animation: ui-toast-progress var(--toast-duration, 2400ms) linear forwards;
 }
 
-.ui-toast:hover .ui-toast__progress {
-  animation-play-state: paused;
+@media (hover: hover) {
+  .ui-toast:hover .ui-toast__progress {
+    animation-play-state: paused;
+  }
 }
 
 @keyframes ui-toast-progress {
@@ -328,7 +351,9 @@
     transition: opacity var(--duration-fast) linear;
   }
 
-  .ui-toast:active {
+  .ui-toast:active,
+  .ui-toast__action:active,
+  .ui-toast__close:active {
     transform: none;
   }
 }
